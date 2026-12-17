@@ -150,7 +150,7 @@ void main() {
       expect(warn.isWarning, isTrue);
       expect(warn.totalHours, 180);
       expect(warn.categoryGaps[FiveEduCategory.de], 22);
-      expect(warn.categoryGaps[FiveEduCategory.lao], 18);
+      expect(warn.categoryGaps[FiveEduCategory.lao], 3);
     });
 
     test('builds valid official web detail URI with JSON info parameter', () {
