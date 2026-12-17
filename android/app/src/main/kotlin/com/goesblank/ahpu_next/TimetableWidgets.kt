@@ -20,6 +20,7 @@ import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
@@ -440,6 +441,7 @@ private fun DayCourseColumn(
     val accent = WidgetColors.accent(accentArgb)
     Column(
         modifier = modifier
+            .fillMaxHeight()
             .background(WidgetColors.card)
             .cornerRadius(16.dp)
             .padding(horizontal = 9.dp, vertical = 8.dp),

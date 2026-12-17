@@ -134,46 +134,42 @@ abstract class GenerateNetworkSecurityConfigTask : DefaultTask() {
     @TaskAction
     fun generate() {
         val hosts = cleartextHosts.get()
-        val domainEntries = hosts.joinToString("\n        ") {
-            "<domain includeSubdomains=\"false\">$it</domain>"
-        }
-        val xml = if (debugMode.get()) {
-            """
-            <?xml version="1.0" encoding="utf-8"?>
-            <network-security-config>
-                <base-config>
-                    <trust-anchors>
-                        <certificates src="system" />
-                        <certificates src="user" />
-                    </trust-anchors>
-                </base-config>
-                <domain-config cleartextTrafficPermitted="true">
-                    $domainEntries
-                    <domain includeSubdomains="false">127.0.0.1</domain>
-                    <domain includeSubdomains="false">localhost</domain>
-                    <domain includeSubdomains="false">10.0.2.2</domain>
-                </domain-config>
-            </network-security-config>
-            """.trimIndent()
-        } else {
-            """
-            <?xml version="1.0" encoding="utf-8"?>
-            <network-security-config>
-                <base-config cleartextTrafficPermitted="false">
-                    <trust-anchors>
-                        <certificates src="system" />
-                    </trust-anchors>
-                </base-config>
-                <domain-config cleartextTrafficPermitted="true">
-                    $domainEntries
-                    <domain includeSubdomains="false">127.0.0.1</domain>
-                </domain-config>
-            </network-security-config>
-            """.trimIndent()
+        val xml = buildString {
+            appendLine("""<?xml version="1.0" encoding="utf-8"?>""")
+            appendLine("<network-security-config>")
+            if (debugMode.get()) {
+                appendLine("    <base-config>")
+                appendLine("        <trust-anchors>")
+                appendLine("""            <certificates src="system" />""")
+                appendLine("""            <certificates src="user" />""")
+                appendLine("        </trust-anchors>")
+                appendLine("    </base-config>")
+                appendLine("""    <domain-config cleartextTrafficPermitted="true">""")
+                for (host in hosts) {
+                    appendLine("""        <domain includeSubdomains="false">$host</domain>""")
+                }
+                appendLine("""        <domain includeSubdomains="false">127.0.0.1</domain>""")
+                appendLine("""        <domain includeSubdomains="false">localhost</domain>""")
+                appendLine("""        <domain includeSubdomains="false">10.0.2.2</domain>""")
+                appendLine("    </domain-config>")
+            } else {
+                appendLine("""    <base-config cleartextTrafficPermitted="false">""")
+                appendLine("        <trust-anchors>")
+                appendLine("""            <certificates src="system" />""")
+                appendLine("        </trust-anchors>")
+                appendLine("    </base-config>")
+                appendLine("""    <domain-config cleartextTrafficPermitted="true">""")
+                for (host in hosts) {
+                    appendLine("""        <domain includeSubdomains="false">$host</domain>""")
+                }
+                appendLine("""        <domain includeSubdomains="false">127.0.0.1</domain>""")
+                appendLine("    </domain-config>")
+            }
+            appendLine("</network-security-config>")
         }
         val xmlDir = outputDir.get().asFile.resolve("xml")
         xmlDir.mkdirs()
-        xmlDir.resolve("network_security_config.xml").writeText(xml + "\n", Charsets.UTF_8)
+        xmlDir.resolve("network_security_config.xml").writeText(xml, Charsets.UTF_8)
     }
 }
 
