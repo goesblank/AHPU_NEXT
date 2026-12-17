@@ -45,11 +45,15 @@ class TimetableController extends ChangeNotifier {
 
   TimetableSnapshot? _snapshot;
   List<EamsTermOption> _terms = <EamsTermOption>[];
+  bool _showWeekend = true;
+  bool _showNonCurrentWeek = false;
   bool _loading = false;
   String? _error;
 
   TimetableSnapshot? get snapshot => _snapshot;
   List<EamsTermOption> get terms => List<EamsTermOption>.unmodifiable(_terms);
+  bool get showWeekend => _showWeekend;
+  bool get showNonCurrentWeek => _showNonCurrentWeek;
   bool get loading => _loading;
   String? get error => _error;
 
@@ -70,6 +74,27 @@ class TimetableController extends ChangeNotifier {
           if (t is Map) EamsTermOption.fromJson(Map<String, dynamic>.from(t)),
       ];
     }
+    final bool? savedWeekend = _cache.getSync<bool>('timetable', 'show_weekend');
+    if (savedWeekend != null) _showWeekend = savedWeekend;
+    final bool? savedNonCur = _cache.getSync<bool>(
+      'timetable',
+      'show_non_current',
+    );
+    if (savedNonCur != null) _showNonCurrentWeek = savedNonCur;
+  }
+
+  Future<void> setShowWeekend(bool value) async {
+    if (_showWeekend == value) return;
+    _showWeekend = value;
+    notifyListeners();
+    await _cache.put('timetable', 'show_weekend', value);
+  }
+
+  Future<void> setShowNonCurrentWeek(bool value) async {
+    if (_showNonCurrentWeek == value) return;
+    _showNonCurrentWeek = value;
+    notifyListeners();
+    await _cache.put('timetable', 'show_non_current', value);
   }
 
   /// 获取某自然日的全部排课列表。
@@ -118,18 +143,29 @@ class TimetableController extends ChangeNotifier {
 
     try {
       final String base = 'http://${CampusHosts.jwxt}';
-      final Response<dynamic> entryRes = await _auth.execute(
-        _courseContract,
-        () => RequestOptions(path: '$base$_courseEntryPath', method: 'GET'),
+      EamsPageContext ctx = const EamsPageContext(
+        ids: '',
+        tagId: '',
+        currentSemesterId: '',
       );
-      ServiceContract.requireOk(
-        entryRes,
-        service: _courseContract.id,
-        endpoint: _courseEntryPath,
-      );
-      final EamsPageContext ctx = EamsParser.parsePageContext(
-        '${entryRes.data ?? ''}',
-      );
+      for (int attempt = 0; attempt < 2; attempt++) {
+        final Response<dynamic> entryRes = await _auth.execute(
+          _courseContract,
+          () => RequestOptions(path: '$base$_courseEntryPath', method: 'GET'),
+        );
+        ServiceContract.requireOk(
+          entryRes,
+          service: _courseContract.id,
+          endpoint: _courseEntryPath,
+        );
+        final String html = '${entryRes.data ?? ''}';
+        ctx = EamsParser.parsePageContext(html);
+        if (ctx.ids.isNotEmpty && !_isRateLimitedHtml(html)) {
+          break;
+        }
+        // 树维 EAMS 约 1 秒点击频率保护，退避后自动重试一次
+        await Future<void>.delayed(const Duration(milliseconds: 1300));
+      }
 
       // 拉取可选学期列表
       final Response<dynamic> semRes = await _auth.execute(
@@ -180,23 +216,21 @@ class TimetableController extends ChangeNotifier {
         }
       }
 
-      // 拉取课表主数据
-      final Response<dynamic> tableRes = await _auth.execute(
-        _courseContract,
-        () => RequestOptions(
-          path: '$base$_courseTablePath',
-          method: 'POST',
-          data: <String, String>{
-            'ignoreHead': '1',
-            'setting.kind': 'std',
-            'startWeek': '',
-            'semester.id': targetSemId,
-            'ids': ctx.ids,
-          },
-          contentType: Headers.formUrlEncodedContentType,
-          headers: const <String, dynamic>{'X-Requested-With': 'XMLHttpRequest'},
-        ),
+      // 拉取课表主数据（遇到 EAMS 限流或偶发 500 自动退避重试一次）
+      Response<dynamic> tableRes = await _fetchCourseTableOnce(
+        base: base,
+        targetSemId: targetSemId,
+        ids: ctx.ids,
       );
+      if ((tableRes.statusCode ?? 0) >= 500 ||
+          _isRateLimitedHtml('${tableRes.data ?? ''}')) {
+        await Future<void>.delayed(const Duration(milliseconds: 1300));
+        tableRes = await _fetchCourseTableOnce(
+          base: base,
+          targetSemId: targetSemId,
+          ids: ctx.ids,
+        );
+      }
       ServiceContract.requireOk(
         tableRes,
         service: _courseContract.id,
@@ -285,7 +319,21 @@ class TimetableController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 删除手动添加的课程。
+  /// 编辑已有课程并持久化。
+  Future<void> updateCourse(CourseItem updated) async {
+    final TimetableSnapshot? snap = _snapshot;
+    if (snap == null) return;
+    _snapshot = snap.copyWith(
+      courses: snap.courses
+          .map((CourseItem c) => c.id == updated.id ? updated : c)
+          .toList(growable: false),
+      fetchedAt: DateTime.now(),
+    );
+    await _cache.put('timetable', 'snapshot', _snapshot!.toJson());
+    notifyListeners();
+  }
+
+  /// 删除课程。
   Future<void> removeCourse(String courseId) async {
     final TimetableSnapshot? snap = _snapshot;
     if (snap == null) return;
@@ -298,14 +346,136 @@ class TimetableController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 手动新增一条考试日程并持久化。
+  Future<void> addManualExam(ExamItem exam) async {
+    final TimetableSnapshot base =
+        _snapshot ??
+        TimetableSnapshot(
+          termCode: AhpuCalendar.semesterForDate(DateTime.now()).termCode,
+          courses: const <CourseItem>[],
+          exams: const <ExamItem>[],
+          unscheduledExams: const <UnscheduledExam>[],
+          fetchedAt: DateTime.now(),
+        );
+    final List<ExamItem> next = <ExamItem>[...base.exams, exam]
+      ..sort((ExamItem a, ExamItem b) => a.date.compareTo(b.date));
+    _snapshot = base.copyWith(exams: next, fetchedAt: DateTime.now());
+    await _cache.put('timetable', 'snapshot', _snapshot!.toJson());
+    notifyListeners();
+  }
+
+  /// 生成当前学期课表的标准 iCalendar (`.ics`) 文本，便于导入系统日历。
+  String buildIcsContent() {
+    final TimetableSnapshot? snap = _snapshot;
+    final AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(
+      DateTime.now(),
+    );
+    final StringBuffer sb = StringBuffer()
+      ..writeln('BEGIN:VCALENDAR')
+      ..writeln('VERSION:2.0')
+      ..writeln('PRODID:-//AHPU Next//Timetable//ZH')
+      ..writeln('CALSCALE:GREGORIAN');
+    if (snap != null) {
+      int seq = 0;
+      for (final CourseItem c in snap.courses) {
+        for (final CourseSlot s in c.slots) {
+          final int sIdx = (s.startNode - 1).clamp(
+            0,
+            AhpuCalendar.standardPeriods.length - 1,
+          );
+          final int eIdx = (s.endNode - 1).clamp(
+            0,
+            AhpuCalendar.standardPeriods.length - 1,
+          );
+          for (final int w in s.weeks) {
+            if (w < 1 || w > sem.maxWeeks) continue;
+            final List<DateTime> days = sem.datesOfWeek(w);
+            final DateTime day = days[(s.dayOfWeek - 1).clamp(0, 6)];
+            final DateTime dtStart = _parseTimeOn(
+              day,
+              AhpuCalendar.standardPeriods[sIdx].start,
+            );
+            final DateTime dtEnd = _parseTimeOn(
+              day,
+              AhpuCalendar.standardPeriods[eIdx].end,
+            );
+            seq++;
+            sb
+              ..writeln('BEGIN:VEVENT')
+              ..writeln('UID:ahpu-next-${c.id}-$w-$seq@goesblank')
+              ..writeln('DTSTART:${_icsTime(dtStart)}')
+              ..writeln('DTEND:${_icsTime(dtEnd)}')
+              ..writeln('SUMMARY:${_icsEscape(c.name)}')
+              ..writeln('LOCATION:${_icsEscape(s.room)}')
+              ..writeln(
+                'DESCRIPTION:${_icsEscape(s.teacher.isEmpty ? '第$w周 第${s.startNode}-${s.endNode}节' : '教师：${s.teacher} · 第$w周')}',
+              )
+              ..writeln('END:VEVENT');
+          }
+        }
+      }
+    }
+    sb.writeln('END:VCALENDAR');
+    return sb.toString();
+  }
+
+  Future<Response<dynamic>> _fetchCourseTableOnce({
+    required String base,
+    required String targetSemId,
+    required String ids,
+  }) {
+    return _auth.execute(
+      _courseContract,
+      () => RequestOptions(
+        path: '$base$_courseTablePath',
+        method: 'POST',
+        data: <String, String>{
+          'ignoreHead': '1',
+          'setting.kind': 'std',
+          'startWeek': '',
+          'semester.id': targetSemId,
+          'ids': ids,
+        },
+        contentType: Headers.formUrlEncodedContentType,
+        headers: const <String, dynamic>{'X-Requested-With': 'XMLHttpRequest'},
+      ),
+    );
+  }
+
+  static bool _isRateLimitedHtml(String html) {
+    return html.contains('请不要过快点击') ||
+        html.contains('点击过快') ||
+        html.contains('操作过于频繁');
+  }
+
+  static String _icsTime(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}'
+      '${d.month.toString().padLeft(2, '0')}'
+      '${d.day.toString().padLeft(2, '0')}T'
+      '${d.hour.toString().padLeft(2, '0')}'
+      '${d.minute.toString().padLeft(2, '0')}00';
+
+  static String _icsEscape(String v) =>
+      v.replaceAll(r'\', r'\\').replaceAll(',', r'\,').replaceAll('\n', r'\n');
+
   Future<({List<ExamItem> exams, List<UnscheduledExam> unscheduled})>
   _fetchExams(String semesterId) async {
+    // 避开树维 EAMS 约 1 秒的连续点击限流窗口
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
     final String base = 'http://${CampusHosts.jwxt}';
-    final Response<dynamic> entryRes = await _auth.execute(
+    Response<dynamic> entryRes = await _auth.execute(
       _examContract,
       () => RequestOptions(path: '$base$_examEntryPath', method: 'GET'),
     );
-    final String entryHtml = '${entryRes.data ?? ''}';
+    String entryHtml = '${entryRes.data ?? ''}';
+    if (_isRateLimitedHtml(entryHtml)) {
+      await Future<void>.delayed(const Duration(milliseconds: 1300));
+      entryRes = await _auth.execute(
+        _examContract,
+        () => RequestOptions(path: '$base$_examEntryPath', method: 'GET'),
+      );
+      entryHtml = '${entryRes.data ?? ''}';
+    }
     final EamsPageContext ctx = EamsParser.parsePageContext(entryHtml);
     final String effSemId =
         semesterId.isNotEmpty ? semesterId : ctx.currentSemesterId;

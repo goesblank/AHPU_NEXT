@@ -26,6 +26,8 @@ class ElectricityController extends ChangeNotifier {
       Uri.parse('http://${CampusHosts.tysf}:8063/web/Common/Tsm.html');
   static Uri get checkEleUri =>
       Uri.parse('http://${CampusHosts.tysf}:8063/web/common/checkEle.html');
+  static Uri get cardPortalUri =>
+      Uri.parse('http://${CampusHosts.tysf}:8053/');
   static Uri get cardToElecUri =>
       Uri.parse('http://${CampusHosts.tysf}:8053/PPage/ComePage?flowID=177');
 
@@ -106,12 +108,20 @@ class ElectricityController extends ChangeNotifier {
       }
       if (cookies.isNotEmpty) {
         await _pool.cookieJar.saveFromResponse(checkEleUri, cookies);
+        await _pool.cookieJar.saveFromResponse(tsmApiUri, cookies);
       }
     }
     if (cardAccount != null && cardAccount.trim().isNotEmpty) {
       _cardAccount = cardAccount.trim();
       await _cache.put('electricity', 'account', _cardAccount);
     }
+    _log.info(
+      'electricity.auth_synced',
+      fields: <String, Object?>{
+        'hasJsessionId': cookieString.toUpperCase().contains('JSESSIONID='),
+        'hasAccount': _cardAccount.isNotEmpty,
+      },
+    );
     _needsAuth = false;
     _error = null;
     notifyListeners();

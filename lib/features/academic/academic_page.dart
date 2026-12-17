@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/design/prism.dart';
@@ -21,7 +23,9 @@ class _AcademicPageState extends State<AcademicPage> {
   void initState() {
     super.initState();
     if (widget.controller.snapshot == null) {
-      widget.controller.refresh();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(widget.controller.refresh());
+      });
     }
   }
 
@@ -234,7 +238,9 @@ class _ScoresPageState extends State<ScoresPage> {
   void initState() {
     super.initState();
     if (widget.controller.snapshot == null) {
-      widget.controller.refresh();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(widget.controller.refresh());
+      });
     }
   }
 

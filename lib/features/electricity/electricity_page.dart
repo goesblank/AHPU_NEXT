@@ -1,10 +1,16 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../../core/auth/ahpu_auth_engine.dart';
+import '../../core/config/campus_config.dart';
 import '../../core/design/prism.dart';
+import '../../core/logging/app_log.dart';
+import '../../core/native/native_bridge.dart';
 import 'electricity_controller.dart';
 import 'electricity_models.dart';
 
@@ -25,7 +31,9 @@ class _ElectricityPageState extends State<ElectricityPage> {
   void initState() {
     super.initState();
     if (widget.controller.room != null) {
-      widget.controller.refresh();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(widget.controller.refresh());
+      });
     }
   }
 
@@ -486,30 +494,193 @@ class _ElectricityAuthWebView extends StatefulWidget {
 }
 
 class _ElectricityAuthWebViewState extends State<_ElectricityAuthWebView> {
+  static final ScopedLogger _log = AppLog.logger('features.electricity.auth');
+  static final RegExp _ipv4Re = RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$');
+  static const String _bridgeChannel = 'AhpuElecBridge';
+
   late final WebViewController _web;
+  double _progress = 0;
   bool _syncing = false;
+  String? _capturedAccount;
 
   @override
   void initState() {
     super.initState();
     _web = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..loadRequest(ElectricityController.cardToElecUri);
+      ..addJavaScriptChannel(
+        _bridgeChannel,
+        onMessageReceived: (JavaScriptMessage msg) {
+          final String acc = msg.message.trim();
+          if (RegExp(r'^\d{4,12}$').hasMatch(acc)) {
+            _capturedAccount = acc;
+          }
+        },
+      )
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onProgress: (int p) {
+            if (mounted) setState(() => _progress = p / 100.0);
+          },
+          onNavigationRequest: (NavigationRequest req) {
+            final Uri? uri = Uri.tryParse(req.url);
+            if (uri == null ||
+                (uri.scheme != 'http' && uri.scheme != 'https')) {
+              return NavigationDecision.prevent;
+            }
+            // 将一卡通网关跳出的裸 IP（:8053 / :8063）还原为规范主机名，避免 Cookie 跨主丢失
+            if ((uri.port == 8053 || uri.port == 8063) &&
+                _ipv4Re.hasMatch(uri.host)) {
+              final Uri rewritten = uri.replace(host: CampusHosts.tysf);
+              unawaited(_web.loadRequest(rewritten));
+              return NavigationDecision.prevent;
+            }
+            return NavigationDecision.navigate;
+          },
+          onPageFinished: (String url) {
+            _log.debug(
+              'elec_auth.page_finished',
+              fields: <String, Object?>{'url': url},
+            );
+            unawaited(_installBridgeScript());
+          },
+        ),
+      );
+    unawaited(_bootstrap());
+  }
+
+  Future<void> _bootstrap() async {
+    await AhpuAuthEngine.instance.syncCookiesToWebView(
+      extraUris: <Uri>[
+        ElectricityController.cardPortalUri,
+        ElectricityController.checkEleUri,
+      ],
+      ensureWebVpn: false,
+    );
+    if (!mounted) return;
+    await _web.loadRequest(ElectricityController.cardPortalUri);
+  }
+
+  Future<void> _installBridgeScript() async {
+    try {
+      await _web.runJavaScript('''
+        (function() {
+          if (window.__ahpuElecInstalled) return;
+          window.__ahpuElecInstalled = true;
+          var origOpen = window.open;
+          window.open = function(url) {
+            if (url && typeof url === 'string') {
+              window.location.href = url;
+              return window;
+            }
+            return origOpen ? origOpen.apply(window, arguments) : window;
+          };
+          document.addEventListener('click', function(e) {
+            var a = e.target && e.target.closest ? e.target.closest('a[target="_blank"]') : null;
+            if (a && a.href) {
+              e.preventDefault();
+              window.location.href = a.href;
+            }
+          }, true);
+          function report(raw) {
+            if (!raw || typeof raw !== 'string') return;
+            var text = raw;
+            try {
+              if (text.indexOf('%22') >= 0 || text.indexOf('%7B') >= 0 || text.indexOf('%7b') >= 0) {
+                text = decodeURIComponent(text.replace(/\\+/g, ' '));
+              }
+            } catch (_) {}
+            var m = text.match(/"account"\\s*:\\s*"(\\d{4,12})"/);
+            if (m && m[1]) {
+              window.__ahpuCardAccount = m[1];
+              if (window.$_bridgeChannel && window.$_bridgeChannel.postMessage) {
+                window.$_bridgeChannel.postMessage(m[1]);
+              }
+            }
+          }
+          var origXhrOpen = XMLHttpRequest.prototype.open;
+          var origXhrSend = XMLHttpRequest.prototype.send;
+          XMLHttpRequest.prototype.open = function(method, url) {
+            this.__ahpuUrl = typeof url === 'string' ? url : '';
+            return origXhrOpen.apply(this, arguments);
+          };
+          XMLHttpRequest.prototype.send = function(body) {
+            var u = this.__ahpuUrl || '';
+            if (u.indexOf('Tsm.html') >= 0) {
+              if (typeof body === 'string') report(body);
+              this.addEventListener('load', function() {
+                try { report(this.responseText); } catch (_) {}
+              });
+            }
+            return origXhrSend.apply(this, arguments);
+          };
+        })();
+      ''');
+    } catch (_) {}
+  }
+
+  Future<void> _openElecQueryPage() async {
+    final String cur = await _web.currentUrl() ?? '';
+    final Uri? uri = Uri.tryParse(cur);
+    final Uri target = (uri != null && uri.port == 8053)
+        ? ElectricityController.cardToElecUri
+        : ElectricityController.checkEleUri;
+    await _web.loadRequest(target);
   }
 
   Future<void> _captureAndClose() async {
     if (_syncing) return;
     setState(() => _syncing = true);
     try {
-      final Object cookieObj = await _web.runJavaScriptReturningResult(
-        'document.cookie',
+      // 优先通过原生 Android CookieManager 读取包含 HttpOnly JSESSIONID 的完整 Cookie
+      String cookie = await NativeBridge.instance.getWebViewCookies(
+        ElectricityController.checkEleUri.toString(),
       );
-      final Object htmlObj = await _web.runJavaScriptReturningResult(
-        'document.documentElement ? document.documentElement.outerHTML : ""',
-      );
-      final String cookie = _unquoteJs('$cookieObj');
-      final String html = _unquoteJs('$htmlObj');
-      final String? account = ElectricityController.extractCardAccount(html);
+      if (!cookie.toUpperCase().contains('JSESSIONID=')) {
+        final Object jsCookieObj = await _web.runJavaScriptReturningResult(
+          'document.cookie',
+        );
+        final String jsCookie = _unquoteJs('$jsCookieObj');
+        if (jsCookie.isNotEmpty) {
+          cookie = cookie.isEmpty ? jsCookie : '$cookie; $jsCookie';
+        }
+      }
+
+      String? account = _capturedAccount;
+      if (account == null || account.isEmpty) {
+        try {
+          final Object accObj = await _web.runJavaScriptReturningResult('''
+            (function() {
+              if (window.__ahpuCardAccount && /^\\d{4,12}\$/.test(String(window.__ahpuCardAccount))) {
+                return String(window.__ahpuCardAccount);
+              }
+              var el = document.querySelector('select[id*="acc"], select[name*="acc"], input[name="account"], #account');
+              if (el && el.value && /^\\d{4,12}\$/.test(String(el.value).trim())) {
+                return String(el.value).trim();
+              }
+              var html = document.documentElement ? document.documentElement.innerHTML : '';
+              var m = html.match(/"account"\\s*:\\s*"(\\d{4,12})"/) ||
+                      html.match(/account\\s*[:=]\\s*['"](\\d{4,12})['"]/);
+              return m ? m[1] : '';
+            })();
+          ''');
+          final String decoded = _unquoteJs('$accObj').trim();
+          if (RegExp(r'^\d{4,12}$').hasMatch(decoded)) {
+            account = decoded;
+          }
+        } catch (_) {}
+      }
+
+      if (!cookie.toUpperCase().contains('JSESSIONID=')) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('未检测到电控会话，请先登录一卡通并点击「进入电控」后再点完成授权'),
+          ),
+        );
+        return;
+      }
+
       await widget.controller.saveAuthorizedSession(
         cookieString: cookie,
         cardAccount: account,
@@ -524,6 +695,10 @@ class _ElectricityAuthWebViewState extends State<_ElectricityAuthWebView> {
   String _unquoteJs(String raw) {
     final String t = raw.trim();
     if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
+      try {
+        final Object? decoded = jsonDecode(t);
+        if (decoded is String) return decoded;
+      } catch (_) {}
       return t
           .substring(1, t.length - 1)
           .replaceAll(r'\"', '"')
@@ -534,17 +709,48 @@ class _ElectricityAuthWebViewState extends State<_ElectricityAuthWebView> {
 
   @override
   Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
     return Scaffold(
       appBar: AppBar(
+        leading: IconButton(
+          tooltip: '关闭',
+          onPressed: () => Navigator.of(context).pop(),
+          icon: const Icon(Icons.close_rounded),
+        ),
         title: const Text('一卡通电控授权'),
         actions: <Widget>[
           TextButton(
+            onPressed: _openElecQueryPage,
+            child: const Text('进入电控'),
+          ),
+          TextButton(
             onPressed: _syncing ? null : _captureAndClose,
-            child: const Text('完成授权'),
+            child: Text(_syncing ? '同步中…' : '完成授权'),
           ),
         ],
       ),
-      body: WebViewWidget(controller: _web),
+      body: Column(
+        children: <Widget>[
+          if (_progress > 0 && _progress < 1.0)
+            LinearProgressIndicator(
+              value: _progress,
+              minHeight: 2,
+              color: p.accent,
+            ),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            color: p.accentContainer,
+            child: Text(
+              '1. 登录一卡通大厅（:8053） → 2. 点右上角「进入电控」 → 3. 点「完成授权」即可自动查询电费',
+              style: PrismTypography.caption1.copyWith(
+                color: p.onAccentContainer,
+              ),
+            ),
+          ),
+          Expanded(child: WebViewWidget(controller: _web)),
+        ],
+      ),
     );
   }
 }

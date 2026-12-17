@@ -267,7 +267,7 @@ class JwxtContract extends ServiceContract<void> {
   final String? refererPath;
 
   @override
-  String get id => 'ahpu.jwxt.$moduleId';
+  String get id => 'ahpu.jwxt';
 
   @override
   String get casServiceUrl => CampusServiceUrl.jwxt;
@@ -275,24 +275,6 @@ class JwxtContract extends ServiceContract<void> {
   @override
   Future<void> establish(HttpPool pool, Uri casLandingUri) async {
     await WebVpnContract.landWithEnlinkFallback(pool, casLandingUri);
-    final String? entry = entryPath;
-    if (entry != null && entry.isNotEmpty) {
-      final String norm = entry.startsWith('/') ? entry : '/$entry';
-      final Response<dynamic> entered = await pool.sendCampus(
-        RequestOptions(
-          path: 'http://${CampusHosts.jwxt}$norm',
-          method: 'GET',
-        ),
-      );
-      if (WebVpnContract.isLandingFailed(entered)) {
-        throw CampusAuthError(
-          '教务子模块入口登录未完成，请稍后重试',
-          code: 'jwxt_entry_failed',
-          stage: 'jwxt.establish',
-          statusCode: entered.statusCode,
-        );
-      }
-    }
   }
 
   @override

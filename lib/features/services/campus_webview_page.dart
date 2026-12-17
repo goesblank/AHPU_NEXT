@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../../core/auth/ahpu_auth_engine.dart';
 import '../../core/auth/wxsmart_hall.dart';
 import '../../core/design/prism.dart';
 import '../../core/logging/app_log.dart';
@@ -71,6 +72,9 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
       }
 
       final Uri finalUri = await HttpPool.instance.resolveWebViewUri(target);
+      await AhpuAuthEngine.instance.syncCookiesToWebView(
+        extraUris: <Uri>[target, finalUri],
+      );
       _log.info(
         'webview.resolve.ok',
         fields: <String, Object?>{

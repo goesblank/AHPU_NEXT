@@ -118,8 +118,18 @@ abstract final class DiagnosticRedactor {
   );
   // 匹配 12 位学号（首数字 1-9），避免误伤 13 位毫秒级时间戳
   static final RegExp _studentIdRe = RegExp(r'\b([1-9]\d{3})\d{4}(\d{4})\b');
+  // 匹配 10 位安工程学号（如 3241xxxxxx）与 11 位手机号（1[3-9]xxxxxxxxx）
+  static final RegExp _mobileRe = RegExp(r'\b(1[3-9]\d)\d{4}(\d{4})\b');
+  static final RegExp _shortIdRe = RegExp(
+    r'((?:username|xh|cardNumber|studentId)["\x27=: ]+)(\d{4})\d{2,4}(\d{4})',
+    caseSensitive: false,
+  );
+  static final RegExp _jsonPersonalRe = RegExp(
+    r'("(?:xm|name|realName|phone|mobile)"\s*:\s*")([^"]{1,24})(")',
+    caseSensitive: false,
+  );
 
-  /// 对字符串中的票据、令牌、JWT 与 12 位学号进行定点脱敏。
+  /// 对字符串中的票据、令牌、JWT、学号、手机号与姓名进行定点脱敏。
   static String redactText(String raw) {
     if (raw.isEmpty) return raw;
     var out = raw.replaceAllMapped(
@@ -131,6 +141,18 @@ abstract final class DiagnosticRedactor {
     out = out.replaceAllMapped(
       _studentIdRe,
       (Match m) => '${m.group(1)}****${m.group(2)}',
+    );
+    out = out.replaceAllMapped(
+      _mobileRe,
+      (Match m) => '${m.group(1)}****${m.group(2)}',
+    );
+    out = out.replaceAllMapped(
+      _shortIdRe,
+      (Match m) => '${m.group(1)}${m.group(2)}****${m.group(3)}',
+    );
+    out = out.replaceAllMapped(
+      _jsonPersonalRe,
+      (Match m) => '${m.group(1)}***${m.group(3)}',
     );
     return out;
   }

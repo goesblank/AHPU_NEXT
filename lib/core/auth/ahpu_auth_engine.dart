@@ -4,9 +4,11 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 import '../config/campus_config.dart';
 import '../logging/app_log.dart';
+import '../native/native_bridge.dart';
 import '../net/http_pool.dart';
 import '../net/webvpn_codec.dart';
 import '../storage/secure_vault.dart';
@@ -224,7 +226,93 @@ class AhpuAuthEngine {
     _casWarmInflight = null;
     await vault.delete(_credKey);
     await pool.clearAllCookies();
+    try {
+      await WebViewCookieManager().clearCookies();
+    } catch (_) {}
     _log.info('auth.unbound');
+  }
+
+  /// 将统一身份认证（`CASTGC`）、校外 WebVPN（`:443`/`:10443`）与目标业务 Cookie
+  /// 同步注入 Android WebView，实现一次绑定全站网页免二次登录。
+  Future<void> syncCookiesToWebView({
+    List<Uri> extraUris = const <Uri>[],
+    bool ensureWebVpn = true,
+  }) async {
+    final PortalCredential? cred = credential.value;
+    if (cred != null) {
+      try {
+        if (ensureWebVpn && await pool.detector.shouldUseWebVpn()) {
+          await _ensureWebVpnReady();
+        } else {
+          final List<Cookie> casCookies = await pool.cookieJar.loadForRequest(
+            Uri.parse('$_authBase$_loginPath'),
+          );
+          final bool hasTgc = casCookies.any(
+            (Cookie c) =>
+                c.name.toUpperCase() == 'CASTGC' && c.value.trim().isNotEmpty,
+          );
+          if (!hasTgc) {
+            await _casAcquireLanding(CampusServiceUrl.ehall, cred);
+          }
+        }
+      } catch (error, stackTrace) {
+        _log.warning(
+          'webview.sso_prewarm_failed',
+          error: error,
+          stackTrace: stackTrace,
+        );
+      }
+    }
+
+    try {
+      final WebViewCookieManager manager = WebViewCookieManager();
+      final Set<Uri> targets = <Uri>{
+        Uri.parse('$_authBase$_loginPath'),
+        Uri.parse('https://${CampusHosts.webvpn}/'),
+        Uri.parse('https://${CampusHosts.webvpn}:10443/'),
+        Uri.parse('http://${CampusHosts.jwxt}/ahpu/'),
+        Uri.parse('http://${CampusHosts.secondClass}/'),
+        Uri.parse('http://${CampusHosts.wxsmart}/'),
+        ...extraUris,
+      };
+      for (final Uri u in extraUris) {
+        if (pool.codec.shouldProxyHost(u.host)) {
+          targets.add(pool.codec.rewriteUri(u));
+        }
+      }
+      int syncedCount = 0;
+      final Set<String> dedupe = <String>{};
+      for (final Uri uri in targets) {
+        if (!uri.hasAuthority) continue;
+        final List<Cookie> cookies = await pool.cookieJar.loadForRequest(uri);
+        for (final Cookie c in cookies) {
+          final String domain = c.domain ?? uri.host;
+          final String path = c.path ?? '/';
+          final String sig = '$domain|$path|${c.name}';
+          if (!dedupe.add(sig)) continue;
+          await manager.setCookie(
+            WebViewCookie(
+              name: c.name,
+              value: c.value,
+              domain: domain,
+              path: path,
+            ),
+          );
+          syncedCount++;
+        }
+      }
+      await NativeBridge.instance.flushWebViewCookies();
+      _log.info(
+        'webview.cookies_synced',
+        fields: <String, Object?>{'count': syncedCount},
+      );
+    } catch (error, stackTrace) {
+      _log.warning(
+        'webview.cookies_sync_failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
   }
 
   /// 主动失效指定或全部子系统内存会话标记（不清除账号密码）。

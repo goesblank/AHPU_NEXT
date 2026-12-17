@@ -78,29 +78,79 @@ void main() {
     });
   });
 
-  group('SecondClass warnings & web detail URI', () {
+  group('SecondClass real-server parsers, warnings & web detail URI', () {
+    test('parses real getXf, ActivityForStu, and uppercase messageList payloads', () {
+      final SecondClassCreditItem credit = SecondClassCreditItem.fromJson(
+        const <String, dynamic>{
+          'hdmc': '主题健步打卡活动',
+          'score': '2.00',
+          'allxs': 2.0,
+          'ekey': '壮',
+          'submk': '体',
+          'xnxq': '2026-2027-1',
+          'czsj': '2026-10-28 16:56',
+          'name': '完成要求2次',
+        },
+      );
+      expect(credit.title, '主题健步打卡活动');
+      expect(credit.category, FiveEduCategory.ti);
+      expect(credit.hours, 2.0);
+      expect(credit.term, '2026-2027-1');
+
+      final SecondClassActivity act = SecondClassActivity.fromServerJson(
+        const <String, dynamic>{
+          'acid': 'ACT_1001',
+          'name': '强化宿舍安全团日活动',
+          'body': '安全用电科普',
+          'startdatetime': '2026-12-21 18:30:00',
+          'location': '5j102',
+          'ekey': '正 德',
+          'hdxs': 4,
+          'bmcount': 22,
+          'hdjbmc': '班级',
+          'zzmc': '车辆264',
+          'acstatus': 5,
+        },
+      );
+      expect(act.id, 'ACT_1001');
+      expect(act.title, '强化宿舍安全团日活动');
+      expect(act.category, FiveEduCategory.de);
+      expect(act.hoursText, '4');
+      expect(act.enrolledCount, 22);
+      expect(act.statusText, '报名中');
+
+      final SecondClassNotice notice = SecondClassNotice.fromServerJson(
+        const <String, dynamic>{
+          'ID': 'N_01',
+          'TITLE': '关于第二课堂共性问题与解决办法',
+          'NEWSDATE': '2025-11-22 04:33:35',
+          'ZZMC': '校第二课堂运营中心',
+        },
+      );
+      expect(notice.id, 'N_01');
+      expect(notice.title, contains('共性问题'));
+      expect(notice.sender, '校第二课堂运营中心');
+    });
+
     test('detects five-education gaps even when total hours exceed target', () {
       final SecondClassOverview ov = SecondClassOverview(
-        majorLabel: '机器人工程',
-        orgCount: 4,
-        totalHours: 180,
-        byCategory: const <FiveEduCategory, double>{
-          FiveEduCategory.de: 18,
-          FiveEduCategory.zhi: 60,
-          FiveEduCategory.ti: 40,
-          FiveEduCategory.mei: 40,
-          FiveEduCategory.lao: 22,
-        },
-        items: const <SecondClassCreditItem>[],
+        profile: const SecondClassProfile(major: '机器人工程', className: '机器人241'),
+        items: const <SecondClassCreditItem>[
+          SecondClassCreditItem(title: '德育项目', categoryName: '德', hours: 18),
+          SecondClassCreditItem(title: '智育项目', categoryName: '智', hours: 60),
+          SecondClassCreditItem(title: '体育项目', categoryName: '体', hours: 40),
+          SecondClassCreditItem(title: '美育项目', categoryName: '美', hours: 40),
+          SecondClassCreditItem(title: '劳育项目', categoryName: '劳', hours: 22),
+        ],
         notices: const <SecondClassNotice>[],
         pendingApprovals: 0,
         fetchedAt: DateTime(2026, 12, 17),
       );
-      final warn = ov.evaluateWarning(const GraduationWarningConfig());
-      expect(warn.hasWarning, isTrue);
-      expect(warn.totalGap, 0);
-      expect(warn.gaps[FiveEduCategory.de], 22);
-      expect(warn.gaps[FiveEduCategory.lao], 18);
+      final warn = ov.evaluateWarning(const SecondClassWarningConfig());
+      expect(warn.isWarning, isTrue);
+      expect(warn.totalHours, 180);
+      expect(warn.categoryGaps[FiveEduCategory.de], 22);
+      expect(warn.categoryGaps[FiveEduCategory.lao], 18);
     });
 
     test('builds valid official web detail URI with JSON info parameter', () {

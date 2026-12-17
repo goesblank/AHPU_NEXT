@@ -190,22 +190,57 @@ class _StudyTabState extends State<StudyTab> {
                             ],
                           ),
                           const SizedBox(height: PrismSpacing.sm),
-                          PrismSegmentedControl<String>(
-                            height: 38,
-                            selected: effectiveScope,
-                            onChanged: (String v) =>
-                                setState(() => _gpaScope = v),
-                            items: <PrismSegmentItem<String>>[
-                              const PrismSegmentItem<String>(
-                                value: 'all',
-                                label: '总绩点',
+                          if (terms.length <= 1)
+                            PrismSegmentedControl<String>(
+                              height: 38,
+                              selected: effectiveScope,
+                              onChanged: (String v) =>
+                                  setState(() => _gpaScope = v),
+                              items: <PrismSegmentItem<String>>[
+                                const PrismSegmentItem<String>(
+                                  value: 'all',
+                                  label: '总绩点',
+                                ),
+                                PrismSegmentItem<String>(
+                                  value: latestTerm,
+                                  label: latestTerm,
+                                ),
+                              ],
+                            )
+                          else
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: <Widget>[
+                                  PrismStatusChip(
+                                    label: '总绩点',
+                                    backgroundColor: effectiveScope == 'all'
+                                        ? p.accentContainer
+                                        : p.surfaceBlock,
+                                    foregroundColor: effectiveScope == 'all'
+                                        ? p.onAccentContainer
+                                        : p.textSecondary,
+                                    onTap: () =>
+                                        setState(() => _gpaScope = 'all'),
+                                  ),
+                                  for (final TermAcademicStats t
+                                      in terms) ...<Widget>[
+                                    const SizedBox(width: 8),
+                                    PrismStatusChip(
+                                      label: t.term,
+                                      backgroundColor: effectiveScope == t.term
+                                          ? p.accentContainer
+                                          : p.surfaceBlock,
+                                      foregroundColor: effectiveScope == t.term
+                                          ? p.onAccentContainer
+                                          : p.textSecondary,
+                                      onTap: () =>
+                                          setState(() => _gpaScope = t.term),
+                                    ),
+                                  ],
+                                ],
                               ),
-                              PrismSegmentItem<String>(
-                                value: latestTerm,
-                                label: latestTerm,
-                              ),
-                            ],
-                          ),
+                            ),
                           const SizedBox(height: PrismSpacing.md),
                           PrismBlock(
                             child: Row(
@@ -239,6 +274,43 @@ class _StudyTabState extends State<StudyTab> {
                               ],
                             ),
                           ),
+                          if (snap != null &&
+                              snap.requiredCredits.isNotEmpty) ...<Widget>[
+                            const SizedBox(height: PrismSpacing.sm),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: <Widget>[
+                                Flexible(
+                                  child: Text(
+                                    '学分进度 已获 ${snap.earnedCredits.isEmpty ? '0' : snap.earnedCredits} / 应修 ${snap.requiredCredits}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: PrismTypography.caption1.copyWith(
+                                      color: p.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '${(snap.creditProgress * 100).toStringAsFixed(1)}%',
+                                  style: PrismTypography.caption1.copyWith(
+                                    color: p.accent,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(99),
+                              child: LinearProgressIndicator(
+                                value: snap.creditProgress,
+                                minHeight: 6,
+                                backgroundColor: p.surfaceBlock,
+                                color: p.accent,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     );
@@ -246,41 +318,138 @@ class _StudyTabState extends State<StudyTab> {
                 ),
                 const SizedBox(height: PrismSpacing.cardGap),
 
-                // 3. 成绩查询卡
-                PrismCard(
-                  onTap: () => context.push('/apps/scores'),
-                  child: Row(
-                    children: <Widget>[
-                      PrismIconTile(
-                        icon: Icons.bar_chart_rounded,
-                        tint: const Color(0xFF7C3AED),
-                        size: 40,
-                        iconSize: 20,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              '成绩查询',
-                              style: PrismTypography.headline.copyWith(
-                                color: p.textPrimary,
+                // 3. 成绩查询卡（实时直观展示最近学期均分、通过门数、学分与最新课程成绩）
+                ListenableBuilder(
+                  listenable: widget.academicController,
+                  builder: (BuildContext context, _) {
+                    final AcademicSnapshot? snap =
+                        widget.academicController.snapshot;
+                    final List<String> availTerms =
+                        snap?.availableTerms ?? const <String>[];
+                    final String? latestTerm =
+                        availTerms.isNotEmpty ? availTerms.first : null;
+                    final List<ScoreRecord> latestScores =
+                        (snap != null && latestTerm != null)
+                        ? snap.scoresForTerm(latestTerm)
+                        : const <ScoreRecord>[];
+                    final TermAcademicStats? latestStats =
+                        (snap != null && latestTerm != null)
+                        ? snap.statsForTerm(latestTerm)
+                        : null;
+                    final int passedCount = latestScores
+                        .where((ScoreRecord s) => s.passed)
+                        .length;
+                    final double earnedCredits = latestScores.fold<double>(
+                      0.0,
+                      (double sum, ScoreRecord r) =>
+                          sum + (double.tryParse(r.credit) ?? 0.0),
+                    );
+
+                    return PrismCard(
+                      onTap: () => context.push('/apps/scores'),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              PrismIconTile(
+                                icon: Icons.bar_chart_rounded,
+                                tint: const Color(0xFF7C3AED),
+                                size: 36,
+                                iconSize: 18,
+                                radius: PrismRadius.sm,
                               ),
-                            ),
-                            const SizedBox(height: 2),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  '成绩查询',
+                                  style: PrismTypography.headline.copyWith(
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              if (latestTerm != null)
+                                PrismStatusChip(label: latestTerm),
+                              const SizedBox(width: 4),
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                color: p.textTertiary,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: PrismSpacing.sm),
+                          if (latestScores.isEmpty)
                             Text(
                               '按学期查看课程成绩、绩点与平时/期末明细',
                               style: PrismTypography.footnote.copyWith(
                                 color: p.textSecondary,
                               ),
+                            )
+                          else ...<Widget>[
+                            PrismBlock(
+                              child: Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: _MetricColumn(
+                                      value: latestStats?.weightedAvg ?? '--',
+                                      label: '平均分',
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: _MetricColumn(
+                                      value: '$passedCount / ${latestScores.length}',
+                                      label: '通过门数',
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: _MetricColumn(
+                                      value: earnedCredits
+                                          .toStringAsFixed(
+                                            earnedCredits % 1 == 0 ? 0 : 1,
+                                          ),
+                                      label: '学期学分',
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
+                            const SizedBox(height: PrismSpacing.sm),
+                            for (int i = 0;
+                                i < latestScores.length && i < 3;
+                                i++) ...<Widget>[
+                              Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: Text(
+                                      latestScores[i].courseName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: PrismTypography.footnote.copyWith(
+                                        color: p.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    latestScores[i].score.isEmpty
+                                        ? '--'
+                                        : latestScores[i].score,
+                                    style: PrismTypography.headline.copyWith(
+                                      color: latestScores[i].passed
+                                          ? p.success
+                                          : p.danger,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (i < latestScores.length - 1 && i < 2)
+                                const SizedBox(height: 4),
+                            ],
                           ],
-                        ),
+                        ],
                       ),
-                      Icon(Icons.chevron_right_rounded, color: p.textTertiary),
-                    ],
-                  ),
+                    );
+                  },
                 ),
                 const SizedBox(height: PrismSpacing.cardGap),
 

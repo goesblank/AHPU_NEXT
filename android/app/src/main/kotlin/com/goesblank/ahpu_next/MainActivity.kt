@@ -3,6 +3,7 @@ package com.goesblank.ahpu_next
 import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.os.Build
+import android.webkit.CookieManager
 import androidx.glance.appwidget.updateAll
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -68,6 +69,20 @@ class MainActivity : FlutterActivity() {
                             }
                             result.success(true)
                         }
+                    }
+                    "getWebViewCookies" -> {
+                        val url = call.argument<String>("url")
+                        if (url.isNullOrBlank()) {
+                            result.success("")
+                        } else {
+                            val cm = CookieManager.getInstance()
+                            cm.flush()
+                            result.success(cm.getCookie(url) ?: "")
+                        }
+                    }
+                    "flushWebViewCookies" -> {
+                        CookieManager.getInstance().flush()
+                        result.success(true)
                     }
                     else -> result.notImplemented()
                 }

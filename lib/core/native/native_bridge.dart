@@ -112,4 +112,31 @@ class NativeBridge {
       return false;
     }
   }
+
+  /// 通过 Android 原生 `CookieManager` 读取指定 URL 的完整 Cookie（包含 `HttpOnly` 的 `JSESSIONID`）。
+  Future<String> getWebViewCookies(String url) async {
+    try {
+      final String? raw = await _channel.invokeMethod<String>(
+        'getWebViewCookies',
+        <String, Object?>{'url': url},
+      );
+      return raw ?? '';
+    } on MissingPluginException {
+      return '';
+    } catch (error, stackTrace) {
+      _log.warning(
+        'webview.cookies_read_failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return '';
+    }
+  }
+
+  /// 强制将 Android WebView Cookie 刷入底层存储。
+  Future<void> flushWebViewCookies() async {
+    try {
+      await _channel.invokeMethod<bool>('flushWebViewCookies');
+    } catch (_) {}
+  }
 }
