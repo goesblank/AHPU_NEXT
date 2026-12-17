@@ -275,7 +275,39 @@ class AhpuAuthEngine {
         }
         return res;
       } on DioException catch (err, st) {
-        throw _wrapDioError(err, st, stage: contract.id);
+        final CampusNetworkError wrapped = _wrapDioError(
+          err,
+          st,
+          stage: contract.id,
+        );
+        _log.warning(
+          'service.dio_error',
+          traceId: traceId,
+          fields: <String, Object?>{
+            'service': contract.id,
+            'attempt': attempt,
+            'code': wrapped.code,
+            'status': wrapped.statusCode,
+          },
+          error: wrapped.cause ?? wrapped,
+          stackTrace: st,
+        );
+        throw wrapped;
+      } on CampusException catch (err, st) {
+        _log.warning(
+          'service.campus_error',
+          traceId: traceId,
+          fields: <String, Object?>{
+            'service': contract.id,
+            'attempt': attempt,
+            'code': err.code,
+            'stage': err.stage,
+            'status': err.statusCode,
+          },
+          error: err.cause ?? err,
+          stackTrace: err.originalStackTrace ?? st,
+        );
+        rethrow;
       }
     }
     throw CampusAuthError(
@@ -317,7 +349,16 @@ class AhpuAuthEngine {
       throw const CampusCredentialError('请先在「我的」中绑定统一身份认证账号');
     }
 
-    if (contract.needsWebVpnOffCampus && await pool.detector.shouldUseWebVpn()) {
+    final bool useWebVpn =
+        contract.needsWebVpnOffCampus && await pool.detector.shouldUseWebVpn();
+    _log.info(
+      'service.establish.start',
+      fields: <String, Object?>{
+        'service': contract.id,
+        'useWebVpn': useWebVpn,
+      },
+    );
+    if (useWebVpn) {
       await _ensureWebVpnReady();
     }
 
@@ -325,13 +366,31 @@ class AhpuAuthEngine {
     if (_casWarmInflight != null) {
       await _casWarmInflight;
     }
-    final Uri landingUri = await _casAcquireLanding(
-      contract.casServiceUrl,
-      cred,
-    );
-    final TSession session = await contract.establish(pool, landingUri);
-    _serviceSessions[contract.id] = session;
-    return session;
+    try {
+      final Uri landingUri = await _casAcquireLanding(
+        contract.casServiceUrl,
+        cred,
+      );
+      final TSession session = await contract.establish(pool, landingUri);
+      _serviceSessions[contract.id] = session;
+      _log.info(
+        'service.establish.ok',
+        fields: <String, Object?>{
+          'service': contract.id,
+          'landingHost': landingUri.host,
+          'landingPath': landingUri.path,
+        },
+      );
+      return session;
+    } catch (error, stackTrace) {
+      _log.warning(
+        'service.establish.failed',
+        fields: <String, Object?>{'service': contract.id},
+        error: error,
+        stackTrace: stackTrace,
+      );
+      rethrow;
+    }
   }
 
   Future<void> _ensureWebVpnReady() async {
@@ -347,9 +406,17 @@ class AhpuAuthEngine {
     }
     late final Future<void> task;
     task = () async {
+      _log.info('webvpn.establish.start');
       final Uri landing = await _casAcquireLanding(vpn.casServiceUrl, cred);
       await vpn.establish(pool, landing);
       _serviceSessions[vpn.id] = true;
+      _log.info(
+        'webvpn.establish.ok',
+        fields: <String, Object?>{
+          'landingHost': landing.host,
+          'landingPath': landing.path,
+        },
+      );
     }().whenComplete(() {
       if (identical(_webVpnInflight, task)) {
         _webVpnInflight = null;
@@ -381,6 +448,13 @@ class AhpuAuthEngine {
 
       // 已有有效 CASTGC 票根，服务端直接 302 派发业务 ST 票据
       if (!openLanded.path.contains(_loginPath)) {
+        _log.debug(
+          'cas.sso_reused',
+          fields: <String, Object?>{
+            'landingHost': openLanded.host,
+            'landingPath': openLanded.path,
+          },
+        );
         return openLanded;
       }
 
@@ -462,6 +536,13 @@ class AhpuAuthEngine {
             stage: 'cas.submit',
           );
         }
+        _log.info(
+          'cas.login.ok',
+          fields: <String, Object?>{
+            'landingHost': landed.host,
+            'landingPath': landed.path,
+          },
+        );
         return landed;
       } finally {
         if (!gate.isCompleted) gate.complete();

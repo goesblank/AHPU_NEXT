@@ -167,8 +167,18 @@ class SecondClassController extends ChangeNotifier {
         fetchedAt: DateTime.now(),
       );
       await _cache.put('second_class', 'overview', _overview!.toJson());
-    } on CampusException catch (e) {
+    } on CampusException catch (e, st) {
       _error = e.message;
+      _log.warning(
+        'overview.campus_error',
+        fields: <String, Object?>{
+          'code': e.code,
+          'stage': e.stage,
+          'status': e.statusCode,
+        },
+        error: e.cause ?? e,
+        stackTrace: e.originalStackTrace ?? st,
+      );
     } catch (error, stackTrace) {
       _error = '第二课堂数据同步失败，请稍后重试';
       _log.warning('overview.failed', error: error, stackTrace: stackTrace);
@@ -227,10 +237,21 @@ class SecondClassController extends ChangeNotifier {
         );
       }
       _squareActivities = parseActivityList(raw);
-    } on CampusException catch (e) {
+    } on CampusException catch (e, st) {
       _error = e.message;
-    } catch (e) {
+      _log.warning(
+        'square.campus_error',
+        fields: <String, Object?>{
+          'code': e.code,
+          'stage': e.stage,
+          'status': e.statusCode,
+        },
+        error: e.cause ?? e,
+        stackTrace: e.originalStackTrace ?? st,
+      );
+    } catch (e, st) {
       _error = '活动广场加载失败，请稍后重试';
+      _log.warning('square.failed', error: e, stackTrace: st);
     } finally {
       _loadingSquare = false;
       notifyListeners();

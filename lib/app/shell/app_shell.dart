@@ -73,14 +73,15 @@ class _AppShellState extends State<AppShell> {
               excluding: i != _index,
               child: IgnorePointer(
                 ignoring: i != _index,
-                child: TickerMode(
-                  enabled: i == _index,
-                  child: AnimatedOpacity(
-                    opacity: i == _index ? 1.0 : 0.0,
-                    duration: reduceMotion
-                        ? Duration.zero
-                        : PrismDurations.tabFade,
-                    curve: Curves.easeInOut,
+                // AnimatedOpacity 必须位于 TickerMode 之外，否则切走瞬间 Ticker 被冻结在 opacity=1.0 导致多页重叠
+                child: AnimatedOpacity(
+                  opacity: i == _index ? 1.0 : 0.0,
+                  duration: reduceMotion
+                      ? Duration.zero
+                      : PrismDurations.tabFade,
+                  curve: Curves.easeInOut,
+                  child: TickerMode(
+                    enabled: i == _index,
                     child: widget.pages[i],
                   ),
                 ),

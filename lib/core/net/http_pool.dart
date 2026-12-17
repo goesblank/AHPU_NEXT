@@ -252,6 +252,104 @@ class WebVpnRoutingInterceptor extends Interceptor {
   }
 }
 
+/// 全链路脱敏 HTTP 诊断拦截器：记录每次请求的路由、状态、耗时、Cookie 名称与正文预览。
+class DiagnosticHttpInterceptor extends Interceptor {
+  DiagnosticHttpInterceptor({required this.channel});
+
+  static const String _startAtKey = 'ahpu.diag.startMs';
+  static final ScopedLogger _log = AppLog.logger('core.net.http');
+
+  final String channel;
+
+  @override
+  void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
+    options.extra[_startAtKey] = DateTime.now().millisecondsSinceEpoch;
+    handler.next(options);
+  }
+
+  @override
+  void onResponse(
+    Response<dynamic> response,
+    ResponseInterceptorHandler handler,
+  ) {
+    final RequestOptions req = response.requestOptions;
+    final int? startMs = req.extra[_startAtKey] as int?;
+    final int elapsedMs = startMs == null
+        ? 0
+        : DateTime.now().millisecondsSinceEpoch - startMs;
+    final int status = response.statusCode ?? 0;
+    final String? location = response.headers.value(HttpHeaders.locationHeader);
+    final String contentType =
+        response.headers.value(HttpHeaders.contentTypeHeader) ?? '';
+    final Uri? originalUri = req.extra[kExtraOriginalUri] as Uri?;
+    final RedactedBodyPreview? bodyPreview = AppLog.instance.captureBodies
+        ? DiagnosticRedactor.previewBody(response.data)
+        : null;
+
+    final Map<String, Object?> fields = <String, Object?>{
+      'channel': channel,
+      'method': req.method,
+      'url': req.uri.toString(),
+      if (originalUri != null) 'originalUrl': originalUri.toString(),
+      'usedWebVpn': req.extra[kExtraUsedWebVpn] == true,
+      'status': status,
+      'elapsedMs': elapsedMs,
+      if (contentType.isNotEmpty) 'contentType': contentType,
+      'location': ?location,
+      'reqHeaders': DiagnosticRedactor.redactHeaders(req.headers),
+      'resHeaders': DiagnosticRedactor.redactHeaders(response.headers.map),
+      if (bodyPreview != null) 'bodyLength': bodyPreview.totalLength,
+      if (bodyPreview != null && bodyPreview.truncated) 'bodyTruncated': true,
+      if (bodyPreview != null && bodyPreview.text.isNotEmpty)
+        'body': bodyPreview.text,
+    };
+
+    if (status >= 400) {
+      _log.warning('http.response', fields: fields);
+    } else {
+      _log.debug('http.response', fields: fields);
+    }
+    handler.next(response);
+  }
+
+  @override
+  void onError(DioException err, ErrorInterceptorHandler handler) {
+    final RequestOptions req = err.requestOptions;
+    final int? startMs = req.extra[_startAtKey] as int?;
+    final int elapsedMs = startMs == null
+        ? 0
+        : DateTime.now().millisecondsSinceEpoch - startMs;
+    final Uri? originalUri = req.extra[kExtraOriginalUri] as Uri?;
+    final Response<dynamic>? res = err.response;
+    final RedactedBodyPreview? bodyPreview =
+        (res != null && AppLog.instance.captureBodies)
+        ? DiagnosticRedactor.previewBody(res.data)
+        : null;
+
+    _log.warning(
+      'http.error',
+      fields: <String, Object?>{
+        'channel': channel,
+        'method': req.method,
+        'url': req.uri.toString(),
+        if (originalUri != null) 'originalUrl': originalUri.toString(),
+        'usedWebVpn': req.extra[kExtraUsedWebVpn] == true,
+        'dioType': err.type.name,
+        if (res?.statusCode != null) 'status': res!.statusCode,
+        'elapsedMs': elapsedMs,
+        'reqHeaders': DiagnosticRedactor.redactHeaders(req.headers),
+        if (res != null)
+          'resHeaders': DiagnosticRedactor.redactHeaders(res.headers.map),
+        if (bodyPreview != null && bodyPreview.text.isNotEmpty)
+          'body': bodyPreview.text,
+      },
+      error: err.error ?? err.message ?? err,
+      stackTrace: err.stackTrace,
+    );
+    handler.next(err);
+  }
+}
+
 /// 全局 Keep-Alive 长连接复用池。
 ///
 /// - 校内通道 [campusDio] 与公网通道 [publicDio] 严格隔离（公网请求绝不携带门户 Cookie）；
@@ -373,6 +471,25 @@ class HttpPool {
 
     if (history.isNotEmpty) {
       response.redirects.addAll(history);
+      final bool hitLimit =
+          history.length >= maxRedirects && isRedirect(response.statusCode);
+      final Map<String, Object?> redirectFields = <String, Object?>{
+        'hops': history.length,
+        'finalStatus': response.statusCode,
+        'finalUrl': response.realUri.toString(),
+        'chain': <Map<String, Object?>>[
+          for (final RedirectRecord r in history)
+            <String, Object?>{
+              'status': r.statusCode,
+              'to': r.location.toString(),
+            },
+        ],
+      };
+      if (hitLimit) {
+        _log.warning('pool.redirect_limit_hit', fields: redirectFields);
+      } else {
+        _log.debug('pool.redirect_chain', fields: redirectFields);
+      }
     }
     return response;
   }
@@ -413,6 +530,7 @@ class HttpPool {
     dio.interceptors.addAll(<Interceptor>[
       WebVpnRoutingInterceptor(detector: detector, codec: codec),
       GatewaySafeCookieInterceptor(cookieJar, codec: codec),
+      DiagnosticHttpInterceptor(channel: 'campus'),
     ]);
     return dio;
   }
@@ -436,6 +554,7 @@ class HttpPool {
             ..idleTimeout = const Duration(seconds: 30)
             ..maxConnectionsPerHost = 4,
         );
+    dio.interceptors.add(DiagnosticHttpInterceptor(channel: 'public'));
     return dio;
   }
 }

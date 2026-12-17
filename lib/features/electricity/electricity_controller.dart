@@ -153,11 +153,27 @@ class ElectricityController extends ChangeNotifier {
         _history.map((ElecRecord e) => e.toJson()).toList(growable: false),
       );
       _log.info('electricity.refreshed');
-    } on CampusAuthError catch (e) {
+    } on CampusAuthError catch (e, st) {
       _needsAuth = true;
       _error = e.message;
-    } on CampusException catch (e) {
+      _log.warning(
+        'electricity.auth_required',
+        fields: <String, Object?>{'code': e.code, 'status': e.statusCode},
+        error: e,
+        stackTrace: st,
+      );
+    } on CampusException catch (e, st) {
       _error = e.message;
+      _log.warning(
+        'electricity.campus_error',
+        fields: <String, Object?>{
+          'code': e.code,
+          'stage': e.stage,
+          'status': e.statusCode,
+        },
+        error: e.cause ?? e,
+        stackTrace: e.originalStackTrace ?? st,
+      );
     } catch (error, stackTrace) {
       _error = '宿舍电费查询失败，请检查网络或重新授权一卡通';
       _log.warning(

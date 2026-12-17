@@ -3,6 +3,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/auth/wxsmart_hall.dart';
 import '../../core/design/prism.dart';
+import '../../core/logging/app_log.dart';
 import '../../core/net/http_pool.dart';
 
 /// 统一校园网页服务承载页（移动教务 / 图书馆座位预约 / 学习通作业）。
@@ -25,6 +26,8 @@ class CampusWebViewPage extends StatefulWidget {
 }
 
 class _CampusWebViewPageState extends State<CampusWebViewPage> {
+  static final ScopedLogger _log = AppLog.logger('features.services.webview');
+
   WebViewController? _web;
   bool _resolving = true;
   double _progress = 0;
@@ -68,12 +71,49 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
       }
 
       final Uri finalUri = await HttpPool.instance.resolveWebViewUri(target);
+      _log.info(
+        'webview.resolve.ok',
+        fields: <String, Object?>{
+          'title': widget.title,
+          'targetUrl': target.toString(),
+          'finalUrl': finalUri.toString(),
+        },
+      );
       final WebViewController ctrl = WebViewController()
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
         ..setNavigationDelegate(
           NavigationDelegate(
             onProgress: (int progress) {
               if (mounted) setState(() => _progress = progress / 100.0);
+            },
+            onPageFinished: (String url) {
+              _log.debug(
+                'webview.page_finished',
+                fields: <String, Object?>{'title': widget.title, 'url': url},
+              );
+            },
+            onWebResourceError: (WebResourceError err) {
+              _log.warning(
+                'webview.resource_error',
+                fields: <String, Object?>{
+                  'title': widget.title,
+                  'code': err.errorCode,
+                  'type': err.errorType?.name,
+                  'isForMainFrame': err.isForMainFrame,
+                  'url': err.url,
+                },
+                error: err.description,
+              );
+            },
+            onHttpError: (HttpResponseError err) {
+              _log.warning(
+                'webview.http_error',
+                fields: <String, Object?>{
+                  'title': widget.title,
+                  'status': err.response?.statusCode,
+                  'url': err.request?.uri.toString(),
+                },
+              );
             },
             onNavigationRequest: (NavigationRequest req) {
               final DateTime now = DateTime.now();
@@ -83,7 +123,24 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
                 _rapidRedirects = 0;
               }
               _lastNavAt = now;
+              _log.debug(
+                'webview.nav',
+                fields: <String, Object?>{
+                  'title': widget.title,
+                  'url': req.url,
+                  'isMainFrame': req.isMainFrame,
+                  'rapidCount': _rapidRedirects,
+                },
+              );
               if (_rapidRedirects >= 8) {
+                _log.warning(
+                  'webview.loop_broken',
+                  fields: <String, Object?>{
+                    'title': widget.title,
+                    'url': req.url,
+                    'rapidCount': _rapidRedirects,
+                  },
+                );
                 if (mounted) {
                   setState(() {
                     _error = '检测到服务重定向次数过多，已主动中断循环；可点击右上角刷新或切换微校园入口';
@@ -101,7 +158,13 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
         _web = ctrl;
         _resolving = false;
       });
-    } catch (e) {
+    } catch (e, st) {
+      _log.warning(
+        'webview.resolve.failed',
+        fields: <String, Object?>{'title': widget.title},
+        error: e,
+        stackTrace: st,
+      );
       if (!mounted) return;
       setState(() {
         _resolving = false;

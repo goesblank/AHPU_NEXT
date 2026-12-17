@@ -12,6 +12,7 @@ import 'package:ahpu_next/features/second_class/second_class_controller.dart';
 import 'package:ahpu_next/features/timetable/timetable_controller.dart';
 import 'package:ahpu_next/features/weather/weather_controller.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Widget _buildTestApp({
@@ -116,6 +117,52 @@ void main() {
 
       expect(find.text('AHPU Next'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('switching tabs fades out inactive tabs completely without overlap',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final PrismThemeController controller = PrismThemeController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(_buildTestApp(themeController: controller));
+      await tester.pumpAndSettle();
+
+      void expectOnlyIndexVisible(int activeIndex) {
+        final List<Element> opacityEls = find
+            .byType(AnimatedOpacity)
+            .evaluate()
+            .toList(growable: false);
+        expect(opacityEls.length, greaterThanOrEqualTo(3));
+        for (int i = 0; i < 3; i++) {
+          final RenderAnimatedOpacity ro =
+              opacityEls[i].renderObject! as RenderAnimatedOpacity;
+          expect(
+            ro.opacity.value,
+            closeTo(i == activeIndex ? 1.0 : 0.0, 0.01),
+            reason: 'tab $i opacity mismatch when active=$activeIndex',
+          );
+        }
+      }
+
+      expectOnlyIndexVisible(0);
+
+      // 首页 -> 学习 -> 我的 -> 首页，验证旧页绝不会冻结在 opacity=1.0 发生重叠
+      await tester.tap(find.byIcon(Icons.school_outlined));
+      await tester.pumpAndSettle();
+      expectOnlyIndexVisible(1);
+
+      await tester.tap(find.byIcon(Icons.person_outline_rounded).last);
+      await tester.pumpAndSettle();
+      expectOnlyIndexVisible(2);
+
+      await tester.tap(find.byIcon(Icons.home_outlined));
+      await tester.pumpAndSettle();
+      expectOnlyIndexVisible(0);
     });
   });
 }

@@ -70,6 +70,41 @@ void main() {
       expect(redacted['cookie'], '***');
       expect(redacted['status'], 200);
     });
+
+    test('redacts Cookie/Set-Cookie values while keeping names and paths, and previews body', () async {
+      final Map<String, Object?> headers = DiagnosticRedactor.redactHeaders(
+        <String, dynamic>{
+          'Cookie': 'GUESTSESSIONID=secret-guest; JSESSIONID=secret-jsid',
+          'Set-Cookie': <String>[
+            'JSESSIONID=topsecret; Path=/ahpu; HttpOnly',
+          ],
+          'Authorization': 'Bearer super-secret',
+          'X-Request-Ts': '1797523024763',
+        },
+      );
+      expect(headers['Cookie'], 'GUESTSESSIONID=***; JSESSIONID=***');
+      expect(headers['Set-Cookie'], <String>[
+        'JSESSIONID=***; Path=/ahpu; HttpOnly',
+      ]);
+      expect(headers['Authorization'], '***');
+      // 13 位时间戳不被误脱敏
+      expect(headers['X-Request-Ts'], '1797523024763');
+
+      final RedactedBodyPreview preview = DiagnosticRedactor.previewBody(
+        'user=202512340001 ${'a' * 200}',
+        maxChars: 40,
+      );
+      expect(preview.truncated, isTrue);
+      expect(preview.totalLength, greaterThan(200));
+      expect(preview.text, contains('2025****0001'));
+      expect(preview.text, isNot(contains('202512340001')));
+
+      final String exported = await AppLog.instance.exportText(
+        meta: const <String, Object?>{'version': '1.0.0'},
+      );
+      expect(exported, contains('report.header'));
+      expect(exported, contains('AHPU Next'));
+    });
   });
 
   group('HotCache & SecureVault', () {

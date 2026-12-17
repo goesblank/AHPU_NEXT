@@ -241,8 +241,18 @@ class TimetableController extends ChangeNotifier {
           'exams': exams.length,
         },
       );
-    } on CampusException catch (e) {
+    } on CampusException catch (e, st) {
       _error = e.message;
+      _log.warning(
+        'timetable.campus_error',
+        fields: <String, Object?>{
+          'code': e.code,
+          'stage': e.stage,
+          'status': e.statusCode,
+        },
+        error: e.cause ?? e,
+        stackTrace: e.originalStackTrace ?? st,
+      );
     } catch (error, stackTrace) {
       _error = '课表同步失败，请检查门户绑定或网络后重试';
       _log.warning(

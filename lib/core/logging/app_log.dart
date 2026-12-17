@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show ValueNotifier, kDebugMode;
 import 'package:path_provider/path_provider.dart';
 
 /// 诊断日志级别。
@@ -46,14 +46,27 @@ class LogEntry {
       'level': level.tag,
       'scope': scope,
       'event': event,
-      if (traceId != null) 'trace': traceId,
+      'trace': ?traceId,
       if (fields.isNotEmpty) 'fields': fields,
-      if (error != null) 'error': error,
-      if (stackTrace != null) 'stack': stackTrace,
+      'error': ?error,
+      'stack': ?stackTrace,
     };
   }
 
   String toLine() => jsonEncode(toJson());
+}
+
+/// 响应正文预览采集结果（保留完整性标记，绝不静默丢弃）。
+class RedactedBodyPreview {
+  const RedactedBodyPreview({
+    required this.text,
+    required this.totalLength,
+    required this.truncated,
+  });
+
+  final String text;
+  final int totalLength;
+  final bool truncated;
 }
 
 /// 统一脱敏器：在日志落盘与控制台输出前定点遮蔽敏感凭据与个人标识。
@@ -72,27 +85,41 @@ abstract final class DiagnosticRedactor {
     'jsessionid',
     'castgc',
     'guestsessionid',
+    'jwt',
+    'pin',
+    'signature',
+    'privatekey',
     'studentid',
     'username',
+    'userid',
     'xh',
     'xm',
     'name',
     'realname',
     'phone',
+    'mobile',
     'idcard',
+    'cardno',
+    'roomno',
+    'dorm',
+    'email',
   };
 
   static final RegExp _ticketRe = RegExp(
-    r'(ticket|accessToken|entoken|CASTGC|JSESSIONID|GUESTSESSIONID)=([^&\s;"\x27]+)',
+    r'(ticket|accessToken|entoken|CASTGC|JSESSIONID|GUESTSESSIONID|password|pwd)=([^&\s;"\x27]+)',
     caseSensitive: false,
   );
   static final RegExp _bearerRe = RegExp(
     r'(Bearer\s+)[A-Za-z0-9._~+/=-]+',
     caseSensitive: false,
   );
-  static final RegExp _studentIdRe = RegExp(r'\b(20\d{2})\d{4}(\d{4})\b');
+  static final RegExp _jwtRe = RegExp(
+    r'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b',
+  );
+  // 匹配 12 位学号（首数字 1-9），避免误伤 13 位毫秒级时间戳
+  static final RegExp _studentIdRe = RegExp(r'\b([1-9]\d{3})\d{4}(\d{4})\b');
 
-  /// 对字符串中的票据、令牌与 12 位学号进行定点脱敏。
+  /// 对字符串中的票据、令牌、JWT 与 12 位学号进行定点脱敏。
   static String redactText(String raw) {
     if (raw.isEmpty) return raw;
     var out = raw.replaceAllMapped(
@@ -100,11 +127,107 @@ abstract final class DiagnosticRedactor {
       (Match m) => '${m.group(1)}=***',
     );
     out = out.replaceAllMapped(_bearerRe, (Match m) => '${m.group(1)}***');
+    out = out.replaceAll(_jwtRe, 'eyJ***');
     out = out.replaceAllMapped(
       _studentIdRe,
       (Match m) => '${m.group(1)}****${m.group(2)}',
     );
     return out;
+  }
+
+  /// 对 HTTP 请求/响应头做安全脱敏：保留 Cookie/Set-Cookie 名称与 Path 便于排错，遮蔽值本体。
+  static Map<String, Object?> redactHeaders(Map<String, dynamic> rawHeaders) {
+    final Map<String, Object?> out = <String, Object?>{};
+    for (final MapEntry<String, dynamic> entry in rawHeaders.entries) {
+      final String key = entry.key;
+      final String lower = key.toLowerCase();
+      if (lower == 'cookie') {
+        out[key] = _redactCookieHeader(entry.value);
+        continue;
+      }
+      if (lower == 'set-cookie') {
+        out[key] = _redactSetCookieHeader(entry.value);
+        continue;
+      }
+      if (lower == 'authorization' || lower.contains('token')) {
+        out[key] = '***';
+        continue;
+      }
+      out[key] = _redactValue(entry.value);
+    }
+    return out;
+  }
+
+  static String _redactCookieHeader(Object? value) {
+    final String raw = value is Iterable ? value.join('; ') : '${value ?? ''}';
+    if (raw.trim().isEmpty) return '';
+    final List<String> names = <String>[];
+    for (final String part in raw.split(';')) {
+      final String trimmed = part.trim();
+      if (trimmed.isEmpty) continue;
+      final int eq = trimmed.indexOf('=');
+      final String name = eq > 0 ? trimmed.substring(0, eq).trim() : trimmed;
+      if (name.isNotEmpty) names.add('$name=***');
+    }
+    return names.join('; ');
+  }
+
+  static List<String> _redactSetCookieHeader(Object? value) {
+    final List<String> items = value is Iterable
+        ? value.map<String>((dynamic e) => '$e').toList()
+        : <String>['${value ?? ''}'];
+    return items.map<String>((String raw) {
+      final List<String> parts = raw.split(';');
+      if (parts.isEmpty) return '***';
+      final String first = parts.first.trim();
+      final int eq = first.indexOf('=');
+      final String maskedFirst =
+          eq > 0 ? '${first.substring(0, eq).trim()}=***' : '***';
+      final List<String> attrs = <String>[maskedFirst];
+      for (int i = 1; i < parts.length; i++) {
+        final String attr = parts[i].trim();
+        if (attr.isNotEmpty) attrs.add(redactText(attr));
+      }
+      return attrs.join('; ');
+    }).toList(growable: false);
+  }
+
+  /// 对响应正文进行脱敏与可控预览提取（附带总长度与是否截断标记）。
+  static RedactedBodyPreview previewBody(
+    Object? data, {
+    int maxChars = 6000,
+  }) {
+    if (data == null) {
+      return const RedactedBodyPreview(
+        text: '',
+        totalLength: 0,
+        truncated: false,
+      );
+    }
+    String raw;
+    if (data is String) {
+      raw = data;
+    } else if (data is List<int>) {
+      return RedactedBodyPreview(
+        text: '<binary ${data.length} bytes>',
+        totalLength: data.length,
+        truncated: false,
+      );
+    } else {
+      try {
+        raw = jsonEncode(data);
+      } catch (_) {
+        raw = '$data';
+      }
+    }
+    final int total = raw.length;
+    final bool truncated = total > maxChars;
+    final String slice = truncated ? raw.substring(0, maxChars) : raw;
+    return RedactedBodyPreview(
+      text: redactText(slice),
+      totalLength: total,
+      truncated: truncated,
+    );
   }
 
   /// 对结构化日志字段递归脱敏。
@@ -138,7 +261,7 @@ abstract final class DiagnosticRedactor {
   }
 }
 
-/// 全局轻量脱敏诊断日志中心。
+/// 全局脱敏诊断日志中心。
 ///
 /// 仅在本地环形缓冲区与缓存目录中按容量轮转保存，绝不自动上传；
 /// 业务代码一律使用 [AppLog.logger]，禁止直接调用 `print` / `debugPrint`。
@@ -147,12 +270,19 @@ class AppLog {
 
   static final AppLog instance = AppLog._();
 
-  static const int _maxMemoryEntries = 400;
-  static const int _maxDiskBytes = 512 * 1024;
+  static const int _maxMemoryEntries = 1200;
+  static const int _maxDiskBytes = 4 * 1024 * 1024;
   static int _traceSeq = 0;
 
   final ListQueue<LogEntry> _entries = ListQueue<LogEntry>(_maxMemoryEntries);
+  final ValueNotifier<int> revision = ValueNotifier<int>(0);
+
+  /// 控制台详细输出开关（关于页连点版本号 5 次切换）。
   bool verboseConsole = false;
+
+  /// 是否在诊断日志中记录完整脱敏请求/响应正文（默认开启，方便真机排障）。
+  bool captureBodies = true;
+
   File? _logFile;
   Future<void> _writeChain = Future<void>.value();
 
@@ -198,6 +328,7 @@ class AppLog {
       _entries.removeFirst();
     }
     _entries.addLast(entry);
+    revision.value++;
 
     if (kDebugMode || verboseConsole || level.index >= LogLevel.warning.index) {
       developer.log(
@@ -254,24 +385,88 @@ class AppLog {
     }
   }
 
-  /// 导出完整脱敏日志文本（优先包含磁盘留存记录）。
-  Future<String> exportText() async {
+  /// 导出完整脱敏日志文本（含设备与环境头 + 磁盘/内存留存的全部 JSONL 记录）。
+  Future<String> exportText({
+    Map<String, Object?> meta = const <String, Object?>{},
+  }) async {
     await _writeChain;
+    String body = '';
     try {
       final File? file = await _resolveLogFile();
       if (file != null && await file.exists()) {
         final String disk = await file.readAsString();
-        if (disk.trim().isNotEmpty) return disk;
+        if (disk.trim().isNotEmpty) {
+          body = disk.trimRight();
+        }
       }
     } catch (_) {
       // 回退至内存记录
     }
-    return _entries.map((LogEntry e) => e.toLine()).join('\n');
+    if (body.isEmpty && _entries.isNotEmpty) {
+      body = _entries.map((LogEntry e) => e.toLine()).join('\n');
+    }
+    final Map<String, Object?> header = DiagnosticRedactor.redactMap(
+      <String, Object?>{
+        'app': 'AHPU Next',
+        'exportedAt': DateTime.now().toIso8601String(),
+        'os': Platform.operatingSystem,
+        'osVersion': Platform.operatingSystemVersion,
+        'memoryEntries': _entries.length,
+        'captureBodies': captureBodies,
+        ...meta,
+      },
+    );
+    final String headerLine = jsonEncode(<String, Object?>{
+      'ts': DateTime.now().toIso8601String(),
+      'level': 'INFO',
+      'scope': 'diagnostics.export',
+      'event': 'report.header',
+      'fields': header,
+    });
+    if (body.isEmpty) return '$headerLine\n';
+    return '$headerLine\n$body\n';
+  }
+
+  /// 将完整脱敏诊断日志落盘为独立 `.log` 文件，供 Android 系统分享面板一键导出。
+  Future<File> writeExportFile({
+    Map<String, Object?> meta = const <String, Object?>{},
+  }) async {
+    final String content = await exportText(meta: meta);
+    final Directory cacheDir = await getApplicationCacheDirectory();
+    final Directory exportDir = Directory(
+      '${cacheDir.path}${Platform.pathSeparator}diagnostics'
+      '${Platform.pathSeparator}exports',
+    );
+    if (!await exportDir.exists()) {
+      await exportDir.create(recursive: true);
+    }
+    // 清理旧导出文件，仅保留最近 5 份
+    try {
+      final List<File> existing = exportDir
+          .listSync()
+          .whereType<File>()
+          .toList()
+        ..sort(
+          (File a, File b) =>
+              b.lastModifiedSync().compareTo(a.lastModifiedSync()),
+        );
+      for (int i = 4; i < existing.length; i++) {
+        await existing[i].delete();
+      }
+    } catch (_) {}
+
+    final int ts = DateTime.now().microsecondsSinceEpoch;
+    final File out = File(
+      '${exportDir.path}${Platform.pathSeparator}ahpu-next-diagnostics-$ts.log',
+    );
+    await out.writeAsString(content, flush: true);
+    return out;
   }
 
   /// 一键清空本机内存与磁盘诊断日志。
   Future<void> clear() async {
     _entries.clear();
+    revision.value++;
     await _writeChain;
     try {
       final File? file = await _resolveLogFile();

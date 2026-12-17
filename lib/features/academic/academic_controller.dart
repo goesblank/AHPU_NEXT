@@ -119,8 +119,18 @@ class AcademicController extends ChangeNotifier {
           'scores': parsed.scores.length,
         },
       );
-    } on CampusException catch (e) {
+    } on CampusException catch (e, st) {
       _error = e.message;
+      _log.warning(
+        'academic.campus_error',
+        fields: <String, Object?>{
+          'code': e.code,
+          'stage': e.stage,
+          'status': e.statusCode,
+        },
+        error: e.cause ?? e,
+        stackTrace: e.originalStackTrace ?? st,
+      );
     } catch (error, stackTrace) {
       _error = '学业与成绩同步失败，请稍后重试';
       _log.warning(
