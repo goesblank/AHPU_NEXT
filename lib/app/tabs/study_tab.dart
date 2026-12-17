@@ -85,7 +85,10 @@ class _StudyTabState extends State<StudyTab> {
                         ],
                       ),
                       const SizedBox(height: PrismSpacing.sm),
-                      Row(
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: <Widget>[
                           Text(
                             sem.termCode,
@@ -94,7 +97,6 @@ class _StudyTabState extends State<StudyTab> {
                               color: p.textPrimary,
                             ),
                           ),
-                          const SizedBox(width: 8),
                           Text(
                             '共 ${sem.maxWeeks} 周',
                             style: PrismTypography.footnote.copyWith(
@@ -109,16 +111,26 @@ class _StudyTabState extends State<StudyTab> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: <Widget>[
-                          Text(
-                            '${sem.start.month.toString().padLeft(2, '0')}-${sem.start.day.toString().padLeft(2, '0')} 开学',
-                            style: PrismTypography.caption1.copyWith(
-                              color: p.textTertiary,
+                          Flexible(
+                            child: Text(
+                              '${sem.start.month.toString().padLeft(2, '0')}-${sem.start.day.toString().padLeft(2, '0')} 开学',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: PrismTypography.caption1.copyWith(
+                                color: p.textTertiary,
+                              ),
                             ),
                           ),
-                          Text(
-                            '${sem.end.month.toString().padLeft(2, '0')}-${sem.end.day.toString().padLeft(2, '0')} 结束',
-                            style: PrismTypography.caption1.copyWith(
-                              color: p.textTertiary,
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              '${sem.end.month.toString().padLeft(2, '0')}-${sem.end.day.toString().padLeft(2, '0')} 结束',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.end,
+                              style: PrismTypography.caption1.copyWith(
+                                color: p.textTertiary,
+                              ),
                             ),
                           ),
                         ],
