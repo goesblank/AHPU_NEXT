@@ -156,12 +156,11 @@ class GatewaySafeCookieInterceptor extends Interceptor {
 /// 透明 Enlink WebVPN 路由拦截器。
 class WebVpnRoutingInterceptor extends Interceptor {
   WebVpnRoutingInterceptor({
-    required CampusNetDetector detector,
+    required this.detector,
     WebVpnCodec? codec,
-  }) : _detector = detector,
-       _codec = codec ?? WebVpnCodec.instance;
+  }) : _codec = codec ?? WebVpnCodec.instance;
 
-  final CampusNetDetector _detector;
+  final CampusNetDetector detector;
   final WebVpnCodec _codec;
 
   @override
@@ -178,7 +177,7 @@ class WebVpnRoutingInterceptor extends Interceptor {
       }
 
       final bool forced = options.extra[kExtraForceWebVpn] == true;
-      final bool useVpn = forced || await _detector.shouldUseWebVpn();
+      final bool useVpn = forced || await detector.shouldUseWebVpn();
       options.extra[kExtraUsedWebVpn] = useVpn;
       if (!useVpn) {
         handler.next(options);
@@ -215,8 +214,8 @@ class WebVpnRoutingInterceptor extends Interceptor {
     if (opt.extra[kExtraUsedWebVpn] == false &&
         _codec.shouldProxyHost(opt.uri.host) &&
         _isConnectionFailure(err)) {
-      if (_detector.mode.value == CampusNetMode.auto) {
-        _detector.invalidate();
+      if (detector.mode.value == CampusNetMode.auto) {
+        detector.invalidate();
       }
     }
     handler.next(err);

@@ -8,6 +8,9 @@ import '../core/config/app_meta.dart';
 import '../core/design/prism.dart';
 import '../core/net/campus_net.dart';
 import '../core/storage/hot_cache.dart';
+import '../features/academic/academic_controller.dart';
+import '../features/electricity/electricity_controller.dart';
+import '../features/timetable/timetable_controller.dart';
 import '../features/weather/weather_controller.dart';
 import 'router.dart';
 
@@ -21,6 +24,9 @@ class AhpuNextApp extends StatefulWidget {
     this.authEngine,
     this.netDetector,
     this.weatherController,
+    this.electricityController,
+    this.timetableController,
+    this.academicController,
     this.cache,
     this.autoRefreshWeather = true,
   });
@@ -29,6 +35,9 @@ class AhpuNextApp extends StatefulWidget {
   final AhpuAuthEngine? authEngine;
   final CampusNetDetector? netDetector;
   final WeatherController? weatherController;
+  final ElectricityController? electricityController;
+  final TimetableController? timetableController;
+  final AcademicController? academicController;
   final HotCache? cache;
   final bool autoRefreshWeather;
 
@@ -45,6 +54,9 @@ class _AhpuNextAppState extends State<AhpuNextApp> {
   late final AhpuAuthEngine _authEngine;
   late final CampusNetDetector _netDetector;
   late final WeatherController _weatherController;
+  late final ElectricityController _electricityController;
+  late final TimetableController _timetableController;
+  late final AcademicController _academicController;
   late final GoRouter _router;
 
   @override
@@ -67,12 +79,24 @@ class _AhpuNextAppState extends State<AhpuNextApp> {
     _netDetector = widget.netDetector ?? CampusNetDetector.instance;
     _weatherController = widget.weatherController ?? WeatherController.instance;
     _weatherController.hydrateSync();
+    _electricityController =
+        widget.electricityController ?? ElectricityController.instance;
+    _electricityController.hydrateSync();
+    _timetableController =
+        widget.timetableController ?? TimetableController.instance;
+    _timetableController.hydrateSync();
+    _academicController =
+        widget.academicController ?? AcademicController.instance;
+    _academicController.hydrateSync();
 
     _router = buildAppRouter(
       themeController: _themeController,
       authEngine: _authEngine,
       netDetector: _netDetector,
       weatherController: _weatherController,
+      electricityController: _electricityController,
+      timetableController: _timetableController,
+      academicController: _academicController,
     );
 
     if (widget.autoRefreshWeather) {

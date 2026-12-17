@@ -4,6 +4,12 @@ import 'package:go_router/go_router.dart';
 import '../core/auth/ahpu_auth_engine.dart';
 import '../core/design/prism.dart';
 import '../core/net/campus_net.dart';
+import '../features/academic/academic_controller.dart';
+import '../features/academic/academic_page.dart';
+import '../features/electricity/electricity_controller.dart';
+import '../features/electricity/electricity_page.dart';
+import '../features/timetable/timetable_controller.dart';
+import '../features/timetable/timetable_page.dart';
 import '../features/weather/weather_controller.dart';
 import 'pages/appearance_page.dart';
 import 'pages/diagnostics_page.dart';
@@ -20,6 +26,9 @@ GoRouter buildAppRouter({
   required AhpuAuthEngine authEngine,
   required CampusNetDetector netDetector,
   required WeatherController weatherController,
+  required ElectricityController electricityController,
+  required TimetableController timetableController,
+  required AcademicController academicController,
 }) {
   return GoRouter(
     initialLocation: '/',
@@ -53,9 +62,14 @@ GoRouter buildAppRouter({
                 pages: <Widget>[
                   HomeTab(
                     weatherController: weatherController,
+                    electricityController: electricityController,
+                    timetableController: timetableController,
                     useFloatingDock: dock,
                   ),
-                  StudyTab(useFloatingDock: dock),
+                  StudyTab(
+                    academicController: academicController,
+                    useFloatingDock: dock,
+                  ),
                   ProfileTab(
                     themeController: themeController,
                     authEngine: authEngine,
@@ -93,41 +107,26 @@ GoRouter buildAppRouter({
         builder: (BuildContext context, GoRouterState state) =>
             const AboutPage(),
       ),
-      // 11 大校园功能入口（Phase 4 / Phase 5 逐个替换为完整原生页面）
+      // Phase 4 完整原生页面
       GoRoute(
         path: '/apps/timetable',
-        builder: (_, _) => const FeaturePlaceholderPage(
-          title: '课程表',
-          phaseHint: 'Phase 4 正在接入 12 节次轻量课表引擎（内置 actTeachers 教师名修复）与多学期/调课/提醒。',
-        ),
+        builder: (_, _) => TimetablePage(controller: timetableController),
       ),
       GoRoute(
         path: '/apps/exams',
-        builder: (_, _) => const FeaturePlaceholderPage(
-          title: '考试安排',
-          phaseHint: 'Phase 4 正在接入教务考试安排同步与课表红色考试块联动。',
-        ),
+        builder: (_, _) => ExamsPage(controller: timetableController),
       ),
       GoRoute(
         path: '/apps/electricity',
-        builder: (_, _) => const FeaturePlaceholderPage(
-          title: '宿舍电费',
-          phaseHint: 'Phase 4 正在接入宿舍余额（元）查询、一卡通控电授权与 7/30 日趋势图。',
-        ),
+        builder: (_, _) => ElectricityPage(controller: electricityController),
       ),
       GoRoute(
         path: '/apps/academic',
-        builder: (_, _) => const FeaturePlaceholderPage(
-          title: '学业概览',
-          phaseHint: 'Phase 4 正在接入培养计划学分进度、总绩点与分学期绩点切换。',
-        ),
+        builder: (_, _) => AcademicPage(controller: academicController),
       ),
       GoRoute(
         path: '/apps/scores',
-        builder: (_, _) => const FeaturePlaceholderPage(
-          title: '成绩查询',
-          phaseHint: 'Phase 4 正在接入全学期成绩明细、平时/期末分项与绩点统计。',
-        ),
+        builder: (_, _) => ScoresPage(controller: academicController),
       ),
       GoRoute(
         path: '/apps/second-class',

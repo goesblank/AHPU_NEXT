@@ -4,6 +4,9 @@ import 'package:ahpu_next/core/design/prism.dart';
 import 'package:ahpu_next/core/net/campus_net.dart';
 import 'package:ahpu_next/core/storage/hot_cache.dart';
 import 'package:ahpu_next/core/storage/secure_vault.dart';
+import 'package:ahpu_next/features/academic/academic_controller.dart';
+import 'package:ahpu_next/features/electricity/electricity_controller.dart';
+import 'package:ahpu_next/features/timetable/timetable_controller.dart';
 import 'package:ahpu_next/features/weather/weather_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,12 +22,24 @@ Widget _buildTestApp({
   );
   final AhpuAuthEngine auth = AhpuAuthEngine(vault: vault);
   final WeatherController weather = WeatherController(cache: cache);
+  final ElectricityController elec = ElectricityController(cache: cache);
+  final TimetableController timetable = TimetableController(
+    auth: auth,
+    cache: cache,
+  );
+  final AcademicController academic = AcademicController(
+    auth: auth,
+    cache: cache,
+  );
 
   return AhpuNextApp(
     themeController: themeController,
     authEngine: auth,
     netDetector: detector,
     weatherController: weather,
+    electricityController: elec,
+    timetableController: timetable,
+    academicController: academic,
     cache: cache,
     autoRefreshWeather: false,
   );

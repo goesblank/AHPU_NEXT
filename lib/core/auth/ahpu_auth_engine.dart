@@ -387,7 +387,7 @@ class AhpuAuthEngine {
       // 需要密码表单登录时加单飞锁，避免并发提交多个 CAS 表单触发验证码风控
       if (_casWarmInflight != null) {
         await _casWarmInflight;
-        return _casAcquireLanding(serviceUrl, cred);
+        return await _casAcquireLanding(serviceUrl, cred);
       }
 
       final Completer<void> gate = Completer<void>();

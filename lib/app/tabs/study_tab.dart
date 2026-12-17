@@ -3,11 +3,18 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/calendar/ahpu_calendar.dart';
 import '../../core/design/prism.dart';
+import '../../features/academic/academic_controller.dart';
+import '../../features/academic/academic_models.dart';
 
 /// 学习仪表盘 Tab：本学期波浪进度、总/分学期绩点、成绩与第二课堂五育总览。
 class StudyTab extends StatefulWidget {
-  const StudyTab({super.key, required this.useFloatingDock});
+  const StudyTab({
+    super.key,
+    required this.academicController,
+    required this.useFloatingDock,
+  });
 
+  final AcademicController academicController;
   final bool useFloatingDock;
 
   @override
@@ -117,79 +124,109 @@ class _StudyTabState extends State<StudyTab> {
                 ),
                 const SizedBox(height: PrismSpacing.cardGap),
 
-                // 2. 学业概览卡（支持总绩点 / 当前学期切换）
-                PrismCard(
-                  onTap: () => context.push('/apps/academic'),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Row(
+                // 2. 学业概览卡（实时数据，支持总绩点 / 分学期切换）
+                ListenableBuilder(
+                  listenable: widget.academicController,
+                  builder: (BuildContext context, _) {
+                    final AcademicSnapshot? snap =
+                        widget.academicController.snapshot;
+                    final List<TermAcademicStats> terms =
+                        snap?.termStats ?? const <TermAcademicStats>[];
+                    final String latestTerm =
+                        terms.isNotEmpty ? terms.first.term : sem.termCode;
+                    final String effectiveScope =
+                        (_gpaScope == 'all' ||
+                            terms.any((TermAcademicStats t) => t.term == _gpaScope))
+                        ? _gpaScope
+                        : 'all';
+                    final TermAcademicStats? activeTerm =
+                        effectiveScope == 'all'
+                        ? null
+                        : snap?.statsForTerm(effectiveScope);
+
+                    return PrismCard(
+                      onTap: () => context.push('/apps/academic'),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
-                          PrismIconTile(
-                            icon: Icons.school_rounded,
-                            tint: p.accent,
-                            size: 36,
-                            iconSize: 18,
-                            radius: PrismRadius.sm,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              '学业概览',
-                              style: PrismTypography.headline.copyWith(
-                                color: p.textPrimary,
+                          Row(
+                            children: <Widget>[
+                              PrismIconTile(
+                                icon: Icons.school_rounded,
+                                tint: p.accent,
+                                size: 36,
+                                iconSize: 18,
+                                radius: PrismRadius.sm,
                               ),
-                            ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  '学业概览',
+                                  style: PrismTypography.headline.copyWith(
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                color: p.textTertiary,
+                              ),
+                            ],
                           ),
-                          Icon(
-                            Icons.chevron_right_rounded,
-                            color: p.textTertiary,
+                          const SizedBox(height: PrismSpacing.sm),
+                          PrismSegmentedControl<String>(
+                            height: 38,
+                            selected: effectiveScope,
+                            onChanged: (String v) =>
+                                setState(() => _gpaScope = v),
+                            items: <PrismSegmentItem<String>>[
+                              const PrismSegmentItem<String>(
+                                value: 'all',
+                                label: '总绩点',
+                              ),
+                              PrismSegmentItem<String>(
+                                value: latestTerm,
+                                label: latestTerm,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: PrismSpacing.md),
+                          PrismBlock(
+                            child: Row(
+                              children: <Widget>[
+                                Expanded(
+                                  child: _MetricColumn(
+                                    value: activeTerm?.gpa ??
+                                        (snap?.overallGpa.isNotEmpty == true
+                                            ? snap!.overallGpa
+                                            : '--'),
+                                    label: activeTerm == null
+                                        ? '总绩点 (GPA)'
+                                        : '学期绩点',
+                                  ),
+                                ),
+                                Expanded(
+                                  child: _MetricColumn(
+                                    value: activeTerm?.weightedAvg ??
+                                        (snap?.weightedAvg ?? '--'),
+                                    label: '加权平均分',
+                                  ),
+                                ),
+                                Expanded(
+                                  child: _MetricColumn(
+                                    value: snap == null
+                                        ? '-- 门'
+                                        : '${activeTerm?.courseCount ?? snap.courseCount} 门',
+                                    label: '已修门数',
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: PrismSpacing.sm),
-                      PrismSegmentedControl<String>(
-                        height: 38,
-                        selected: _gpaScope,
-                        onChanged: (String v) => setState(() => _gpaScope = v),
-                        items: <PrismSegmentItem<String>>[
-                          const PrismSegmentItem<String>(
-                            value: 'all',
-                            label: '总绩点',
-                          ),
-                          PrismSegmentItem<String>(
-                            value: sem.termCode,
-                            label: sem.termCode,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: PrismSpacing.md),
-                      PrismBlock(
-                        child: Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: _MetricColumn(
-                                value: '--',
-                                label: _gpaScope == 'all' ? '总绩点 (GPA)' : '学期绩点',
-                              ),
-                            ),
-                            Expanded(
-                              child: _MetricColumn(
-                                value: '--',
-                                label: '加权平均分',
-                              ),
-                            ),
-                            Expanded(
-                              child: _MetricColumn(
-                                value: '-- 门',
-                                label: '已修门数',
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
                 const SizedBox(height: PrismSpacing.cardGap),
 

@@ -1,0 +1,550 @@
+import 'dart:math' as math;
+
+import 'package:fl_chart/fl_chart.dart';
+import 'package:flutter/material.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+import '../../core/design/prism.dart';
+import 'electricity_controller.dart';
+import 'electricity_models.dart';
+
+/// 宿舍电费详情页（余额元显示 + 弹簧 7/30 日趋势折线图 + 楼宇选房 + 一卡通电控授权）。
+class ElectricityPage extends StatefulWidget {
+  const ElectricityPage({super.key, required this.controller});
+
+  final ElectricityController controller;
+
+  @override
+  State<ElectricityPage> createState() => _ElectricityPageState();
+}
+
+class _ElectricityPageState extends State<ElectricityPage> {
+  ElecHistoryRange _range = ElecHistoryRange.days7;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.controller.room != null) {
+      widget.controller.refresh();
+    }
+  }
+
+  void _openRoomPicker() {
+    ElecOption selectedBuilding =
+        widget.controller.room?.building ?? AhpuDormCatalog.buildings.first;
+    final TextEditingController roomCtrl = TextEditingController(
+      text: widget.controller.room?.roomNo ?? '',
+    );
+
+    showPrismSheet<void>(
+      context: context,
+      title: '绑定宿舍房间',
+      builder: (BuildContext ctx) {
+        return StatefulBuilder(
+          builder: (BuildContext ctx, StateSetter setSheetState) {
+            final PrismPalette p = PrismPalette.of(ctx);
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  DropdownButtonFormField<ElecOption>(
+                    initialValue: selectedBuilding,
+                    decoration: InputDecoration(
+                      labelText: '选择宿舍楼栋',
+                      filled: true,
+                      fillColor: p.surfaceBlock,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(PrismRadius.md),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                    items: AhpuDormCatalog.buildings
+                        .map(
+                          (ElecOption b) => DropdownMenuItem<ElecOption>(
+                            value: b,
+                            child: Text(b.name),
+                          ),
+                        )
+                        .toList(growable: false),
+                    onChanged: (ElecOption? v) {
+                      if (v != null) {
+                        setSheetState(() => selectedBuilding = v);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: PrismSpacing.sm),
+                  TextField(
+                    controller: roomCtrl,
+                    decoration: InputDecoration(
+                      labelText: '房间号（如 605）',
+                      filled: true,
+                      fillColor: p.surfaceBlock,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(PrismRadius.md),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: PrismSpacing.md),
+                  FilledButton(
+                    onPressed: () {
+                      final String no = roomCtrl.text.trim();
+                      if (no.isEmpty) return;
+                      Navigator.of(ctx).pop();
+                      widget.controller.setRoom(
+                        ElecRoom(
+                          campus: AhpuDormCatalog.defaultCampus,
+                          building: selectedBuilding,
+                          roomNo: no,
+                        ),
+                      );
+                    },
+                    child: const Text('保存并查询电费'),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _openAuthWebView() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => _ElectricityAuthWebView(controller: widget.controller),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('宿舍电费'),
+        actions: <Widget>[
+          IconButton(
+            tooltip: '切换房间',
+            onPressed: _openRoomPicker,
+            icon: const Icon(Icons.meeting_room_outlined),
+          ),
+          IconButton(
+            tooltip: '一卡通电控授权',
+            onPressed: _openAuthWebView,
+            icon: const Icon(Icons.verified_user_outlined),
+          ),
+        ],
+      ),
+      body: ListenableBuilder(
+        listenable: widget.controller,
+        builder: (BuildContext context, _) {
+          final ElecRoom? room = widget.controller.room;
+          final ElecRecord? latest = widget.controller.latest;
+          final List<DailyElecPoint> points = AhpuDormCatalog.aggregateDaily(
+            widget.controller.history,
+            days: _range.days,
+          );
+
+          return RefreshIndicator(
+            color: p.accent,
+            onRefresh: widget.controller.refresh,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(
+                PrismSpacing.pageHorizontal,
+                PrismSpacing.xs,
+                PrismSpacing.pageHorizontal,
+                PrismSpacing.xxl,
+              ),
+              children: <Widget>[
+                PrismCard(
+                  radius: PrismRadius.heroCard,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          PrismIconTile(
+                            icon: Icons.bolt_rounded,
+                            tint: p.warning,
+                            size: 42,
+                            iconSize: 22,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  room == null ? '未绑定宿舍' : room.displayLabel,
+                                  style: PrismTypography.headline.copyWith(
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                                if (latest != null)
+                                  Text(
+                                    '更新于 ${_fmtTime(latest.recordedAt)}',
+                                    style: PrismTypography.caption1.copyWith(
+                                      color: p.textSecondary,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          if (widget.controller.loading)
+                            const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: PrismSpacing.md),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: <Widget>[
+                          Text(
+                            latest == null
+                                ? '--.--'
+                                : latest.balanceYuan.toStringAsFixed(2),
+                            style: PrismTypography.metric(
+                              40,
+                              color: latest != null && latest.balanceYuan < 15
+                                  ? p.danger
+                                  : p.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '元',
+                            style: PrismTypography.title3.copyWith(
+                              color: p.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (widget.controller.error != null) ...<Widget>[
+                        const SizedBox(height: PrismSpacing.sm),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: ShapeDecoration(
+                            color: p.warningContainer,
+                            shape: PrismShape.rounded(PrismRadius.sm),
+                          ),
+                          child: Text(
+                            widget.controller.error!,
+                            style: PrismTypography.footnote.copyWith(
+                              color: p.onWarningContainer,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: PrismSpacing.md),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: FilledButton.icon(
+                              onPressed: room == null
+                                  ? _openRoomPicker
+                                  : _openAuthWebView,
+                              icon: Icon(
+                                room == null
+                                    ? Icons.add_home_outlined
+                                    : Icons.vpn_key_outlined,
+                                size: 18,
+                              ),
+                              label: Text(room == null ? '绑定宿舍' : '一卡通电控授权'),
+                            ),
+                          ),
+                          if (room != null) ...<Widget>[
+                            const SizedBox(width: 10),
+                            OutlinedButton(
+                              onPressed: _openRoomPicker,
+                              child: const Text('换房'),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: PrismSpacing.cardGap),
+                PrismCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              '余额变化趋势（元）',
+                              style: PrismTypography.headline.copyWith(
+                                color: p.textPrimary,
+                              ),
+                            ),
+                          ),
+                          SizedBox(
+                            width: 170,
+                            child: PrismSegmentedControl<ElecHistoryRange>(
+                              height: 34,
+                              selected: _range,
+                              onChanged: (ElecHistoryRange r) =>
+                                  setState(() => _range = r),
+                              items: ElecHistoryRange.values
+                                  .map(
+                                    (ElecHistoryRange r) =>
+                                        PrismSegmentItem<ElecHistoryRange>(
+                                          value: r,
+                                          label: r.label,
+                                        ),
+                                  )
+                                  .toList(growable: false),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: PrismSpacing.md),
+                      SizedBox(
+                        height: 200,
+                        child: points.isEmpty
+                            ? Center(
+                                child: Text(
+                                  '完成查询后自动累积自然日余额曲线',
+                                  style: PrismTypography.footnote.copyWith(
+                                    color: p.textSecondary,
+                                  ),
+                                ),
+                              )
+                            : _ElecLineChart(points: points),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  String _fmtTime(DateTime t) =>
+      '${t.month.toString().padLeft(2, '0')}-${t.day.toString().padLeft(2, '0')} '
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+}
+
+class _ElecLineChart extends StatelessWidget {
+  const _ElecLineChart({required this.points});
+
+  final List<DailyElecPoint> points;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    final List<FlSpot> spots = <FlSpot>[
+      for (int i = 0; i < points.length; i++)
+        FlSpot(i.toDouble(), points[i].balanceYuan),
+    ];
+    final double minVal = points
+        .map((DailyElecPoint e) => e.balanceYuan)
+        .reduce(math.min);
+    final double maxVal = points
+        .map((DailyElecPoint e) => e.balanceYuan)
+        .reduce(math.max);
+    final double span = math.max(5.0, (maxVal - minVal) * 0.25);
+
+    return LineChart(
+      LineChartData(
+        minY: math.max(0.0, minVal - span),
+        maxY: maxVal + span,
+        gridData: FlGridData(
+          show: true,
+          drawVerticalLine: false,
+          getDrawingHorizontalLine: (_) =>
+              FlLine(color: p.divider, strokeWidth: 1),
+        ),
+        borderData: FlBorderData(show: false),
+        titlesData: FlTitlesData(
+          topTitles: const AxisTitles(
+            sideTitles: SideTitles(showTitles: false),
+          ),
+          rightTitles: const AxisTitles(
+            sideTitles: SideTitles(showTitles: false),
+          ),
+          leftTitles: AxisTitles(
+            sideTitles: SideTitles(
+              showTitles: true,
+              reservedSize: 42,
+              getTitlesWidget: (double v, _) => Text(
+                v.toStringAsFixed(0),
+                style: PrismTypography.caption2.copyWith(color: p.textTertiary),
+              ),
+            ),
+          ),
+          bottomTitles: AxisTitles(
+            sideTitles: SideTitles(
+              showTitles: true,
+              interval: math.max(1.0, (points.length / 4).ceilToDouble()),
+              getTitlesWidget: (double x, _) {
+                final int idx = x.round();
+                if (idx < 0 || idx >= points.length) {
+                  return const SizedBox.shrink();
+                }
+                final DateTime d = points[idx].date;
+                return Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    '${d.month}/${d.day}',
+                    style: PrismTypography.caption2.copyWith(
+                      color: p.textTertiary,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+        lineBarsData: <LineChartBarData>[
+          LineChartBarData(
+            spots: spots,
+            isCurved: points.length >= 3,
+            color: p.accent,
+            barWidth: 2.8,
+            dotData: FlDotData(show: points.length <= 12),
+            belowBarData: BarAreaData(
+              show: true,
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: <Color>[
+                  p.accent.withValues(alpha: 0.28),
+                  p.accent.withValues(alpha: 0.0),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 首页卡片内嵌迷你 7 日电费曲线。
+class ElecMiniSparkline extends StatelessWidget {
+  const ElecMiniSparkline({super.key, required this.points});
+
+  final List<DailyElecPoint> points;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    if (points.length < 2) return const SizedBox.shrink();
+    return SizedBox(
+      height: 36,
+      width: 96,
+      child: LineChart(
+        LineChartData(
+          gridData: const FlGridData(show: false),
+          titlesData: const FlTitlesData(show: false),
+          borderData: FlBorderData(show: false),
+          lineTouchData: const LineTouchData(enabled: false),
+          lineBarsData: <LineChartBarData>[
+            LineChartBarData(
+              spots: <FlSpot>[
+                for (int i = 0; i < points.length; i++)
+                  FlSpot(i.toDouble(), points[i].balanceYuan),
+              ],
+              isCurved: true,
+              color: p.accent,
+              barWidth: 2.2,
+              dotData: const FlDotData(show: false),
+              belowBarData: BarAreaData(
+                show: true,
+                color: p.accent.withValues(alpha: 0.14),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ElectricityAuthWebView extends StatefulWidget {
+  const _ElectricityAuthWebView({required this.controller});
+
+  final ElectricityController controller;
+
+  @override
+  State<_ElectricityAuthWebView> createState() =>
+      _ElectricityAuthWebViewState();
+}
+
+class _ElectricityAuthWebViewState extends State<_ElectricityAuthWebView> {
+  late final WebViewController _web;
+  bool _syncing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _web = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..loadRequest(ElectricityController.cardToElecUri);
+  }
+
+  Future<void> _captureAndClose() async {
+    if (_syncing) return;
+    setState(() => _syncing = true);
+    try {
+      final Object cookieObj = await _web.runJavaScriptReturningResult(
+        'document.cookie',
+      );
+      final Object htmlObj = await _web.runJavaScriptReturningResult(
+        'document.documentElement ? document.documentElement.outerHTML : ""',
+      );
+      final String cookie = _unquoteJs('$cookieObj');
+      final String html = _unquoteJs('$htmlObj');
+      final String? account = ElectricityController.extractCardAccount(html);
+      await widget.controller.saveAuthorizedSession(
+        cookieString: cookie,
+        cardAccount: account,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop();
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  String _unquoteJs(String raw) {
+    final String t = raw.trim();
+    if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
+      return t
+          .substring(1, t.length - 1)
+          .replaceAll(r'\"', '"')
+          .replaceAll(r'\n', '\n');
+    }
+    return t;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('一卡通电控授权'),
+        actions: <Widget>[
+          TextButton(
+            onPressed: _syncing ? null : _captureAndClose,
+            child: const Text('完成授权'),
+          ),
+        ],
+      ),
+      body: WebViewWidget(controller: _web),
+    );
+  }
+}

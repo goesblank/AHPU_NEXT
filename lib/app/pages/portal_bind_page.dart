@@ -114,8 +114,10 @@ class _PortalBindPageState extends State<PortalBindPage> {
                 child: FilledButton.icon(
                   onPressed: () async {
                     await Clipboard.setData(ClipboardData(text: token));
-                    if (!ctx.mounted) return;
-                    Navigator.of(ctx).pop();
+                    if (ctx.mounted) {
+                      Navigator.of(ctx).pop();
+                    }
+                    if (!mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(content: Text('已复制通行密钥到剪贴板')),
                     );
