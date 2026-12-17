@@ -92,4 +92,24 @@ class NativeBridge {
       return const <String, Object?>{};
     }
   }
+
+  /// 将最新课表与克制天气快照同步至 Android 四尺寸 Glance 桌面小组件。
+  Future<bool> syncWidgets(String payloadJson) async {
+    try {
+      final bool? ok = await _channel.invokeMethod<bool>(
+        'syncWidgets',
+        <String, Object?>{'payloadJson': payloadJson},
+      );
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } catch (error, stackTrace) {
+      _log.warning(
+        'widgets.sync_failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return false;
+    }
+  }
 }

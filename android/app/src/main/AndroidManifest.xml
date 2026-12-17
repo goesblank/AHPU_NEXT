@@ -166,6 +166,55 @@
             <meta-data android:name="flutter_deeplinking_enabled" android:value="false" />
         </activity-alias>
 
+        <!-- 4 尺寸原生 Jetpack Glance 课表桌面小组件 -->
+        <receiver
+            android:name=".TimetableWidget2x2Receiver"
+            android:exported="true"
+            android:label="@string/widget_2x2_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_2x2_info" />
+        </receiver>
+
+        <receiver
+            android:name=".TimetableWidget4x2Receiver"
+            android:exported="true"
+            android:label="@string/widget_4x2_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_4x2_info" />
+        </receiver>
+
+        <receiver
+            android:name=".TimetableWidget4x4Receiver"
+            android:exported="true"
+            android:label="@string/widget_4x4_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_4x4_info" />
+        </receiver>
+
+        <receiver
+            android:name=".TimetableWidget4x6Receiver"
+            android:exported="true"
+            android:label="@string/widget_4x6_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_4x6_info" />
+        </receiver>
+
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />

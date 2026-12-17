@@ -3,9 +3,13 @@ package com.goesblank.ahpu_next
 import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.glance.appwidget.updateAll
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * AHPU Next Android 宿主入口。
@@ -50,6 +54,21 @@ class MainActivity : FlutterActivity() {
                             "packageName" to applicationContext.packageName,
                         ),
                     )
+                    "syncWidgets" -> {
+                        val payloadJson = call.argument<String>("payloadJson")
+                        if (payloadJson.isNullOrBlank()) {
+                            result.success(false)
+                        } else {
+                            WidgetStore.save(applicationContext, payloadJson)
+                            CoroutineScope(Dispatchers.IO).launch {
+                                runCatching { TimetableWidget2x2().updateAll(applicationContext) }
+                                runCatching { TimetableWidget4x2().updateAll(applicationContext) }
+                                runCatching { TimetableWidget4x4().updateAll(applicationContext) }
+                                runCatching { TimetableWidget4x6().updateAll(applicationContext) }
+                            }
+                            result.success(true)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }

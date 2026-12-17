@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../core/auth/ahpu_auth_engine.dart';
 import '../core/config/app_meta.dart';
 import '../core/design/prism.dart';
+import '../core/native/native_bridge.dart';
 import '../core/net/campus_net.dart';
 import '../core/storage/hot_cache.dart';
 import '../features/academic/academic_controller.dart';
@@ -16,6 +17,7 @@ import '../features/second_class/second_class_controller.dart';
 import '../features/timetable/timetable_controller.dart';
 import '../features/weather/weather_controller.dart';
 import 'router.dart';
+import 'widget_sync.dart';
 
 /// AHPU Next 应用根组件。
 ///
@@ -70,6 +72,7 @@ class _AhpuNextAppState extends State<AhpuNextApp> {
   late final BulletinController _bulletinController;
   late final LibraryController _libraryController;
   late final GoRouter _router;
+  Timer? _widgetSyncTimer;
 
   @override
   void initState() {
@@ -97,6 +100,9 @@ class _AhpuNextAppState extends State<AhpuNextApp> {
     _timetableController =
         widget.timetableController ?? TimetableController.instance;
     _timetableController.hydrateSync();
+    _timetableController.addListener(_scheduleWidgetSync);
+    _weatherController.addListener(_scheduleWidgetSync);
+    _themeController.addListener(_scheduleWidgetSync);
     _academicController =
         widget.academicController ?? AcademicController.instance;
     _academicController.hydrateSync();
@@ -125,8 +131,21 @@ class _AhpuNextAppState extends State<AhpuNextApp> {
     if (widget.autoRefreshWeather) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         unawaited(_weatherController.refresh());
+        _scheduleWidgetSync();
       });
     }
+  }
+
+  void _scheduleWidgetSync() {
+    _widgetSyncTimer?.cancel();
+    _widgetSyncTimer = Timer(const Duration(milliseconds: 250), () {
+      final String payload = encodeWidgetSyncPayload(
+        timetable: _timetableController,
+        weather: _weatherController,
+        themeConfig: _themeController.config,
+      );
+      unawaited(NativeBridge.instance.syncWidgets(payload));
+    });
   }
 
   void _persistTheme() {
@@ -137,6 +156,10 @@ class _AhpuNextAppState extends State<AhpuNextApp> {
 
   @override
   void dispose() {
+    _widgetSyncTimer?.cancel();
+    _timetableController.removeListener(_scheduleWidgetSync);
+    _weatherController.removeListener(_scheduleWidgetSync);
+    _themeController.removeListener(_scheduleWidgetSync);
     _themeController.removeListener(_persistTheme);
     if (_ownsThemeController) {
       _themeController.dispose();

@@ -92,6 +92,9 @@ flutter {
 
 dependencies {
     implementation("androidx.webkit:webkit:1.15.0")
+    implementation("androidx.glance:glance-appwidget:1.2.0")
+    implementation("androidx.glance:glance-material3:1.2.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 }
 
 // 从 lib/core/config/campus_config.dart 解析 hex 编码主机清单，构建期动态生成 network_security_config.xml

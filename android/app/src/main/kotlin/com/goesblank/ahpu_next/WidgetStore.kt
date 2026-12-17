@@ -1,0 +1,154 @@
+package com.goesblank.ahpu_next
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class WidgetCourse(
+    val name: String,
+    val room: String,
+    val teacher: String,
+    val startNode: Int,
+    val endNode: Int,
+    val timeRange: String,
+)
+
+data class WidgetDay(
+    val dayOfWeek: Int,
+    val label: String,
+    val isToday: Boolean,
+    val courses: List<WidgetCourse>,
+)
+
+data class WidgetWeather(
+    val enabled: Boolean,
+    val tempText: String,
+    val condLabel: String,
+    val campusShort: String,
+    val tip: String,
+    val isSevere: Boolean,
+)
+
+data class WidgetPayload(
+    val termCode: String,
+    val weekLabel: String,
+    val todayTitle: String,
+    val tomorrowTitle: String,
+    val accentArgb: Long,
+    val weather: WidgetWeather,
+    val today: List<WidgetCourse>,
+    val tomorrow: List<WidgetCourse>,
+    val weekDays: List<WidgetDay>,
+    val hasData: Boolean,
+)
+
+/**
+ * 桌面小组件本地快照仓库（纯 Android SharedPreferences + org.json，零三方库依赖）。
+ */
+object WidgetStore {
+    private const val PREFS_NAME = "ahpu_next_widgets"
+    private const val KEY_PAYLOAD = "payload_json"
+    private const val DEFAULT_ACCENT: Long = 0xFF0082EF
+
+    fun save(context: Context, payloadJson: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_PAYLOAD, payloadJson)
+            .apply()
+    }
+
+    fun load(context: Context): WidgetPayload {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_PAYLOAD, null)
+            ?.trim()
+            .orEmpty()
+        if (raw.isEmpty()) {
+            return emptyPayload()
+        }
+        return try {
+            parsePayload(JSONObject(raw))
+        } catch (_: Throwable) {
+            emptyPayload()
+        }
+    }
+
+    private fun parsePayload(root: JSONObject): WidgetPayload {
+        val weatherObj = root.optJSONObject("weather")
+        val weather = WidgetWeather(
+            enabled = weatherObj?.optBoolean("enabled", false) ?: false,
+            tempText = weatherObj?.optString("tempText", "").orEmpty(),
+            condLabel = weatherObj?.optString("condLabel", "").orEmpty(),
+            campusShort = weatherObj?.optString("campusShort", "").orEmpty(),
+            tip = weatherObj?.optString("tip", "").orEmpty(),
+            isSevere = weatherObj?.optBoolean("isSevere", false) ?: false,
+        )
+        return WidgetPayload(
+            termCode = root.optString("termCode", ""),
+            weekLabel = root.optString("weekLabel", "AHPU Next"),
+            todayTitle = root.optString("todayTitle", "今天"),
+            tomorrowTitle = root.optString("tomorrowTitle", "明天"),
+            accentArgb = root.optLong("accentArgb", DEFAULT_ACCENT),
+            weather = weather,
+            today = parseCourses(root.optJSONArray("today")),
+            tomorrow = parseCourses(root.optJSONArray("tomorrow")),
+            weekDays = parseDays(root.optJSONArray("weekDays")),
+            hasData = true,
+        )
+    }
+
+    private fun parseCourses(arr: JSONArray?): List<WidgetCourse> {
+        if (arr == null) return emptyList()
+        val list = ArrayList<WidgetCourse>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            list.add(
+                WidgetCourse(
+                    name = obj.optString("name", ""),
+                    room = obj.optString("room", ""),
+                    teacher = obj.optString("teacher", ""),
+                    startNode = obj.optInt("startNode", 1),
+                    endNode = obj.optInt("endNode", 2),
+                    timeRange = obj.optString("timeRange", ""),
+                ),
+            )
+        }
+        return list
+    }
+
+    private fun parseDays(arr: JSONArray?): List<WidgetDay> {
+        if (arr == null) return emptyList()
+        val list = ArrayList<WidgetDay>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            list.add(
+                WidgetDay(
+                    dayOfWeek = obj.optInt("dayOfWeek", i + 1),
+                    label = obj.optString("label", ""),
+                    isToday = obj.optBoolean("isToday", false),
+                    courses = parseCourses(obj.optJSONArray("courses")),
+                ),
+            )
+        }
+        return list
+    }
+
+    private fun emptyPayload(): WidgetPayload = WidgetPayload(
+        termCode = "",
+        weekLabel = "AHPU Next",
+        todayTitle = "今天",
+        tomorrowTitle = "明天",
+        accentArgb = DEFAULT_ACCENT,
+        weather = WidgetWeather(
+            enabled = false,
+            tempText = "",
+            condLabel = "",
+            campusShort = "",
+            tip = "",
+            isSevere = false,
+        ),
+        today = emptyList(),
+        tomorrow = emptyList(),
+        weekDays = emptyList(),
+        hasData = false,
+    )
+}

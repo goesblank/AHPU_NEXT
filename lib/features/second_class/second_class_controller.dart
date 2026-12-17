@@ -336,10 +336,8 @@ class SecondClassController extends ChangeNotifier {
             ? Headers.formUrlEncodedContentType
             : null,
         extra: <String, dynamic>{
-          if (userIdParam != null)
-            SecondClassContract.extraUserIdParam: userIdParam,
-          if (studentIdParam != null)
-            SecondClassContract.extraStudentIdParam: studentIdParam,
+          SecondClassContract.extraUserIdParam: ?userIdParam,
+          SecondClassContract.extraStudentIdParam: ?studentIdParam,
         },
       ),
     );
