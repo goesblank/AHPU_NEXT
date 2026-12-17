@@ -382,7 +382,7 @@ class PrismAnimatedEntry extends StatelessWidget {
           opacity: anim,
           child: SizeTransition(
             sizeFactor: anim,
-            axisAlignment: -1.0,
+            alignment: Alignment.topCenter,
             child: item,
           ),
         );
