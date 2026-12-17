@@ -38,8 +38,8 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       'version': version,
       'buildNumber': buildNumber,
       'channel': kAppChannel,
-      'netMode': CampusNetDetector.instance.mode.value.id,
-      'netState': CampusNetDetector.instance.state.value.name,
+      'netMode': CampusNetDetector.instance.mode.value.name,
+      'netState': CampusNetDetector.instance.lastState.value?.name ?? 'unknown',
       'portalBound': AhpuAuthEngine.instance.isBound,
     };
   }
@@ -152,8 +152,8 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
               FilledButton.icon(
                 onPressed: () async {
                   await Clipboard.setData(ClipboardData(text: pretty));
-                  if (!ctx.mounted) return;
-                  Navigator.of(ctx).pop();
+                  if (ctx.mounted) Navigator.of(ctx).pop();
+                  if (!mounted) return;
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(content: Text('已复制该条诊断详情')),
                   );
@@ -436,7 +436,7 @@ class _LogRow extends StatelessWidget {
     final Map<String, Object?> f = entry.fields;
     if (f.isEmpty) return '';
     if (f.containsKey('status') && f.containsKey('url')) {
-      final Object? method = f['method'] ?? 'HTTP';
+      final Object method = f['method'] ?? 'HTTP';
       final Object? status = f['status'];
       final Object? ms = f['elapsedMs'];
       final Object? url = f['originalUrl'] ?? f['url'];

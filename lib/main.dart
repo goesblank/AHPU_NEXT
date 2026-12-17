@@ -49,7 +49,7 @@ Future<void> main() async {
     fields: <String, Object?>{
       'channel': kAppChannel,
       'bound': AhpuAuthEngine.instance.isBound,
-      'netMode': CampusNetDetector.instance.mode.value.id,
+      'netMode': CampusNetDetector.instance.mode.value.name,
     },
   );
 
