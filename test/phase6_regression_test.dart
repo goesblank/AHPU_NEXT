@@ -95,14 +95,19 @@ void main() {
       final String raw = encodeWidgetSyncPayload(
         timetable: timetable,
         weather: weather,
-        themeConfig: const PrismThemeConfig(seedPreset: PrismSeedPreset.cyan),
+        themeConfig: const PrismThemeConfig(
+          seedPreset: PrismSeedPreset.bambooTeal,
+        ),
         now: monday,
       );
       final Map<String, dynamic> decoded =
           jsonDecode(raw) as Map<String, dynamic>;
 
       expect(decoded['week'], 2);
-      expect(decoded['accentArgb'], PrismSeedPreset.cyan.seedColor.toARGB32());
+      expect(
+        decoded['accentArgb'],
+        PrismSeedPreset.bambooTeal.seedColor.toARGB32(),
+      );
 
       final List<dynamic> todayList = decoded['today'] as List<dynamic>;
       expect(todayList, hasLength(1));
