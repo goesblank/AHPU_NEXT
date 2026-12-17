@@ -1,0 +1,143 @@
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+
+import '../../core/logging/app_log.dart';
+import '../../core/net/http_pool.dart';
+import '../../core/storage/hot_cache.dart';
+import 'weather_models.dart';
+
+/// 双校区校园天气控制器（SWR 瞬时首帧 + 公网独立连接池 + 一键关闭开关）。
+class WeatherController extends ChangeNotifier {
+  WeatherController({
+    HttpPool? pool,
+    HotCache? cache,
+  }) : _pool = pool ?? HttpPool.instance,
+       _cache = cache ?? HotCache.instance;
+
+  static final WeatherController instance = WeatherController();
+  static final ScopedLogger _log = AppLog.logger('features.weather');
+
+  static const String _endpoint = 'https://api.open-meteo.com/v1/forecast';
+  static const Duration _freshTtl = Duration(minutes: 30);
+
+  final HttpPool _pool;
+  final HotCache _cache;
+
+  bool _enabled = true;
+  CampusZone _campus = CampusZone.main;
+  final Map<CampusZone, CampusWeatherSnapshot> _snapshots =
+      <CampusZone, CampusWeatherSnapshot>{};
+  bool _loading = false;
+  String? _error;
+
+  bool get enabled => _enabled;
+  CampusZone get campus => _campus;
+  bool get loading => _loading;
+  String? get error => _error;
+  CampusWeatherSnapshot? get current => _snapshots[_campus];
+  CampusWeatherSnapshot? snapshotOf(CampusZone zone) => _snapshots[zone];
+
+  /// 同步从热缓存预热首帧数据（启动 `HotCache.preload` 完成后调用）。
+  void hydrateSync() {
+    final bool? savedEnabled = _cache.getSync<bool>('weather', 'enabled');
+    if (savedEnabled != null) _enabled = savedEnabled;
+    final String? savedCampus = _cache.getSync<String>('weather', 'campus');
+    if (savedCampus != null) _campus = CampusZone.fromId(savedCampus);
+
+    for (final CampusZone zone in CampusZone.values) {
+      final Object? raw = _cache.getSync<Object>('weather', 'snap_${zone.id}');
+      if (raw is Map) {
+        try {
+          _snapshots[zone] = CampusWeatherSnapshot.fromJson(
+            Map<String, dynamic>.from(raw),
+          );
+        } catch (_) {
+          // 忽略损坏快照
+        }
+      }
+    }
+  }
+
+  /// 切换校园天气总开关（关闭后首页/课表/二课均不再展示天气提示）。
+  Future<void> setEnabled(bool value) async {
+    if (_enabled == value) return;
+    _enabled = value;
+    notifyListeners();
+    await _cache.put('weather', 'enabled', value);
+    if (value) {
+      await refresh();
+    }
+  }
+
+  /// 切换默认校区（校本部 / 国际工程师学院）。
+  Future<void> setCampus(CampusZone zone) async {
+    if (_campus == zone) return;
+    _campus = zone;
+    notifyListeners();
+    await _cache.put('weather', 'campus', zone.id);
+    await refresh();
+  }
+
+  /// 静默刷新当前校区天气（命中 30 分钟新鲜缓存且非强制刷新时不发起网络请求）。
+  Future<void> refresh({bool force = false}) async {
+    if (!_enabled) return;
+    final CampusWeatherSnapshot? existing = _snapshots[_campus];
+    if (!force &&
+        existing != null &&
+        DateTime.now().difference(existing.fetchedAt) < _freshTtl) {
+      return;
+    }
+    if (_loading) return;
+    _loading = true;
+    _error = null;
+    notifyListeners();
+
+    final CampusZone target = _campus;
+    try {
+      final Response<dynamic> res = await _pool.publicDio.get<dynamic>(
+        _endpoint,
+        queryParameters: <String, Object?>{
+          'latitude': target.latitude,
+          'longitude': target.longitude,
+          'current':
+              'temperature_2m,apparent_temperature,weather_code,wind_speed_10m',
+          'hourly':
+              'temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m',
+          'daily':
+              'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max',
+          'timezone': 'Asia/Shanghai',
+          'forecast_days': 5,
+        },
+      );
+      final Object? raw = res.data;
+      final Object? decoded = raw is String ? jsonDecode(raw) : raw;
+      if (decoded is! Map) {
+        throw const FormatException('天气数据格式异常');
+      }
+      final CampusWeatherSnapshot snap = CampusWeatherSnapshot.fromOpenMeteoJson(
+        Map<String, dynamic>.from(decoded),
+        campus: target,
+        fetchedAt: DateTime.now(),
+      );
+      _snapshots[target] = snap;
+      await _cache.put('weather', 'snap_${target.id}', snap.toJson());
+      _log.debug(
+        'weather.updated',
+        fields: <String, Object?>{'campus': target.id},
+      );
+    } catch (error, stackTrace) {
+      _error = '天气暂时无法更新';
+      _log.warning(
+        'weather.refresh_failed',
+        fields: <String, Object?>{'campus': target.id},
+        error: error,
+        stackTrace: stackTrace,
+      );
+    } finally {
+      _loading = false;
+      notifyListeners();
+    }
+  }
+}

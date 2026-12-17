@@ -1,0 +1,691 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+
+import '../config/campus_config.dart';
+import '../logging/app_log.dart';
+import '../net/http_pool.dart';
+import '../net/webvpn_codec.dart';
+import '../storage/secure_vault.dart';
+import 'auth_exceptions.dart';
+import 'campus_services.dart';
+import 'wisedu_crypto.dart';
+
+/// 解析后的金智 CAS 登录表单参数。
+@immutable
+class CasFormParams {
+  const CasFormParams({
+    required this.execution,
+    this.salt = '',
+    this.lt = '',
+    this.dllt = 'generalLogin',
+    this.cllt = 'userNameLogin',
+    this.eventId = 'submit',
+    this.rmShown = '1',
+  });
+
+  final String execution;
+  final String salt;
+  final String lt;
+  final String dllt;
+  final String cllt;
+  final String eventId;
+  final String rmShown;
+}
+
+/// 统一身份认证本地凭据模型。
+@immutable
+class PortalCredential {
+  const PortalCredential({
+    required this.studentId,
+    required this.password,
+    this.displayName,
+  });
+
+  final String studentId;
+  final String password;
+  final String? displayName;
+
+  /// 脱敏展示学号（例如 `2025****0001`）。
+  String get maskedStudentId {
+    if (studentId.length < 8) return studentId;
+    return '${studentId.substring(0, 4)}****${studentId.substring(studentId.length - 4)}';
+  }
+}
+
+/// 全局登录状态枚举。
+enum AuthStatus {
+  unbound,
+  bound,
+  authenticating,
+  credentialError,
+}
+
+/// 安徽工程大学单飞并发鉴权引擎（Single-Flight Auth Engine）。
+///
+/// 核心低延迟特性：
+/// - 多个校园模块同时启动请求且会话失效时，CAS 登录、WebVPN `:10443` 换票与单服务建链
+///   均通过单飞锁合流，同一时刻最多触发 1 次登录，杜绝并发雪崩与教务系统限流；
+/// - 基于 [HttpPool] 长连接池与 [SecureVault] 内存镜像，热态请求零额外开销；
+/// - 自动区分网络错误、凭据错误与验证码风控，向 UI 暴露清晰可操作的恢复提示。
+class AhpuAuthEngine {
+  AhpuAuthEngine({
+    HttpPool? pool,
+    SecureVault? vault,
+  }) : pool = pool ?? HttpPool.instance,
+       vault = vault ?? SecureVault.instance;
+
+  static final AhpuAuthEngine instance = AhpuAuthEngine();
+  static final ScopedLogger _log = AppLog.logger('core.auth.engine');
+
+  static const String _credKey = 'auth.credential.v1';
+  static const String _loginPath = '/authserver/login';
+  static const String _checkCaptchaPath = '/authserver/checkNeedCaptcha.htl';
+  static final String _authBase = 'https://${CampusHosts.authserver}';
+
+  final HttpPool pool;
+  final SecureVault vault;
+
+  final ValueNotifier<AuthStatus> status = ValueNotifier<AuthStatus>(
+    AuthStatus.unbound,
+  );
+  final ValueNotifier<PortalCredential?> credential =
+      ValueNotifier<PortalCredential?>(null);
+
+  final Map<String, Object?> _serviceSessions = <String, Object?>{};
+  final Map<String, Future<Object?>> _establishInflight =
+      <String, Future<Object?>>{};
+  Future<void>? _webVpnInflight;
+  Future<void>? _casWarmInflight;
+
+  /// 当前是否已绑定统一身份认证账号。
+  bool get isBound => credential.value != null;
+
+  /// 启动期预热：从安全存储内存镜像恢复账号凭据，无网络阻塞。
+  Future<void> warmUp() async {
+    await vault.warmUp();
+    final String? raw = await vault.read(_credKey);
+    if (raw == null || raw.isEmpty) {
+      credential.value = null;
+      status.value = AuthStatus.unbound;
+      return;
+    }
+    try {
+      final Object? decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        final String sid = '${decoded['sid'] ?? ''}'.trim();
+        final String pwd = '${decoded['pwd'] ?? ''}';
+        final String? name = decoded['name']?.toString().trim();
+        if (sid.isNotEmpty && pwd.isNotEmpty) {
+          credential.value = PortalCredential(
+            studentId: sid,
+            password: pwd,
+            displayName: (name == null || name.isEmpty) ? null : name,
+          );
+          status.value = AuthStatus.bound;
+          return;
+        }
+      }
+    } catch (_) {
+      // 忽略损坏数据并退回未绑定态
+    }
+    credential.value = null;
+    status.value = AuthStatus.unbound;
+  }
+
+  /// 绑定统一身份认证账号并立即执行一次真实 CAS 验活（验证失败不落盘）。
+  Future<void> bindCredentials({
+    required String studentId,
+    required String password,
+    String? displayName,
+    bool verifyOnline = true,
+  }) async {
+    final String sid = studentId.trim();
+    if (sid.isEmpty || password.isEmpty) {
+      throw const CampusCredentialError('请输入完整的学号与统一身份认证密码');
+    }
+    final PortalCredential prev = credential.value ??
+        PortalCredential(studentId: sid, password: password);
+    final bool hadPrev = credential.value != null;
+    final PortalCredential next = PortalCredential(
+      studentId: sid,
+      password: password,
+      displayName: displayName,
+    );
+
+    credential.value = next;
+    status.value = AuthStatus.authenticating;
+    _serviceSessions.clear();
+
+    try {
+      if (verifyOnline) {
+        await pool.clearAllCookies();
+        await _casAcquireLanding(CampusServiceUrl.ehall, next);
+      }
+      await vault.write(
+        _credKey,
+        jsonEncode(<String, Object?>{
+          'sid': next.studentId,
+          'pwd': next.password,
+          if (next.displayName != null) 'name': next.displayName,
+        }),
+      );
+      status.value = AuthStatus.bound;
+      _log.info('auth.bound', fields: <String, Object?>{'verified': verifyOnline});
+    } catch (error) {
+      if (hadPrev) {
+        credential.value = prev;
+        status.value = AuthStatus.bound;
+      } else {
+        credential.value = null;
+        status.value = AuthStatus.unbound;
+      }
+      rethrow;
+    }
+  }
+
+  /// 导出加密通行密钥（`ahpukey1:...`）。
+  String exportPasskey() {
+    final PortalCredential? cred = credential.value;
+    if (cred == null) {
+      throw const CampusCredentialError('尚未绑定统一门户，无法导出通行密钥');
+    }
+    return AhpuPasskeyVault.encode(
+      studentId: cred.studentId,
+      password: cred.password,
+      displayName: cred.displayName,
+    );
+  }
+
+  /// 导入加密通行密钥并完成本地保存（默认联网校验）。
+  Future<void> importPasskey(String payload, {bool verifyOnline = true}) async {
+    final decoded = AhpuPasskeyVault.decode(payload);
+    if (decoded == null) {
+      throw const CampusCredentialError('通行密钥格式无效或已损坏，请重新导出');
+    }
+    await bindCredentials(
+      studentId: decoded.studentId,
+      password: decoded.password,
+      displayName: decoded.displayName,
+      verifyOnline: verifyOnline,
+    );
+  }
+
+  /// 解除统一身份认证绑定并彻底清理本地凭据与 Cookie。
+  Future<void> unbind() async {
+    credential.value = null;
+    status.value = AuthStatus.unbound;
+    _serviceSessions.clear();
+    _establishInflight.clear();
+    _webVpnInflight = null;
+    _casWarmInflight = null;
+    await vault.delete(_credKey);
+    await pool.clearAllCookies();
+    _log.info('auth.unbound');
+  }
+
+  /// 主动失效指定或全部子系统内存会话标记（不清除账号密码）。
+  void invalidateService([String? serviceId]) {
+    if (serviceId == null) {
+      _serviceSessions.clear();
+    } else {
+      _serviceSessions.remove(serviceId);
+    }
+  }
+
+  /// 面向全部业务模块的核心单飞执行入口：
+  /// 1. 校外自动单飞完成 Enlink WebVPN `:10443` 换票；
+  /// 2. 单飞建立目标子系统会话并复用；
+  /// 3. 执行请求并在命中过期信号时自动单飞重登并透明重试一次。
+  Future<Response<dynamic>> execute<TSession>(
+    ServiceContract<TSession> contract,
+    RequestOptions Function() buildRequest,
+  ) async {
+    final String traceId = AppLog.nextTraceId();
+    for (int attempt = 0; attempt < 2; attempt++) {
+      final TSession session = await ensureService(
+        contract,
+        forceRefresh: attempt > 0,
+      );
+      final RequestOptions req = buildRequest();
+      contract.applyAuth(req, session);
+      try {
+        final Response<dynamic> res = await pool.sendCampus(req);
+        if (contract.isExpired(res)) {
+          _log.info(
+            'service.expired_retry',
+            traceId: traceId,
+            fields: <String, Object?>{
+              'service': contract.id,
+              'attempt': attempt,
+              'status': res.statusCode,
+            },
+          );
+          _serviceSessions.remove(contract.id);
+          if (attempt == 0) continue;
+          throw CampusAuthError(
+            '校园服务会话已过期，请重新登录后重试',
+            code: 'session_still_expired',
+            stage: contract.id,
+            statusCode: res.statusCode,
+          );
+        }
+        return res;
+      } on DioException catch (err, st) {
+        throw _wrapDioError(err, st, stage: contract.id);
+      }
+    }
+    throw CampusAuthError(
+      '校园服务认证未完成，请稍后重试',
+      code: 'auth_retry_exhausted',
+      stage: contract.id,
+    );
+  }
+
+  /// 确保指定子系统已建立有效会话（并发调用共享同一单飞 Future）。
+  Future<TSession> ensureService<TSession>(
+    ServiceContract<TSession> contract, {
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh && _serviceSessions.containsKey(contract.id)) {
+      return _serviceSessions[contract.id] as TSession;
+    }
+
+    final Future<Object?>? inflight = _establishInflight[contract.id];
+    if (!forceRefresh && inflight != null) {
+      return (await inflight) as TSession;
+    }
+
+    late final Future<Object?> task;
+    task = _doEstablish(contract).whenComplete(() {
+      if (identical(_establishInflight[contract.id], task)) {
+        _establishInflight.remove(contract.id);
+      }
+    });
+    _establishInflight[contract.id] = task;
+    return (await task) as TSession;
+  }
+
+  Future<TSession> _doEstablish<TSession>(
+    ServiceContract<TSession> contract,
+  ) async {
+    final PortalCredential? cred = credential.value;
+    if (cred == null) {
+      throw const CampusCredentialError('请先在「我的」中绑定统一身份认证账号');
+    }
+
+    if (contract.needsWebVpnOffCampus && await pool.detector.shouldUseWebVpn()) {
+      await _ensureWebVpnReady();
+    }
+
+    // 多模块同时冷启动时，先单飞建立 CAS 票根 CASTGC，后续各服务直接 SSO 免密放行
+    if (_casWarmInflight != null) {
+      await _casWarmInflight;
+    }
+    final Uri landingUri = await _casAcquireLanding(
+      contract.casServiceUrl,
+      cred,
+    );
+    final TSession session = await contract.establish(pool, landingUri);
+    _serviceSessions[contract.id] = session;
+    return session;
+  }
+
+  Future<void> _ensureWebVpnReady() async {
+    const WebVpnContract vpn = WebVpnContract();
+    if (_serviceSessions.containsKey(vpn.id)) return;
+    if (_webVpnInflight != null) {
+      await _webVpnInflight;
+      return;
+    }
+    final PortalCredential? cred = credential.value;
+    if (cred == null) {
+      throw const CampusCredentialError('请先绑定统一身份认证账号');
+    }
+    late final Future<void> task;
+    task = () async {
+      final Uri landing = await _casAcquireLanding(vpn.casServiceUrl, cred);
+      await vpn.establish(pool, landing);
+      _serviceSessions[vpn.id] = true;
+    }().whenComplete(() {
+      if (identical(_webVpnInflight, task)) {
+        _webVpnInflight = null;
+      }
+    });
+    _webVpnInflight = task;
+    await task;
+  }
+
+  Future<Uri> _casAcquireLanding(
+    String serviceUrl,
+    PortalCredential cred,
+  ) async {
+    final String loginUrl = buildCasLoginUrl(_authBase, serviceUrl);
+    try {
+      final (Response<dynamic> openRes, Uri openLanded) =
+          await _followAuthOnlyRedirects(
+            await pool.sendCampus(
+              RequestOptions(
+                path: loginUrl,
+                method: 'GET',
+                headers: const <String, dynamic>{
+                  'Accept': 'text/html,application/xhtml+xml',
+                },
+              ),
+              followRedirects: false,
+            ),
+          );
+
+      // 已有有效 CASTGC 票根，服务端直接 302 派发业务 ST 票据
+      if (!openLanded.path.contains(_loginPath)) {
+        return openLanded;
+      }
+
+      // 需要密码表单登录时加单飞锁，避免并发提交多个 CAS 表单触发验证码风控
+      if (_casWarmInflight != null) {
+        await _casWarmInflight;
+        return _casAcquireLanding(serviceUrl, cred);
+      }
+
+      final Completer<void> gate = Completer<void>();
+      _casWarmInflight = gate.future;
+      try {
+        final String html = '${openRes.data}';
+        if (isUnauthorizedServiceHtml(html)) {
+          throw CampusAuthError(
+            '该校内服务暂未授权当前统一身份认证回调',
+            code: 'cas_service_unauthorized',
+            stage: 'cas.opening',
+            statusCode: openRes.statusCode,
+          );
+        }
+        final CasFormParams? formParams = parseCasLoginForm(html);
+        if (openRes.statusCode != 200 || formParams == null) {
+          throw CampusAuthError(
+            '统一身份认证页面异常或正在维护，请稍后重试',
+            code: 'cas_form_missing',
+            stage: 'cas.opening',
+            statusCode: openRes.statusCode,
+          );
+        }
+
+        final bool needCaptcha = await _checkNeedCaptcha(cred.studentId);
+        if (needCaptcha) {
+          throw const CampusAuthError(
+            '统一身份认证触发验证码风控，请使用网页补签完成验证',
+            code: 'captcha_required',
+            stage: 'cas.captcha',
+          );
+        }
+
+        final String encryptedPwd = WiseduCrypto.encryptPassword(
+          cred.password,
+          formParams.salt,
+        );
+        final Response<dynamic> postRes = await pool.sendCampus(
+          RequestOptions(
+            path: loginUrl,
+            method: 'POST',
+            data: <String, String>{
+              'username': cred.studentId,
+              'password': encryptedPwd,
+              'captcha': '',
+              'execution': formParams.execution,
+              '_eventId': formParams.eventId,
+              'cllt': formParams.cllt,
+              'dllt': formParams.dllt,
+              'rmShown': formParams.rmShown,
+              'lt': formParams.lt,
+            },
+            contentType: Headers.formUrlEncodedContentType,
+            headers: <String, dynamic>{
+              'Origin': _authBase,
+              'Referer': loginUrl,
+              'Accept': 'text/html,application/xhtml+xml',
+            },
+          ),
+          followRedirects: false,
+        );
+
+        if (!HttpPool.isRedirect(postRes.statusCode)) {
+          _throwClassifiedCasFailure('${postRes.data}', postRes.statusCode);
+        }
+
+        final (_, Uri landed) = await _followAuthOnlyRedirects(postRes);
+        if (landed.path.contains(_loginPath)) {
+          throw const CampusAuthError(
+            '统一身份认证提交后仍停留在登录页，请检查网络或使用网页补签',
+            code: 'cas_returned_to_login',
+            stage: 'cas.submit',
+          );
+        }
+        return landed;
+      } finally {
+        if (!gate.isCompleted) gate.complete();
+        if (identical(_casWarmInflight, gate.future)) {
+          _casWarmInflight = null;
+        }
+      }
+    } on DioException catch (err, st) {
+      throw _wrapDioError(err, st, stage: 'cas');
+    }
+  }
+
+  Future<(Response<dynamic>, Uri)> _followAuthOnlyRedirects(
+    Response<dynamic> first,
+  ) async {
+    Response<dynamic> cur = first;
+    for (int hop = 0; hop < HttpPool.maxRedirects; hop++) {
+      if (!HttpPool.isRedirect(cur.statusCode)) {
+        return (cur, cur.realUri);
+      }
+      final String? loc = cur.headers.value(HttpHeaders.locationHeader);
+      if (loc == null || loc.isEmpty) {
+        throw CampusAuthError(
+          '认证跳转缺少目标地址',
+          code: 'redirect_location_missing',
+          stage: 'cas.redirect',
+          statusCode: cur.statusCode,
+        );
+      }
+      final Uri target = cur.realUri.resolve(loc.trim());
+      final Uri restored = WebVpnCodec.instance.restoreUri(target);
+      final bool isAuthHop =
+          restored.host.toLowerCase() == CampusHosts.authserver.toLowerCase() &&
+          restored.path.startsWith('/authserver/');
+      if (!isAuthHop) {
+        return (cur, target);
+      }
+      cur = await pool.sendCampus(
+        RequestOptions(path: target.toString(), method: 'GET'),
+        followRedirects: false,
+      );
+    }
+    throw const CampusAuthError(
+      '统一身份认证重定向次数过多，请稍后重试',
+      code: 'redirect_limit_exceeded',
+      stage: 'cas.redirect',
+    );
+  }
+
+  Future<bool> _checkNeedCaptcha(String username) async {
+    try {
+      final int ts = DateTime.now().millisecondsSinceEpoch;
+      final Response<dynamic> res = await pool.sendCampus(
+        RequestOptions(
+          path:
+              '$_authBase$_checkCaptchaPath?username=${Uri.encodeQueryComponent(username)}&_=$ts',
+          method: 'GET',
+          headers: const <String, dynamic>{'X-Requested-With': 'XMLHttpRequest'},
+        ),
+      );
+      final String raw = '${res.data}'.trim();
+      if (raw == 'true') return true;
+      if (raw == 'false' || raw.isEmpty) return false;
+      final Object? decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return decoded['isNeed'] == true || decoded['need'] == true;
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Never _throwClassifiedCasFailure(String body, int? statusCode) {
+    final String lower = body.toLowerCase();
+    if (body.contains('用户名或者密码有误') ||
+        body.contains('用户名或密码错误') ||
+        body.contains('密码错误') ||
+        body.contains('账号被锁定') ||
+        body.contains('冻结') ||
+        statusCode == 401) {
+      status.value = AuthStatus.credentialError;
+      throw CampusCredentialError(
+        '学号或统一身份认证密码错误（或账号已被锁定），请核对后重新绑定',
+        code: 'invalid_credentials',
+        stage: 'cas.submit',
+        statusCode: statusCode,
+      );
+    }
+    if (body.contains('验证码') ||
+        lower.contains('captcha') ||
+        body.contains('滑块') ||
+        body.contains('动态码')) {
+      throw CampusAuthError(
+        '统一身份认证要求输入验证码，请点击网页补签',
+        code: 'captcha_required',
+        stage: 'cas.submit',
+        statusCode: statusCode,
+      );
+    }
+    throw CampusAuthError(
+      '统一身份认证未通过（HTTP $statusCode），请稍后重试',
+      code: 'cas_rejected',
+      stage: 'cas.submit',
+      statusCode: statusCode,
+    );
+  }
+
+  static CampusNetworkError _wrapDioError(
+    DioException err,
+    StackTrace st, {
+    required String stage,
+  }) {
+    final String msg = switch (err.type) {
+      DioExceptionType.connectionTimeout ||
+      DioExceptionType.sendTimeout ||
+      DioExceptionType.receiveTimeout => '连接校园服务超时，请检查网络后重试',
+      DioExceptionType.connectionError => '无法连接校园网络，请检查 Wi-Fi 或切换 WebVPN 模式',
+      _ => '网络请求异常，请稍后重试',
+    };
+    return CampusNetworkError(
+      msg,
+      code: err.type.name,
+      stage: stage,
+      statusCode: err.response?.statusCode,
+      cause: err,
+      originalStackTrace: st,
+    );
+  }
+
+  /// 构造保留 `:/` 的标准金智 CAS 登录地址。
+  static String buildCasLoginUrl(String base, String service) {
+    final String encoded = Uri.encodeComponent(service)
+        .replaceAll('%3A', ':')
+        .replaceAll('%2F', '/');
+    return '$base$_loginPath?service=$encoded';
+  }
+
+  /// 判断 HTML 是否为 CAS 未授权服务页面。
+  static bool isUnauthorizedServiceHtml(String html) {
+    final String lower = html.toLowerCase();
+    return html.contains('未认证服务') ||
+        html.contains('未获授权') ||
+        html.contains('应用程序未获授权') ||
+        html.contains('不允许使用') ||
+        lower.contains('not authorized to use cas');
+  }
+
+  static final RegExp _pwdFormRe = RegExp(
+    r'''<form\b[^>]*\bid\s*=\s*["']pwdFromId["'][^>]*>[\s\S]*?</form>''',
+    caseSensitive: false,
+  );
+  static const Set<String> _nonPasswordCllt = <String>{
+    'qrLogin',
+    'fidoLogin',
+    'dynamicLogin',
+  };
+
+  /// 解析金智 CAS 登录页表单隐藏字段与加密盐。
+  static CasFormParams? parseCasLoginForm(String html) {
+    final String unescaped = html
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&#x2F;', '/')
+        .replaceAll('&amp;', '&');
+    final String scope = _pwdFormRe.firstMatch(unescaped)?.group(0) ?? unescaped;
+    final String? execution =
+        _extractInput(scope, 'execution') ?? _extractInput(unescaped, 'execution');
+    if (execution == null || execution.isEmpty) return null;
+
+    final String salt =
+        _extractInput(scope, 'pwdEncryptSalt') ??
+        _extractInput(scope, 'pwdDefaultEncryptSalt') ??
+        _extractInput(unescaped, 'pwdEncryptSalt') ??
+        _extractInput(unescaped, 'pwdDefaultEncryptSalt') ??
+        _extractJsVar(unescaped, 'pwdDefaultEncryptSalt') ??
+        _extractJsVar(unescaped, 'pwdEncryptSalt') ??
+        '';
+    final String lt = _extractInput(scope, 'lt') ?? '';
+    final String dllt = _extractInput(scope, 'dllt') ?? 'generalLogin';
+    final String? rawCllt = _extractInput(scope, 'cllt');
+    final String cllt =
+        (rawCllt == null ||
+            rawCllt.isEmpty ||
+            _nonPasswordCllt.contains(rawCllt))
+        ? 'userNameLogin'
+        : rawCllt;
+    final String eventId = _extractInput(scope, '_eventId') ?? 'submit';
+    final String rmShown = _extractInput(scope, 'rmShown') ?? '1';
+
+    return CasFormParams(
+      execution: execution,
+      salt: salt,
+      lt: lt,
+      dllt: dllt,
+      cllt: cllt,
+      eventId: eventId,
+      rmShown: rmShown,
+    );
+  }
+
+  static String? _extractInput(String html, String key) {
+    final String esc = RegExp.escape(key);
+    final List<RegExp> patterns = <RegExp>[
+      RegExp(
+        '''<input[^>]+(?:name|id)=["']$esc["'][^>]+value=["']([^"']*)["']''',
+        caseSensitive: false,
+      ),
+      RegExp(
+        '''<input[^>]+value=["']([^"']*)["'][^>]+(?:name|id)=["']$esc["']''',
+        caseSensitive: false,
+      ),
+    ];
+    for (final RegExp re in patterns) {
+      final RegExpMatch? m = re.firstMatch(html);
+      if (m != null) return m.group(1);
+    }
+    return null;
+  }
+
+  static String? _extractJsVar(String html, String varName) {
+    final String esc = RegExp.escape(varName);
+    return RegExp('''$esc\\s*=\\s*["']([^"']+)["']''')
+        .firstMatch(html)
+        ?.group(1);
+  }
+}

@@ -1,6 +1,7 @@
 import 'package:ahpu_next/app/app.dart';
 import 'package:ahpu_next/core/config/campus_config.dart';
 import 'package:ahpu_next/core/design/prism.dart';
+import 'package:ahpu_next/core/storage/hot_cache.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -132,17 +133,23 @@ void main() {
       final PrismThemeController controller = PrismThemeController();
       addTearDown(controller.dispose);
 
-      await tester.pumpWidget(AhpuNextApp(themeController: controller));
+      await tester.pumpWidget(
+        AhpuNextApp(
+          themeController: controller,
+          cache: HotCache.inMemory(),
+          autoRefreshWeather: false,
+        ),
+      );
       await tester.pumpAndSettle();
 
       expect(find.text('AHPU Next'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
-      await tester.tap(find.text('深色'));
+      controller.setThemeMode(ThemeMode.dark);
       await tester.pumpAndSettle();
       expect(controller.config.themeMode, ThemeMode.dark);
 
-      await tester.tap(find.text('琥珀暖橙'));
+      controller.setSeedPreset(PrismSeedPreset.amberGlow);
       await tester.pumpAndSettle();
       expect(controller.config.seedPreset, PrismSeedPreset.amberGlow);
       expect(tester.takeException(), isNull);

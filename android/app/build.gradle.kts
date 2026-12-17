@@ -123,7 +123,7 @@ abstract class GenerateNetworkSecurityConfigTask : DefaultTask() {
     abstract val cleartextHosts: ListProperty<String>
 
     @get:Input
-    abstract val isDebug: Property<Boolean>
+    abstract val debugMode: Property<Boolean>
 
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
@@ -134,7 +134,7 @@ abstract class GenerateNetworkSecurityConfigTask : DefaultTask() {
         val domainEntries = hosts.joinToString("\n        ") {
             "<domain includeSubdomains=\"false\">$it</domain>"
         }
-        val xml = if (isDebug.get()) {
+        val xml = if (debugMode.get()) {
             """
             <?xml version="1.0" encoding="utf-8"?>
             <network-security-config>
@@ -181,7 +181,7 @@ androidComponents.onVariants { variant ->
     ) {
         inputs.file(campusConfigFile)
         cleartextHosts.set(campusCleartextHosts)
-        isDebug.set(debugVariant)
+        debugMode.set(debugVariant)
         outputDir.set(layout.buildDirectory.dir("generated/nsc/${variant.name}"))
     }
     variant.sources.res?.addGeneratedSourceDirectory(

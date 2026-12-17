@@ -1,0 +1,321 @@
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/calendar/ahpu_calendar.dart';
+import '../../core/design/prism.dart';
+
+/// 学习仪表盘 Tab：本学期波浪进度、总/分学期绩点、成绩与第二课堂五育总览。
+class StudyTab extends StatefulWidget {
+  const StudyTab({super.key, required this.useFloatingDock});
+
+  final bool useFloatingDock;
+
+  @override
+  State<StudyTab> createState() => _StudyTabState();
+}
+
+class _StudyTabState extends State<StudyTab> {
+  String _gpaScope = 'all';
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    final DateTime now = DateTime.now();
+    final AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(now);
+    final double progress = sem.progressAt(now);
+
+    return SafeArea(
+      bottom: false,
+      child: CustomScrollView(
+        slivers: <Widget>[
+          const SliverToBoxAdapter(
+            child: PrismPageHeader(
+              title: '学习',
+              subtitle: '学期进度、绩点学业与第二课堂',
+            ),
+          ),
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              PrismSpacing.pageHorizontal,
+              PrismSpacing.xs,
+              PrismSpacing.pageHorizontal,
+              widget.useFloatingDock ? 104 : PrismSpacing.xl,
+            ),
+            sliver: SliverList.list(
+              children: <Widget>[
+                // 1. 本学期波浪进度卡
+                PrismCard(
+                  onTap: () => context.push('/apps/calendar'),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          PrismIconTile(
+                            icon: Icons.event_note_rounded,
+                            tint: p.accent,
+                            size: 36,
+                            iconSize: 18,
+                            radius: PrismRadius.sm,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              '本学期',
+                              style: PrismTypography.headline.copyWith(
+                                color: p.textPrimary,
+                              ),
+                            ),
+                          ),
+                          PrismStatusChip(
+                            label: sem.statusLabelAt(now),
+                            dotColor: p.accent,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: PrismSpacing.sm),
+                      Row(
+                        children: <Widget>[
+                          Text(
+                            sem.termCode,
+                            style: PrismTypography.metric(
+                              20,
+                              color: p.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '共 ${sem.maxWeeks} 周',
+                            style: PrismTypography.footnote.copyWith(
+                              color: p.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: PrismSpacing.sm),
+                      PrismWavyProgress(value: progress),
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: <Widget>[
+                          Text(
+                            '${sem.start.month.toString().padLeft(2, '0')}-${sem.start.day.toString().padLeft(2, '0')} 开学',
+                            style: PrismTypography.caption1.copyWith(
+                              color: p.textTertiary,
+                            ),
+                          ),
+                          Text(
+                            '${sem.end.month.toString().padLeft(2, '0')}-${sem.end.day.toString().padLeft(2, '0')} 结束',
+                            style: PrismTypography.caption1.copyWith(
+                              color: p.textTertiary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: PrismSpacing.cardGap),
+
+                // 2. 学业概览卡（支持总绩点 / 当前学期切换）
+                PrismCard(
+                  onTap: () => context.push('/apps/academic'),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          PrismIconTile(
+                            icon: Icons.school_rounded,
+                            tint: p.accent,
+                            size: 36,
+                            iconSize: 18,
+                            radius: PrismRadius.sm,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              '学业概览',
+                              style: PrismTypography.headline.copyWith(
+                                color: p.textPrimary,
+                              ),
+                            ),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            color: p.textTertiary,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: PrismSpacing.sm),
+                      PrismSegmentedControl<String>(
+                        height: 38,
+                        selected: _gpaScope,
+                        onChanged: (String v) => setState(() => _gpaScope = v),
+                        items: <PrismSegmentItem<String>>[
+                          const PrismSegmentItem<String>(
+                            value: 'all',
+                            label: '总绩点',
+                          ),
+                          PrismSegmentItem<String>(
+                            value: sem.termCode,
+                            label: sem.termCode,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: PrismSpacing.md),
+                      PrismBlock(
+                        child: Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: _MetricColumn(
+                                value: '--',
+                                label: _gpaScope == 'all' ? '总绩点 (GPA)' : '学期绩点',
+                              ),
+                            ),
+                            Expanded(
+                              child: _MetricColumn(
+                                value: '--',
+                                label: '加权平均分',
+                              ),
+                            ),
+                            Expanded(
+                              child: _MetricColumn(
+                                value: '-- 门',
+                                label: '已修门数',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: PrismSpacing.cardGap),
+
+                // 3. 成绩查询卡
+                PrismCard(
+                  onTap: () => context.push('/apps/scores'),
+                  child: Row(
+                    children: <Widget>[
+                      PrismIconTile(
+                        icon: Icons.bar_chart_rounded,
+                        tint: const Color(0xFF7C3AED),
+                        size: 40,
+                        iconSize: 20,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              '成绩查询',
+                              style: PrismTypography.headline.copyWith(
+                                color: p.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '按学期查看课程成绩、绩点与平时/期末明细',
+                              style: PrismTypography.footnote.copyWith(
+                                color: p.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(Icons.chevron_right_rounded, color: p.textTertiary),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: PrismSpacing.cardGap),
+
+                // 4. 第二课堂五育总览卡
+                PrismCard(
+                  onTap: () => context.push('/apps/second-class'),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          PrismIconTile(
+                            icon: Icons.workspace_premium_rounded,
+                            tint: p.warning,
+                            size: 36,
+                            iconSize: 18,
+                            radius: PrismRadius.sm,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              '第二课堂 · 五育学时',
+                              style: PrismTypography.headline.copyWith(
+                                color: p.textPrimary,
+                              ),
+                            ),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            color: p.textTertiary,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: PrismSpacing.sm),
+                      Text(
+                        '绑定统一门户后自动同步德智体美劳五育进度与毕业预警',
+                        style: PrismTypography.footnote.copyWith(
+                          color: p.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: PrismSpacing.sm),
+                      PrismProportionBar(
+                        segments: <PrismProportionSegment>[
+                          PrismProportionSegment(value: 20, color: p.danger),
+                          PrismProportionSegment(value: 20, color: p.accent),
+                          PrismProportionSegment(value: 20, color: p.success),
+                          PrismProportionSegment(value: 20, color: p.info),
+                          PrismProportionSegment(value: 20, color: p.warning),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MetricColumn extends StatelessWidget {
+  const _MetricColumn({required this.value, required this.label});
+
+  final String value;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(
+          value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: PrismTypography.metric(22, color: p.textPrimary),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: PrismTypography.caption2.copyWith(color: p.textSecondary),
+        ),
+      ],
+    );
+  }
+}
