@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/calendar/ahpu_calendar.dart';
 import '../../core/config/app_meta.dart';
 import '../../core/design/prism.dart';
+import '../../features/bulletin/bulletin_controller.dart';
 import '../../features/electricity/electricity_controller.dart';
 import '../../features/electricity/electricity_models.dart';
 import '../../features/electricity/electricity_page.dart';
@@ -38,12 +39,14 @@ class HomeTab extends StatelessWidget {
     required this.weatherController,
     required this.electricityController,
     required this.timetableController,
+    required this.bulletinController,
     required this.useFloatingDock,
   });
 
   final WeatherController weatherController;
   final ElectricityController electricityController;
   final TimetableController timetableController;
+  final BulletinController bulletinController;
   final bool useFloatingDock;
 
   static const List<String> _weekdays = <String>[
@@ -182,46 +185,58 @@ class HomeTab extends StatelessWidget {
               ),
               sliver: SliverList.list(
                 children: <Widget>[
-                  // 1. 信息公告订阅卡
-                  PrismCard(
-                    onTap: () => context.push('/apps/bulletin'),
-                    child: Row(
-                      children: <Widget>[
-                        PrismIconTile(
-                          icon: Icons.campaign_rounded,
-                          tint: p.accent,
-                          size: 40,
-                          iconSize: 20,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                '信息公告',
-                                style: PrismTypography.headline.copyWith(
-                                  color: p.textPrimary,
-                                ),
+                  // 1. 信息公告订阅卡（实时展示命中关键词的公告）
+                  ListenableBuilder(
+                    listenable: bulletinController,
+                    builder: (BuildContext context, _) {
+                      final List<BulletinItem> matches =
+                          bulletinController.subscribedMatches;
+                      final String sub = matches.isNotEmpty
+                          ? matches.first.title
+                          : (bulletinController.items.isNotEmpty
+                                ? bulletinController.items.first.title
+                                : '开启关键词订阅，快速跟踪教务处与学校通知');
+                      return PrismCard(
+                        onTap: () => context.push('/apps/bulletin'),
+                        child: Row(
+                          children: <Widget>[
+                            PrismIconTile(
+                              icon: Icons.campaign_rounded,
+                              tint: p.accent,
+                              size: 40,
+                              iconSize: 20,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    '信息公告',
+                                    style: PrismTypography.headline.copyWith(
+                                      color: p.textPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    sub,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: PrismTypography.footnote.copyWith(
+                                      color: p.textSecondary,
+                                    ),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '开启关键词订阅，快速跟踪教务处与学校通知',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: PrismTypography.footnote.copyWith(
-                                  color: p.textSecondary,
-                                ),
-                              ),
-                            ],
-                          ),
+                            ),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              color: p.textTertiary,
+                            ),
+                          ],
                         ),
-                        Icon(
-                          Icons.chevron_right_rounded,
-                          color: p.textTertiary,
-                        ),
-                      ],
-                    ),
+                      );
+                    },
                   ),
                   const SizedBox(height: PrismSpacing.cardGap),
 

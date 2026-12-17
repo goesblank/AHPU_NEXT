@@ -69,17 +69,20 @@ class _AppShellState extends State<AppShell> {
       children: <Widget>[
         for (int i = 0; i < widget.pages.length; i++)
           Positioned.fill(
-            child: IgnorePointer(
-              ignoring: i != _index,
-              child: TickerMode(
-                enabled: i == _index,
-                child: AnimatedOpacity(
-                  opacity: i == _index ? 1.0 : 0.0,
-                  duration: reduceMotion
-                      ? Duration.zero
-                      : PrismDurations.tabFade,
-                  curve: Curves.easeInOut,
-                  child: widget.pages[i],
+            child: ExcludeSemantics(
+              excluding: i != _index,
+              child: IgnorePointer(
+                ignoring: i != _index,
+                child: TickerMode(
+                  enabled: i == _index,
+                  child: AnimatedOpacity(
+                    opacity: i == _index ? 1.0 : 0.0,
+                    duration: reduceMotion
+                        ? Duration.zero
+                        : PrismDurations.tabFade,
+                    curve: Curves.easeInOut,
+                    child: widget.pages[i],
+                  ),
                 ),
               ),
             ),

@@ -5,16 +5,20 @@ import '../../core/calendar/ahpu_calendar.dart';
 import '../../core/design/prism.dart';
 import '../../features/academic/academic_controller.dart';
 import '../../features/academic/academic_models.dart';
+import '../../features/second_class/second_class_controller.dart';
+import '../../features/second_class/second_class_models.dart';
 
 /// 学习仪表盘 Tab：本学期波浪进度、总/分学期绩点、成绩与第二课堂五育总览。
 class StudyTab extends StatefulWidget {
   const StudyTab({
     super.key,
     required this.academicController,
+    required this.secondClassController,
     required this.useFloatingDock,
   });
 
   final AcademicController academicController;
+  final SecondClassController secondClassController;
   final bool useFloatingDock;
 
   @override
@@ -268,55 +272,82 @@ class _StudyTabState extends State<StudyTab> {
                 ),
                 const SizedBox(height: PrismSpacing.cardGap),
 
-                // 4. 第二课堂五育总览卡
-                PrismCard(
-                  onTap: () => context.push('/apps/second-class'),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Row(
+                // 4. 第二课堂五育总览卡（实时同步）
+                ListenableBuilder(
+                  listenable: widget.secondClassController,
+                  builder: (BuildContext context, _) {
+                    final SecondClassOverview? ov =
+                        widget.secondClassController.overview;
+                    final List<PrismProportionSegment> segs = ov == null
+                        ? FiveEduCategory.values
+                              .map(
+                                (FiveEduCategory c) => PrismProportionSegment(
+                                  value: 20,
+                                  color: c.color,
+                                ),
+                              )
+                              .toList(growable: false)
+                        : FiveEduCategory.values
+                              .map(
+                                (FiveEduCategory c) => PrismProportionSegment(
+                                  value: ov.byCategory[c] ?? 0,
+                                  color: c.color,
+                                ),
+                              )
+                              .toList(growable: false);
+
+                    return PrismCard(
+                      onTap: () => context.push('/apps/second-class'),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
-                          PrismIconTile(
-                            icon: Icons.workspace_premium_rounded,
-                            tint: p.warning,
-                            size: 36,
-                            iconSize: 18,
-                            radius: PrismRadius.sm,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              '第二课堂 · 五育学时',
-                              style: PrismTypography.headline.copyWith(
-                                color: p.textPrimary,
+                          Row(
+                            children: <Widget>[
+                              PrismIconTile(
+                                icon: Icons.workspace_premium_rounded,
+                                tint: p.warning,
+                                size: 36,
+                                iconSize: 18,
+                                radius: PrismRadius.sm,
                               ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  '第二课堂 · 五育学时',
+                                  style: PrismTypography.headline.copyWith(
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              if (ov != null)
+                                PrismStatusChip(
+                                  label: '${ov.totalHours.toStringAsFixed(0)} 学时',
+                                  backgroundColor: p.accentContainer,
+                                  foregroundColor: p.onAccentContainer,
+                                ),
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                color: p.textTertiary,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: PrismSpacing.sm),
+                          Text(
+                            ov == null
+                                ? '绑定统一门户后自动同步德智体美劳五育进度与毕业预警'
+                                : ov.evaluateWarning(
+                                    widget.secondClassController.warningConfig,
+                                  ).headline,
+                            style: PrismTypography.footnote.copyWith(
+                              color: p.textSecondary,
                             ),
                           ),
-                          Icon(
-                            Icons.chevron_right_rounded,
-                            color: p.textTertiary,
-                          ),
+                          const SizedBox(height: PrismSpacing.sm),
+                          PrismProportionBar(segments: segs),
                         ],
                       ),
-                      const SizedBox(height: PrismSpacing.sm),
-                      Text(
-                        '绑定统一门户后自动同步德智体美劳五育进度与毕业预警',
-                        style: PrismTypography.footnote.copyWith(
-                          color: p.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: PrismSpacing.sm),
-                      PrismProportionBar(
-                        segments: <PrismProportionSegment>[
-                          PrismProportionSegment(value: 20, color: p.danger),
-                          PrismProportionSegment(value: 20, color: p.accent),
-                          PrismProportionSegment(value: 20, color: p.success),
-                          PrismProportionSegment(value: 20, color: p.info),
-                          PrismProportionSegment(value: 20, color: p.warning),
-                        ],
-                      ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
               ],
             ),

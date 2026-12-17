@@ -2,12 +2,22 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/auth/ahpu_auth_engine.dart';
+import '../core/auth/wxsmart_hall.dart';
 import '../core/design/prism.dart';
 import '../core/net/campus_net.dart';
 import '../features/academic/academic_controller.dart';
 import '../features/academic/academic_page.dart';
+import '../features/bulletin/bulletin_controller.dart';
+import '../features/bulletin/bulletin_page.dart';
+import '../features/calendar/calendar_page.dart';
+import '../features/campus_map/campus_map_page.dart';
 import '../features/electricity/electricity_controller.dart';
 import '../features/electricity/electricity_page.dart';
+import '../features/library/library_controller.dart';
+import '../features/library/library_page.dart';
+import '../features/second_class/second_class_controller.dart';
+import '../features/second_class/second_class_page.dart';
+import '../features/services/campus_webview_page.dart';
 import '../features/timetable/timetable_controller.dart';
 import '../features/timetable/timetable_page.dart';
 import '../features/weather/weather_controller.dart';
@@ -29,6 +39,9 @@ GoRouter buildAppRouter({
   required ElectricityController electricityController,
   required TimetableController timetableController,
   required AcademicController academicController,
+  required SecondClassController secondClassController,
+  required BulletinController bulletinController,
+  required LibraryController libraryController,
 }) {
   return GoRouter(
     initialLocation: '/',
@@ -64,10 +77,12 @@ GoRouter buildAppRouter({
                     weatherController: weatherController,
                     electricityController: electricityController,
                     timetableController: timetableController,
+                    bulletinController: bulletinController,
                     useFloatingDock: dock,
                   ),
                   StudyTab(
                     academicController: academicController,
+                    secondClassController: secondClassController,
                     useFloatingDock: dock,
                   ),
                   ProfileTab(
@@ -128,60 +143,46 @@ GoRouter buildAppRouter({
         path: '/apps/scores',
         builder: (_, _) => ScoresPage(controller: academicController),
       ),
+      // Phase 5 完整原生页面
       GoRoute(
         path: '/apps/second-class',
-        builder: (_, _) => const FeaturePlaceholderPage(
-          title: '第二课堂',
-          phaseHint: 'Phase 5 正在接入五育学时总览、学期/毕业预警、活动广场、审批中心与成绩单导出。',
-        ),
+        builder: (_, _) => SecondClassPage(controller: secondClassController),
       ),
       GoRoute(
         path: '/apps/calendar',
-        builder: (_, _) => const FeaturePlaceholderPage(
-          title: '校历与作息',
-          phaseHint: 'Phase 5 正在接入安工程学年周历、节假日高亮与 12 节分组作息表。',
-        ),
+        builder: (_, _) => const CalendarPage(),
       ),
       GoRoute(
         path: '/apps/campus-map',
-        builder: (_, _) => const FeaturePlaceholderPage(
-          title: '校园地图',
-          phaseHint: 'Phase 5 正在接入纯 Flutter 高清手绘/矢量双模离线校园地图与寻路。',
-        ),
+        builder: (_, _) => const CampusMapPage(),
       ),
       GoRoute(
         path: '/apps/bulletin',
-        builder: (_, _) => const FeaturePlaceholderPage(
-          title: '信息公告',
-          phaseHint: 'Phase 5 正在接入教务处/新闻网公告抓取、关键词订阅与附件预览。',
-        ),
+        builder: (_, _) => BulletinPage(controller: bulletinController),
       ),
       GoRoute(
         path: '/apps/library',
-        builder: (_, _) => const FeaturePlaceholderPage(
-          title: '图书馆',
-          phaseHint: 'Phase 5 正在接入超星 OPAC 馆藏检索与在架可借状态查询。',
-        ),
+        builder: (_, _) => LibraryPage(controller: libraryController),
       ),
       GoRoute(
         path: '/apps/mobile-jwxt',
-        builder: (_, _) => const FeaturePlaceholderPage(
+        builder: (_, _) => const CampusWebViewPage(
           title: '移动教务',
-          phaseHint: 'Phase 5 正在接入微校园服务大厅免密直达承载页。',
+          wxsmartPreset: WxsmartPreset.mobileJwxt,
         ),
       ),
       GoRoute(
         path: '/apps/library-seat',
-        builder: (_, _) => const FeaturePlaceholderPage(
+        builder: (_, _) => const CampusWebViewPage(
           title: '座位预约',
-          phaseHint: 'Phase 5 正在接入图书馆座位预约免密承载页与重定向保护。',
+          wxsmartPreset: WxsmartPreset.librarySeat,
         ),
       ),
       GoRoute(
         path: '/apps/chaoxing',
-        builder: (_, _) => const FeaturePlaceholderPage(
+        builder: (_, _) => const CampusWebViewPage(
           title: '学习通作业',
-          phaseHint: 'Phase 5 正在接入学习通免密承载页。',
+          directUrl: 'https://i.chaoxing.com/',
         ),
       ),
     ],

@@ -5,7 +5,10 @@ import 'package:ahpu_next/core/net/campus_net.dart';
 import 'package:ahpu_next/core/storage/hot_cache.dart';
 import 'package:ahpu_next/core/storage/secure_vault.dart';
 import 'package:ahpu_next/features/academic/academic_controller.dart';
+import 'package:ahpu_next/features/bulletin/bulletin_controller.dart';
 import 'package:ahpu_next/features/electricity/electricity_controller.dart';
+import 'package:ahpu_next/features/library/library_controller.dart';
+import 'package:ahpu_next/features/second_class/second_class_controller.dart';
 import 'package:ahpu_next/features/timetable/timetable_controller.dart';
 import 'package:ahpu_next/features/weather/weather_controller.dart';
 import 'package:flutter/material.dart';
@@ -31,6 +34,12 @@ Widget _buildTestApp({
     auth: auth,
     cache: cache,
   );
+  final SecondClassController secondClass = SecondClassController(
+    auth: auth,
+    cache: cache,
+  );
+  final BulletinController bulletin = BulletinController(cache: cache);
+  final LibraryController library = LibraryController();
 
   return AhpuNextApp(
     themeController: themeController,
@@ -40,6 +49,9 @@ Widget _buildTestApp({
     electricityController: elec,
     timetableController: timetable,
     academicController: academic,
+    secondClassController: secondClass,
+    bulletinController: bulletin,
+    libraryController: library,
     cache: cache,
     autoRefreshWeather: false,
   );
@@ -65,14 +77,14 @@ void main() {
       expect(find.text('第二课堂'), findsOneWidget);
       expect(find.text('校园地图'), findsOneWidget);
 
-      // 切换到「学习」Tab
-      await tester.tap(find.text('学习'));
+      // 切换到「学习」Tab（点击底部悬浮导航坞图标）
+      await tester.tap(find.byIcon(Icons.school_outlined));
       await tester.pumpAndSettle();
       expect(find.text('本学期'), findsOneWidget);
       expect(find.text('学业概览'), findsOneWidget);
 
       // 切换到「我的」Tab 并进入外观设置页切换导航坞样式
-      await tester.tap(find.text('我的'));
+      await tester.tap(find.byIcon(Icons.person_outline_rounded).last);
       await tester.pumpAndSettle();
       expect(find.text('绑定统一身份认证'), findsOneWidget);
 
