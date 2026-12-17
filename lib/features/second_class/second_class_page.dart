@@ -6,6 +6,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/auth/ahpu_auth_engine.dart';
+import '../../core/auth/campus_services.dart';
 import '../../core/design/prism.dart';
 import 'second_class_controller.dart';
 import 'second_class_models.dart';

@@ -147,6 +147,7 @@ class TimetableController extends ChangeNotifier {
         ids: '',
         tagId: '',
         currentSemesterId: '',
+        examBatches: <({String id, String name})>[],
       );
       for (int attempt = 0; attempt < 2; attempt++) {
         final Response<dynamic> entryRes = await _auth.execute(
