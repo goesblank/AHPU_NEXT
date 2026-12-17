@@ -1,0 +1,172 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - '**'
+    paths-ignore:
+      - '**/*.md'
+  pull_request:
+    paths-ignore:
+      - '**/*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Static clean-room & security guards
+        run: |
+          set -euo pipefail
+          fail=0
+
+          scan() {
+            local label="$1"
+            local pattern="$2"
+            local allow="${3:-}"
+            local hits
+            hits=$(grep -rInE "$pattern" lib test android README.md PRIVACY.md 2>/dev/null || true)
+            if [ -n "$allow" ]; then
+              hits=$(printf '%s\n' "$hits" | grep -vE "$allow" || true)
+            fi
+            if [ -n "$hits" ]; then
+              echo "::error::$label"
+              printf '%s\n' "$hits"
+              fail=1
+            fi
+          }
+
+          scan "禁止明文 *.edu.cn 域名，请使用 CampusHosts hex 配置" '\.[a-z0-9-]+\.edu\.cn'
+          scan "禁止明文 202.19x 校园网 IP，请使用 CampusHosts hex 配置" '\b202\.1[0-9]{2}\.[0-9]'
+          scan "禁止出现疑似真实 12 位学号（仅允许测试白名单 202512340001）" '\b[0-9]{12}\b' '202512340001'
+          scan "禁止混入非本项目遗留标识符" '\bnuist\b|nuist-sta-app|nuistkey'
+
+          # 禁止在 lib/ 业务代码中直接调用 print / debugPrint（仅允许 lib/core/logging/）
+          print_hits=$(grep -rInE '\b(print|debugPrint)\s*\(' lib 2>/dev/null | grep -v '^lib/core/logging/' || true)
+          if [ -n "$print_hits" ]; then
+            echo "::error::lib/ 业务代码禁止直接调用 print/debugPrint，请使用 AppLog"
+            printf '%s\n' "$print_hits"
+            fail=1
+          fi
+
+          # 校验 features/<name>/ 单向依赖（禁止跨 feature 互相 import）
+          if [ -d lib/features ]; then
+            while IFS= read -r file; do
+              feat=$(cut -d/ -f3 <<<"$file")
+              dir=$(dirname "$file")
+              while IFS= read -r uri; do
+                case "$uri" in
+                  dart:*) continue ;;
+                  package:ahpu_next/*) target="lib/${uri#package:ahpu_next/}" ;;
+                  package:*) continue ;;
+                  *) target=$(realpath -m --relative-to=. "$dir/$uri") ;;
+                esac
+                case "$target" in
+                  lib/core/*|"lib/features/$feat/"*) ;;
+                  *)
+                    echo "::error file=$file::功能域 $feat 禁止直接依赖 $target"
+                    fail=1
+                    ;;
+                esac
+              done < <(sed -nE "s/^[[:space:]]*(import|export|part)[[:space:]]+['\"]([^'\"]+)['\"].*/\2/p" "$file")
+            done < <(find lib/features -mindepth 2 -name '*.dart')
+          fi
+
+          exit "$fail"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.4'
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Check formatting
+        continue-on-error: true
+        run: dart format --output=none --set-exit-if-changed lib test
+
+      - name: Analyze Dart code
+        run: flutter analyze
+
+      - name: Run unit & widget tests
+        run: flutter test
+
+  build-debug-apk:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-cleanup: always
+
+      - name: Configure Gradle for CI
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
+          {
+            echo "org.gradle.caching=true"
+            echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -XX:ReservedCodeCacheSize=512m -XX:+HeapDumpOnOutOfMemoryError"
+          } >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.4'
+          channel: stable
+          cache: true
+
+      - name: Resolve Android NDK version
+        run: |
+          set -euo pipefail
+          NDK_VERSION="$(sed -n 's/.*val ndkVersion: String = "\([^"]*\)".*/\1/p' \
+            "$FLUTTER_ROOT/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt")"
+          test -n "$NDK_VERSION"
+          echo "NDK_VERSION=$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Cache Android NDK
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/${{ env.NDK_VERSION }}
+          key: android-ndk-${{ runner.os }}-${{ env.NDK_VERSION }}
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build arm64 Debug APK
+        run: |
+          BASE_VERSION="$(sed -n 's/^version:[[:space:]]*\([^+[:space:]]*\).*/\1/p' pubspec.yaml)"
+          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+          flutter build apk --debug --target-platform android-arm64 \
+            --build-name="${BASE_VERSION}+${SHORT_SHA}" \
+            --dart-define=APP_CHANNEL=ci
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ahpu-next-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          retention-days: 14
+          if-no-files-found: error
