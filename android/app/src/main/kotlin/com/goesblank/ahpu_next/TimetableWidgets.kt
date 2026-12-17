@@ -29,6 +29,7 @@ import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
+import androidx.glance.unit.ColorProvider as GlanceColorProvider
 
 private object WidgetColors {
     val surface = ColorProvider(
@@ -68,12 +69,12 @@ private object WidgetColors {
         night = Color(0xFFFF9696),
     )
 
-    fun accent(argb: Long): ColorProvider {
+    fun accent(argb: Long): GlanceColorProvider {
         val base = Color(argb.toInt())
         return ColorProvider(day = base, night = base)
     }
 
-    fun accentSoft(argb: Long): ColorProvider {
+    fun accentSoft(argb: Long): GlanceColorProvider {
         val base = Color(argb.toInt())
         return ColorProvider(
             day = base.copy(alpha = 0.12f),
