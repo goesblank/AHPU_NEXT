@@ -4,12 +4,14 @@ import '../core/calendar/ahpu_calendar.dart';
 import '../core/design/prism.dart';
 import '../features/timetable/timetable_controller.dart';
 import '../features/timetable/timetable_models.dart';
+import '../features/timetable/timetable_schedule_engine.dart';
 import '../features/weather/weather_controller.dart';
 import '../features/weather/weather_models.dart';
 
 /// 构造推送给 Android Jetpack Glance 四尺寸桌面小组件的统一 JSON 载荷。
 ///
-/// 保持克制的天气联动：仅当用户未关闭校园天气总开关时输出气温角标与异常出行提示。
+/// 统一复用 [TimetableScheduleEngine] 计算精确起止分钟数、跨天日期标记、明日早八、
+/// 顺延下一有课日、当天考试与课前天气提示，确保小组件端可按系统时钟自主推进。
 Map<String, dynamic> buildWidgetSyncPayload({
   required TimetableController timetable,
   required WeatherController weather,
@@ -22,12 +24,12 @@ Map<String, dynamic> buildWidgetSyncPayload({
   final AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(today);
   final int currentWeek = sem.weekOf(today).clamp(1, sem.maxWeeks);
 
-  final List<ScheduledClass> todayClasses = timetable.classesForDate(today);
-  final List<ScheduledClass> tomorrowClasses = timetable.classesForDate(
-    tomorrow,
+  final HomeSchedulePlan plan = TimetableScheduleEngine.buildHomePlan(
+    controller: timetable,
+    now: clock,
   );
 
-  // 本周（周一至周日）课表摘要，供 4×6 小组件使用
+  // 本周（周一至周日）课表摘要，供 4×6 小组件及跨天回退使用
   final List<Map<String, dynamic>> weekDays = <Map<String, dynamic>>[];
   final TimetableSnapshot? snap = timetable.snapshot;
   for (int dow = 1; dow <= 7; dow++) {
@@ -36,53 +38,57 @@ Map<String, dynamic> buildWidgetSyncPayload({
         : snap.classesOn(week: currentWeek, dayOfWeek: dow);
     weekDays.add(<String, dynamic>{
       'dayOfWeek': dow,
-      'label': _weekdayLabel(dow),
+      'label': TimetableScheduleEngine.weekdayLabel(dow),
       'isToday': dow == today.weekday,
       'courses': <Map<String, dynamic>>[
-        for (final ScheduledClass sc in dayClasses) _encodeCourse(sc),
+        for (final ScheduledClass sc in dayClasses)
+          _encodeRawCourse(
+            sc,
+            isEndingCourse: TimetableScheduleEngine.isLastSessionOfCourse(
+              course: sc.course,
+              slot: sc.slot,
+              currentWeek: currentWeek,
+            ),
+          ),
       ],
     });
   }
 
-  // 天气联动（严格遵守用户总开关；晴好天气 tip 为空字符串，不喧宾夺主）
-  final CampusWeatherSnapshot? weatherSnap =
-      weather.enabled ? weather.current : null;
+  // 天气联动（严格遵守用户总开关，聚焦下一节课 ±30 分钟窗口；晴好天气 tip 为空字符串）
+  final CampusWeatherSnapshot? weatherSnap = weather.enabled
+      ? weather.current
+      : null;
   WeatherTravelTip? travelTip;
-  if (weatherSnap != null) {
-    final List<({DateTime start, DateTime end})> todayWindows = timetable
-        .classWindowsForDate(today);
-    if (todayWindows.isNotEmpty) {
-      travelTip = buildTimetableWeatherTip(
-        weather: weatherSnap,
-        now: clock,
-        windows: todayWindows,
-        isTomorrow: false,
-      );
-    } else {
-      final List<({DateTime start, DateTime end})> tomorrowWindows = timetable
-          .classWindowsForDate(tomorrow);
-      if (tomorrowWindows.isNotEmpty) {
-        travelTip = buildTimetableWeatherTip(
-          weather: weatherSnap,
-          now: clock,
-          windows: tomorrowWindows,
-          isTomorrow: true,
-        );
-      }
-    }
+  final ({DateTime start, DateTime end})? nextWin = plan.nextWeatherWindow;
+  if (weatherSnap != null && nextWin != null) {
+    travelTip = buildTimetableWeatherTip(
+      weather: weatherSnap,
+      now: clock,
+      windows: <({DateTime start, DateTime end})>[nextWin],
+      isTomorrow: plan.weatherWindowIsTomorrow,
+      nextClassWindow: nextWin,
+    );
   }
 
   final TimetableSettings ttCfg = timetable.settings;
-  final int todayRemaining = _countRemainingClasses(todayClasses, clock);
   final String tomorrowWeatherText = _tomorrowWeatherSummary(weatherSnap);
+  final NextClassDayPreview? nextDay = plan.nextClassDay;
+
   return <String, dynamic>{
     'generatedAt': clock.toIso8601String(),
+    'payloadDate': TimetableScheduleEngine.formatIsoDate(today),
+    'tomorrowDate': TimetableScheduleEngine.formatIsoDate(tomorrow),
     'termCode': snap?.termCode ?? sem.termCode,
     'week': currentWeek,
     'weekLabel': sem.statusLabelAt(today),
-    'todayTitle': '今天 ${today.month}.${today.day} ${_weekdayLabel(today.weekday)}',
-    'tomorrowTitle': '明天 ${tomorrow.month}.${tomorrow.day} ${_weekdayLabel(tomorrow.weekday)}',
-    'todayRemainingCount': todayRemaining,
+    'todayTitle':
+        '今天 ${today.month}.${today.day} ${TimetableScheduleEngine.weekdayLabel(today.weekday)}',
+    'tomorrowTitle':
+        '明天 ${tomorrow.month}.${tomorrow.day} ${TimetableScheduleEngine.weekdayLabel(tomorrow.weekday)}',
+    'todayRemainingCount': plan.todayActive.length,
+    'tomorrowHasEarlyEight': plan.hasTomorrowEarlyEight,
+    'nextDayTitle': nextDay?.dayTitle ?? '',
+    'nextDayHasEarlyEight': nextDay?.hasEarlyEight ?? false,
     'accentArgb': themeConfig.seedPreset.seedColor.toARGB32(),
     'prefs': <String, dynamic>{
       'dualColumn': ttCfg.widgetDualColumn,
@@ -102,11 +108,21 @@ Map<String, dynamic> buildWidgetSyncPayload({
       'tip': travelTip?.message ?? '',
       'isSevere': travelTip?.isSevere ?? false,
     },
+    'todayExams': <Map<String, dynamic>>[
+      for (final ScheduledExamState ex in plan.todayExams) _encodeExam(ex),
+    ],
     'today': <Map<String, dynamic>>[
-      for (final ScheduledClass sc in todayClasses) _encodeCourse(sc),
+      for (final ScheduledCourseState st in plan.todayAll)
+        _encodeCourseState(st),
     ],
     'tomorrow': <Map<String, dynamic>>[
-      for (final ScheduledClass sc in tomorrowClasses) _encodeCourse(sc),
+      for (final ScheduledCourseState st in plan.tomorrowClasses)
+        _encodeCourseState(st),
+    ],
+    'nextDayCourses': <Map<String, dynamic>>[
+      if (nextDay != null)
+        for (final ScheduledCourseState st in nextDay.courses)
+          _encodeCourseState(st),
     ],
     'weekDays': weekDays,
   };
@@ -129,7 +145,29 @@ String encodeWidgetSyncPayload({
   );
 }
 
-Map<String, dynamic> _encodeCourse(ScheduledClass sc) {
+Map<String, dynamic> _encodeCourseState(ScheduledCourseState st) {
+  final ScheduledClass sc = st.item;
+  final String compactRoom = _compactWidgetRoom(sc.slot.room);
+  return <String, dynamic>{
+    'name': sc.course.name,
+    'room': compactRoom,
+    'teacher': sc.slot.teacher,
+    'startNode': sc.slot.startNode,
+    'endNode': sc.slot.endNode,
+    'timeRange': st.compactTimeRange,
+    'startTime': st.startTimeText,
+    'endTime': st.endTimeText,
+    'startMinutes': st.startMinutes,
+    'endMinutes': st.endMinutes,
+    'isEndingCourse': st.isEndingCourse,
+    'colorIndex': sc.course.name.hashCode.abs() % 8,
+  };
+}
+
+Map<String, dynamic> _encodeRawCourse(
+  ScheduledClass sc, {
+  required bool isEndingCourse,
+}) {
   final int sIdx = (sc.slot.startNode - 1).clamp(
     0,
     AhpuCalendar.standardPeriods.length - 1,
@@ -149,8 +187,31 @@ Map<String, dynamic> _encodeCourse(ScheduledClass sc) {
     'endNode': sc.slot.endNode,
     'timeRange': '$start-$end',
     'startTime': start,
+    'endTime': end,
+    'startMinutes': _hhmmToMinutes(start),
+    'endMinutes': _hhmmToMinutes(end),
+    'isEndingCourse': isEndingCourse,
     'colorIndex': sc.course.name.hashCode.abs() % 8,
   };
+}
+
+Map<String, dynamic> _encodeExam(ScheduledExamState ex) {
+  final DateTime? s = ex.startTime;
+  final DateTime? e = ex.endTime;
+  return <String, dynamic>{
+    'courseName': ex.exam.courseName,
+    'timeRange': ex.exam.timeRange,
+    'room': _compactWidgetRoom(ex.exam.room),
+    'seat': ex.exam.seat,
+    'startMinutes': s != null ? s.hour * 60 + s.minute : 0,
+    'endMinutes': e != null ? e.hour * 60 + e.minute : 0,
+  };
+}
+
+int _hhmmToMinutes(String hhmm) {
+  final List<String> parts = hhmm.split(':');
+  if (parts.length != 2) return 0;
+  return (int.tryParse(parts[0]) ?? 0) * 60 + (int.tryParse(parts[1]) ?? 0);
 }
 
 String _compactWidgetRoom(String raw) {
@@ -165,38 +226,8 @@ String _compactWidgetRoom(String raw) {
   return cleaned.isEmpty ? trimmed : cleaned;
 }
 
-int _countRemainingClasses(List<ScheduledClass> classes, DateTime clock) {
-  int remaining = 0;
-  final int nowMin = clock.hour * 60 + clock.minute;
-  for (final ScheduledClass sc in classes) {
-    final int eIdx = (sc.slot.endNode - 1).clamp(
-      0,
-      AhpuCalendar.standardPeriods.length - 1,
-    );
-    final List<String> parts = AhpuCalendar.standardPeriods[eIdx].end.split(':');
-    final int endMin = parts.length == 2
-        ? (int.tryParse(parts[0]) ?? 23) * 60 + (int.tryParse(parts[1]) ?? 59)
-        : 24 * 60;
-    if (endMin > nowMin) remaining++;
-  }
-  return remaining;
-}
-
 String _tomorrowWeatherSummary(CampusWeatherSnapshot? snap) {
   if (snap == null || snap.daily.length < 2) return '';
   final DailyWeather tmr = snap.daily[1];
   return '${tmr.info.label} ${tmr.tempMaxC.round()}°';
-}
-
-String _weekdayLabel(int dayOfWeek) {
-  const List<String> labels = <String>[
-    '周一',
-    '周二',
-    '周三',
-    '周四',
-    '周五',
-    '周六',
-    '周日',
-  ];
-  return labels[(dayOfWeek - 1).clamp(0, 6)];
 }

@@ -190,7 +190,24 @@ class SecondClassStageWarning {
   /// 是否具备明确的学期区间（排除未携带 `ksxq`/`jsxq` 的累计实时核算条目）。
   bool get hasExplicitTermRange => startTerm != null && endTerm != null;
 
-  /// 面向界面的清晰核算标题（区分毕业总要求、各学年要求与实时累计核算）。
+  /// 是否为服务端未带 `ksxq`/`jsxq` 的大一学年实时预警规则（`ruleType == 3` 或含「实时预警」）。
+  bool get isFreshmanRealtimeRule =>
+      !isGraduationRule &&
+      !hasExplicitTermRange &&
+      (ruleType == 3 || ruleName.contains('实时预警'));
+
+  /// 用于按「毕业总要求 → 大一 → 大二 → 大三 → 大四」顺序展示的权重。
+  int get displaySortOrder {
+    if (isGraduationRule) return 0;
+    if (isFreshmanRealtimeRule || (startTerm == 1 && endTerm == 2)) return 1;
+    if (startTerm == 3 && endTerm == 4) return 2;
+    if (startTerm == 5 && endTerm == 6) return 3;
+    if (startTerm == 7 && endTerm == 8) return 4;
+    if (hasExplicitTermRange) return 10 + (startTerm ?? 0);
+    return 99;
+  }
+
+  /// 面向界面的清晰核算标题（区分毕业总要求与各学年要求）。
   String get displayTitle {
     if (isGraduationRule) {
       return '毕业总要求（第$startTerm-$endTerm学期）';
@@ -204,6 +221,9 @@ class SecondClassStageWarning {
         _ => '阶段要求',
       };
       return '$gradeTag（第$startTerm-$endTerm学期）';
+    }
+    if (isFreshmanRealtimeRule) {
+      return '大一学年要求（第1-2学期）';
     }
     if (ruleName.isNotEmpty) {
       return '$ruleName · 累计学时核算';
@@ -1449,6 +1469,18 @@ class SecondClassOverview {
     }
     final List<String> list = set.toList()..sort((String a, String b) => b.compareTo(a));
     return list;
+  }
+
+  /// 按「毕业总要求 → 大一 → 大二 → 大三 → 大四」顺序排列的阶段预警列表。
+  List<SecondClassStageWarning> get sortedStageWarnings {
+    final List<SecondClassStageWarning> list = List<SecondClassStageWarning>.from(
+      stageWarnings,
+    );
+    list.sort(
+      (SecondClassStageWarning a, SecondClassStageWarning b) =>
+          a.displaySortOrder.compareTo(b.displaySortOrder),
+    );
+    return List<SecondClassStageWarning>.unmodifiable(list);
   }
 
   /// 当前学年预警阶段条目（优先取服务端最新明确学期的非毕业阶段项）。

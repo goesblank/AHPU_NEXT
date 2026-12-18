@@ -264,9 +264,9 @@ class AppUpdateService {
               'https://testingcf.jsdelivr.net/gh/$kRepoOwner/$kRepoName@$manifestBranch/latest.json',
         ),
         (
-          label: 'GitMirror',
+          label: 'GHFast',
           url:
-              'https://raw.gitmirror.com/$kRepoOwner/$kRepoName/$manifestBranch/latest.json',
+              'https://ghfast.top/https://raw.githubusercontent.com/$kRepoOwner/$kRepoName/$manifestBranch/latest.json',
         ),
         (
           label: 'GHProxy',

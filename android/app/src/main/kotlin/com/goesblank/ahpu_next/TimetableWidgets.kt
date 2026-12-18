@@ -30,6 +30,7 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider as GlanceColorProvider
+import java.util.Calendar
 
 private object WidgetColors {
     val surface = ColorProvider(
@@ -103,12 +104,132 @@ private object WidgetColors {
     }
 }
 
+/** 按渲染当刻系统时钟与跨天校验动态计算出的小组件展示态。 */
+private data class WidgetRuntimeState(
+    val payload: WidgetPayload,
+    val nowMinutes: Int,
+    val todayDayOfWeek: Int,
+    val isStaleCrossDay: Boolean,
+    val todayTitle: String,
+    val tomorrowTitle: String,
+    val activeTodayExams: List<WidgetExam>,
+    val activeTodayCourses: List<WidgetCourse>,
+    val finishedTodayCount: Int,
+    val effectiveTomorrow: List<WidgetCourse>,
+    val tomorrowHasEarlyEight: Boolean,
+    val effectiveWeather: WidgetWeather,
+) {
+    val allFinishedToday: Boolean
+        get() = activeTodayCourses.isEmpty() && activeTodayExams.isEmpty()
+
+    val showTomorrowFocus: Boolean
+        get() = !isStaleCrossDay && allFinishedToday && effectiveTomorrow.isNotEmpty()
+}
+
+private fun resolveWidgetRuntimeState(payload: WidgetPayload): WidgetRuntimeState {
+    val cal = Calendar.getInstance()
+    val todayIso = WidgetRefreshScheduler.formatIsoDate(cal)
+    val nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+    val calDow = cal.get(Calendar.DAY_OF_WEEK)
+    val todayDow = if (calDow == Calendar.SUNDAY) 7 else calDow - 1
+
+    if (!payload.hasData) {
+        return WidgetRuntimeState(
+            payload = payload,
+            nowMinutes = nowMin,
+            todayDayOfWeek = todayDow,
+            isStaleCrossDay = false,
+            todayTitle = payload.todayTitle,
+            tomorrowTitle = payload.tomorrowTitle,
+            activeTodayExams = emptyList(),
+            activeTodayCourses = emptyList(),
+            finishedTodayCount = 0,
+            effectiveTomorrow = emptyList(),
+            tomorrowHasEarlyEight = false,
+            effectiveWeather = payload.weather,
+        )
+    }
+
+    val isSameDay = payload.payloadDate.isEmpty() || payload.payloadDate == todayIso
+    val isNextDay = !isSameDay &&
+        payload.tomorrowDate.isNotEmpty() &&
+        payload.tomorrowDate == todayIso
+
+    if (isSameDay) {
+        val activeCourses = payload.today.filter { it.endMinutes <= 0 || it.endMinutes > nowMin }
+        val activeExams = payload.todayExams.filter { it.endMinutes <= 0 || it.endMinutes > nowMin }
+        return WidgetRuntimeState(
+            payload = payload,
+            nowMinutes = nowMin,
+            todayDayOfWeek = todayDow,
+            isStaleCrossDay = false,
+            todayTitle = payload.todayTitle,
+            tomorrowTitle = payload.tomorrowTitle,
+            activeTodayExams = activeExams,
+            activeTodayCourses = activeCourses,
+            finishedTodayCount = (payload.today.size - activeCourses.size).coerceAtLeast(0),
+            effectiveTomorrow = payload.tomorrow,
+            tomorrowHasEarlyEight = payload.tomorrowHasEarlyEight,
+            effectiveWeather = payload.weather,
+        )
+    }
+
+    if (isNextDay) {
+        // 刚好跨过零点（昨日 payloadDate，今日 == tomorrowDate）：无缝将昨日的 tomorrow 提升为今日课表
+        val promotedToday = payload.tomorrow
+        val activeCourses = promotedToday.filter { it.endMinutes <= 0 || it.endMinutes > nowMin }
+        val derivedTomorrow = if (todayDow in 1..6) {
+            payload.weekDays.firstOrNull { it.dayOfWeek == todayDow + 1 }?.courses.orEmpty()
+        } else {
+            emptyList()
+        }
+        return WidgetRuntimeState(
+            payload = payload,
+            nowMinutes = nowMin,
+            todayDayOfWeek = todayDow,
+            isStaleCrossDay = false,
+            todayTitle = payload.tomorrowTitle.replace("明天", "今天"),
+            tomorrowTitle = "明天",
+            activeTodayExams = emptyList(),
+            activeTodayCourses = activeCourses,
+            finishedTodayCount = (promotedToday.size - activeCourses.size).coerceAtLeast(0),
+            effectiveTomorrow = derivedTomorrow,
+            tomorrowHasEarlyEight = derivedTomorrow.any { it.startNode == 1 },
+            effectiveWeather = payload.weather.copy(tip = ""),
+        )
+    }
+
+    // 跨天超过 1 天且未打开 App：明确标记过期，绝不把旧日期课程错当今天显示
+    return WidgetRuntimeState(
+        payload = payload,
+        nowMinutes = nowMin,
+        todayDayOfWeek = todayDow,
+        isStaleCrossDay = true,
+        todayTitle = "课表已跨天",
+        tomorrowTitle = "明天",
+        activeTodayExams = emptyList(),
+        activeTodayCourses = emptyList(),
+        finishedTodayCount = 0,
+        effectiveTomorrow = emptyList(),
+        tomorrowHasEarlyEight = false,
+        effectiveWeather = payload.weather.copy(tip = ""),
+    )
+}
+
+private fun isCourseOngoing(course: WidgetCourse, nowMinutes: Int): Boolean {
+    return course.startMinutes > 0 &&
+        course.endMinutes > course.startMinutes &&
+        nowMinutes in course.startMinutes until course.endMinutes
+}
+
 /** 2×2 当前 / 下一节课紧凑小组件。 */
 class TimetableWidget2x2 : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val payload = WidgetStore.load(context)
+        WidgetRefreshScheduler.scheduleNextRefresh(context, payload)
+        val runtime = resolveWidgetRuntimeState(payload)
         provideContent {
-            Widget2x2Content(payload)
+            Widget2x2Content(runtime)
         }
     }
 }
@@ -121,8 +242,10 @@ class TimetableWidget2x2Receiver : GlanceAppWidgetReceiver() {
 class TimetableWidget4x2 : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val payload = WidgetStore.load(context)
+        WidgetRefreshScheduler.scheduleNextRefresh(context, payload)
+        val runtime = resolveWidgetRuntimeState(payload)
         provideContent {
-            Widget4x2Content(payload)
+            Widget4x2Content(runtime)
         }
     }
 }
@@ -135,8 +258,10 @@ class TimetableWidget4x2Receiver : GlanceAppWidgetReceiver() {
 class TimetableWidget4x4 : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val payload = WidgetStore.load(context)
+        WidgetRefreshScheduler.scheduleNextRefresh(context, payload)
+        val runtime = resolveWidgetRuntimeState(payload)
         provideContent {
-            Widget4x4Content(payload)
+            Widget4x4Content(runtime)
         }
     }
 }
@@ -149,8 +274,10 @@ class TimetableWidget4x4Receiver : GlanceAppWidgetReceiver() {
 class TimetableWidget4x6 : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val payload = WidgetStore.load(context)
+        WidgetRefreshScheduler.scheduleNextRefresh(context, payload)
+        val runtime = resolveWidgetRuntimeState(payload)
         provideContent {
-            Widget4x6Content(payload)
+            Widget4x6Content(runtime)
         }
     }
 }
@@ -163,12 +290,20 @@ private fun formatCourseMeta(
     course: WidgetCourse,
     prefs: WidgetPrefs,
     compact: Boolean,
+    isOngoing: Boolean = false,
 ): String {
-    val parts = ArrayList<String>(4)
+    val parts = ArrayList<String>(5)
+    if (isOngoing) {
+        parts.add("上课中")
+    }
     if (prefs.showNodes) {
         parts.add("${course.startNode}-${course.endNode}节")
     }
-    val timeText = if (compact) course.startTime else course.timeRange
+    val timeText = if (compact) {
+        if (course.timeRange.isNotEmpty()) course.timeRange else course.startTime
+    } else {
+        course.timeRange.ifEmpty { course.startTime }
+    }
     if (timeText.isNotEmpty()) {
         parts.add(timeText)
     }
@@ -184,7 +319,7 @@ private fun formatCourseMeta(
 @Composable
 private fun WidgetHeader(
     title: String,
-    payload: WidgetPayload,
+    weather: WidgetWeather,
     compact: Boolean = false,
 ) {
     Row(
@@ -201,7 +336,7 @@ private fun WidgetHeader(
             maxLines = 1,
             modifier = GlanceModifier.defaultWeight(),
         )
-        if (payload.weather.enabled && payload.weather.tempText.isNotEmpty()) {
+        if (weather.enabled && weather.tempText.isNotEmpty()) {
             Spacer(modifier = GlanceModifier.width(4.dp))
             Box(
                 modifier = GlanceModifier
@@ -210,9 +345,9 @@ private fun WidgetHeader(
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             ) {
                 val badgeText = if (compact) {
-                    payload.weather.tempText
+                    weather.tempText
                 } else {
-                    "${payload.weather.condLabel} ${payload.weather.tempText}".trim()
+                    "${weather.condLabel} ${weather.tempText}".trim()
                 }
                 Text(
                     text = badgeText,
@@ -262,11 +397,13 @@ private fun CourseRowCard(
     course: WidgetCourse,
     prefs: WidgetPrefs,
     compact: Boolean,
+    isOngoing: Boolean = false,
+    accentArgb: Long = 0xFF0082EF,
 ) {
     Row(
         modifier = GlanceModifier
             .fillMaxWidth()
-            .background(WidgetColors.card)
+            .background(if (isOngoing) WidgetColors.accentSoft(accentArgb) else WidgetColors.card)
             .cornerRadius(if (compact) 9.dp else 11.dp)
             .padding(horizontal = if (compact) 6.dp else 8.dp, vertical = if (compact) 4.dp else 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -275,13 +412,15 @@ private fun CourseRowCard(
             modifier = GlanceModifier
                 .width(3.dp)
                 .height(if (compact) 24.dp else 28.dp)
-                .background(WidgetColors.courseBar(course.colorIndex))
+                .background(
+                    if (isOngoing) WidgetColors.accent(accentArgb) else WidgetColors.courseBar(course.colorIndex),
+                )
                 .cornerRadius(99.dp),
         ) {}
         Spacer(modifier = GlanceModifier.width(if (compact) 6.dp else 7.dp))
         Column(modifier = GlanceModifier.defaultWeight()) {
             Text(
-                text = course.name,
+                text = if (course.isEndingCourse) "${course.name} · 结课" else course.name,
                 style = TextStyle(
                     color = WidgetColors.textPrimary,
                     fontSize = if (compact) 11.sp else 12.sp,
@@ -289,12 +428,12 @@ private fun CourseRowCard(
                 ),
                 maxLines = 1,
             )
-            val sub = formatCourseMeta(course, prefs, compact = compact)
+            val sub = formatCourseMeta(course, prefs, compact = compact, isOngoing = isOngoing)
             if (sub.isNotEmpty()) {
                 Text(
                     text = sub,
                     style = TextStyle(
-                        color = WidgetColors.textSecondary,
+                        color = if (isOngoing) WidgetColors.accent(accentArgb) else WidgetColors.textSecondary,
                         fontSize = if (compact) 9.5.sp else 10.sp,
                     ),
                     maxLines = 1,
@@ -305,12 +444,28 @@ private fun CourseRowCard(
 }
 
 @Composable
-private fun Widget2x2Content(payload: WidgetPayload) {
+private fun Widget2x2Content(runtime: WidgetRuntimeState) {
+    val payload = runtime.payload
     val accent = WidgetColors.accent(payload.accentArgb)
     val accentSoft = WidgetColors.accentSoft(payload.accentArgb)
-    val primaryCourse = payload.today.firstOrNull() ?: payload.tomorrow.firstOrNull()
-    val nextCourse = if (payload.today.size >= 2) payload.today[1] else null
-    val isTomorrowFallback = payload.today.isEmpty() && payload.tomorrow.isNotEmpty()
+    val activeExam = runtime.activeTodayExams.firstOrNull()
+    val primaryCourse = runtime.activeTodayCourses.firstOrNull()
+        ?: runtime.effectiveTomorrow.firstOrNull()
+    val isTomorrowFallback = runtime.activeTodayCourses.isEmpty() && runtime.effectiveTomorrow.isNotEmpty()
+    val nextCourse = when {
+        runtime.activeTodayCourses.size >= 2 -> runtime.activeTodayCourses[1]
+        isTomorrowFallback && runtime.effectiveTomorrow.size >= 2 -> runtime.effectiveTomorrow[1]
+        else -> null
+    }
+    val ongoing = primaryCourse != null && !isTomorrowFallback && isCourseOngoing(primaryCourse, runtime.nowMinutes)
+
+    val headerTitle = when {
+        runtime.isStaleCrossDay -> "课表已跨天"
+        runtime.showTomorrowFocus -> if (runtime.finishedTodayCount > 0) "今日已上完" else "明日课表"
+        payload.prefs.showRemaining && runtime.activeTodayCourses.isNotEmpty() ->
+            "${payload.weekLabel} · 剩${runtime.activeTodayCourses.size}节"
+        else -> payload.weekLabel
+    }
 
     Column(
         modifier = GlanceModifier
@@ -321,12 +476,8 @@ private fun Widget2x2Content(payload: WidgetPayload) {
             .padding(11.dp),
     ) {
         WidgetHeader(
-            title = if (payload.prefs.showRemaining && payload.todayRemainingCount > 0) {
-                "${payload.weekLabel} · 剩${payload.todayRemainingCount}节"
-            } else {
-                payload.weekLabel
-            },
-            payload = payload,
+            title = headerTitle,
+            weather = runtime.effectiveWeather,
             compact = true,
         )
         Spacer(modifier = GlanceModifier.height(7.dp))
@@ -349,6 +500,68 @@ private fun Widget2x2Content(payload: WidgetPayload) {
                     maxLines = 2,
                 )
             }
+        } else if (runtime.isStaleCrossDay) {
+            Box(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .defaultWeight()
+                    .background(WidgetColors.card)
+                    .cornerRadius(14.dp)
+                    .padding(10.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(
+                    text = "课表数据已跨天\n点击打开同步今日",
+                    style = TextStyle(
+                        color = WidgetColors.textSecondary,
+                        fontSize = 11.sp,
+                    ),
+                    maxLines = 2,
+                )
+            }
+        } else if (activeExam != null) {
+            Column(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .defaultWeight()
+                    .background(WidgetColors.severeAlertBg)
+                    .cornerRadius(14.dp)
+                    .padding(9.dp),
+            ) {
+                Text(
+                    text = "今日考试",
+                    style = TextStyle(
+                        color = WidgetColors.severeAlertText,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                )
+                Spacer(modifier = GlanceModifier.height(4.dp))
+                Text(
+                    text = activeExam.courseName,
+                    style = TextStyle(
+                        color = WidgetColors.textPrimary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 2,
+                )
+                Spacer(modifier = GlanceModifier.height(3.dp))
+                val examMeta = listOfNotNull(
+                    activeExam.timeRange.takeIf { it.isNotEmpty() },
+                    activeExam.room.takeIf { it.isNotEmpty() },
+                    activeExam.seat.takeIf { it.isNotEmpty() }?.let { "${it}号座" },
+                ).joinToString(" · ")
+                Text(
+                    text = examMeta.ifEmpty { "请核对考场信息" },
+                    style = TextStyle(
+                        color = WidgetColors.textSecondary,
+                        fontSize = 10.sp,
+                    ),
+                    maxLines = 2,
+                )
+            }
         } else if (primaryCourse == null) {
             Box(
                 modifier = GlanceModifier
@@ -361,7 +574,7 @@ private fun Widget2x2Content(payload: WidgetPayload) {
             ) {
                 Column {
                     Text(
-                        text = "今明均无课",
+                        text = if (runtime.finishedTodayCount > 0) "今日已上完" else "今明均无课",
                         style = TextStyle(
                             color = WidgetColors.textPrimary,
                             fontSize = 13.sp,
@@ -370,13 +583,18 @@ private fun Widget2x2Content(payload: WidgetPayload) {
                         maxLines = 1,
                     )
                     Spacer(modifier = GlanceModifier.height(2.dp))
+                    val subMsg = if (payload.nextDayCourses.isNotEmpty() && payload.nextDayTitle.isNotEmpty()) {
+                        "${payload.nextDayTitle} · ${payload.nextDayCourses.first().name}"
+                    } else {
+                        "享受自由时光"
+                    }
                     Text(
-                        text = "享受自由时光",
+                        text = subMsg,
                         style = TextStyle(
                             color = WidgetColors.textSecondary,
                             fontSize = 10.sp,
                         ),
-                        maxLines = 1,
+                        maxLines = 2,
                     )
                 }
             }
@@ -394,28 +612,39 @@ private fun Widget2x2Content(payload: WidgetPayload) {
                         modifier = GlanceModifier
                             .width(3.dp)
                             .height(12.dp)
-                            .background(WidgetColors.courseBar(primaryCourse.colorIndex))
+                            .background(
+                                if (ongoing) accent else WidgetColors.courseBar(primaryCourse.colorIndex),
+                            )
                             .cornerRadius(99.dp),
                     ) {}
                     Spacer(modifier = GlanceModifier.width(5.dp))
                     Box(
                         modifier = GlanceModifier
-                            .background(accentSoft)
+                            .background(
+                                if (isTomorrowFallback && runtime.tomorrowHasEarlyEight) {
+                                    WidgetColors.weatherAlertBg
+                                } else {
+                                    accentSoft
+                                },
+                            )
                             .cornerRadius(99.dp)
                             .padding(horizontal = 6.dp, vertical = 1.dp),
                     ) {
-                        val badge = buildString {
-                            if (isTomorrowFallback) append("明天 ")
-                            if (payload.prefs.showNodes) {
-                                append("${primaryCourse.startNode}-${primaryCourse.endNode}节")
-                            } else {
-                                append(primaryCourse.startTime.ifEmpty { "今日课程" })
-                            }
+                        val badge = when {
+                            ongoing -> "上课中"
+                            isTomorrowFallback && runtime.tomorrowHasEarlyEight -> "明日早八 08:00"
+                            isTomorrowFallback -> "明天 ${primaryCourse.startNode}-${primaryCourse.endNode}节"
+                            payload.prefs.showNodes -> "${primaryCourse.startNode}-${primaryCourse.endNode}节"
+                            else -> primaryCourse.startTime.ifEmpty { "下一节" }
                         }
                         Text(
                             text = badge,
                             style = TextStyle(
-                                color = accent,
+                                color = if (isTomorrowFallback && runtime.tomorrowHasEarlyEight) {
+                                    WidgetColors.weatherAlertText
+                                } else {
+                                    accent
+                                },
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Bold,
                             ),
@@ -435,7 +664,8 @@ private fun Widget2x2Content(payload: WidgetPayload) {
                 )
                 Spacer(modifier = GlanceModifier.height(3.dp))
                 val metaParts = ArrayList<String>(3)
-                if (primaryCourse.startTime.isNotEmpty()) metaParts.add(primaryCourse.startTime)
+                val timeLabel = primaryCourse.timeRange.ifEmpty { primaryCourse.startTime }
+                if (timeLabel.isNotEmpty()) metaParts.add(timeLabel)
                 if (payload.prefs.showRoom && primaryCourse.room.isNotEmpty()) metaParts.add(primaryCourse.room)
                 if (payload.prefs.showTeacher && primaryCourse.teacher.isNotEmpty()) metaParts.add(primaryCourse.teacher)
                 Text(
@@ -471,7 +701,8 @@ private fun Widget2x2Content(payload: WidgetPayload) {
 }
 
 @Composable
-private fun Widget4x2Content(payload: WidgetPayload) {
+private fun Widget4x2Content(runtime: WidgetRuntimeState) {
+    val payload = runtime.payload
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
@@ -480,14 +711,38 @@ private fun Widget4x2Content(payload: WidgetPayload) {
             .clickable(actionStartActivity<MainActivity>())
             .padding(horizontal = 11.dp, vertical = 10.dp),
     ) {
-        if (payload.prefs.dualColumn) {
-            val todayWeather = if (payload.weather.enabled && payload.weather.tempText.isNotEmpty()) {
-                "${payload.weather.condLabel} ${payload.weather.tempText}".trim()
+        if (runtime.isStaleCrossDay) {
+            WidgetHeader(
+                title = "${payload.weekLabel} · 课表已跨天",
+                weather = runtime.effectiveWeather,
+            )
+            Spacer(modifier = GlanceModifier.height(6.dp))
+            Box(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .defaultWeight()
+                    .background(WidgetColors.card)
+                    .cornerRadius(12.dp)
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(
+                    text = "已跨过新的一天，点击打开 AHPU Next 同步今日最新课表",
+                    style = TextStyle(
+                        color = WidgetColors.textSecondary,
+                        fontSize = 11.sp,
+                    ),
+                    maxLines = 2,
+                )
+            }
+        } else if (payload.prefs.dualColumn && !runtime.showTomorrowFocus) {
+            val todayWeather = if (runtime.effectiveWeather.enabled && runtime.effectiveWeather.tempText.isNotEmpty()) {
+                "${runtime.effectiveWeather.condLabel} ${runtime.effectiveWeather.tempText}".trim()
             } else {
                 ""
             }
-            val tomorrowWeather = if (payload.weather.enabled) {
-                payload.weather.tomorrowText
+            val tomorrowWeather = if (runtime.effectiveWeather.enabled) {
+                runtime.effectiveWeather.tomorrowText
             } else {
                 ""
             }
@@ -495,17 +750,20 @@ private fun Widget4x2Content(payload: WidgetPayload) {
                 modifier = GlanceModifier.fillMaxSize(),
             ) {
                 CompactDayColumn(
-                    title = payload.todayTitle,
+                    title = runtime.todayTitle,
                     badge = todayWeather.ifEmpty {
-                        if (payload.prefs.showRemaining && payload.today.isNotEmpty()) {
-                            "剩${payload.todayRemainingCount}节"
+                        if (payload.prefs.showRemaining && runtime.activeTodayCourses.isNotEmpty()) {
+                            "剩${runtime.activeTodayCourses.size}节"
                         } else {
                             ""
                         }
                     },
-                    courses = payload.today,
+                    courses = runtime.activeTodayCourses,
+                    emptyText = if (runtime.finishedTodayCount > 0) "今日已上完" else "无课安排",
                     accentArgb = payload.accentArgb,
                     prefs = payload.prefs,
+                    nowMinutes = runtime.nowMinutes,
+                    checkOngoing = true,
                     maxItems = 2,
                     highlight = true,
                     modifier = GlanceModifier.defaultWeight(),
@@ -520,29 +778,46 @@ private fun Widget4x2Content(payload: WidgetPayload) {
                 ) {}
                 Spacer(modifier = GlanceModifier.width(7.dp))
                 CompactDayColumn(
-                    title = payload.tomorrowTitle,
-                    badge = tomorrowWeather.ifEmpty {
-                        if (payload.prefs.showRemaining && payload.tomorrow.isNotEmpty()) {
-                            "${payload.tomorrow.size}节"
-                        } else {
-                            ""
+                    title = runtime.tomorrowTitle,
+                    badge = if (runtime.tomorrowHasEarlyEight) {
+                        "明日早八"
+                    } else {
+                        tomorrowWeather.ifEmpty {
+                            if (payload.prefs.showRemaining && runtime.effectiveTomorrow.isNotEmpty()) {
+                                "${runtime.effectiveTomorrow.size}节"
+                            } else {
+                                ""
+                            }
                         }
                     },
-                    courses = payload.tomorrow,
+                    courses = runtime.effectiveTomorrow,
+                    emptyText = "无课安排",
                     accentArgb = payload.accentArgb,
                     prefs = payload.prefs,
+                    nowMinutes = runtime.nowMinutes,
+                    checkOngoing = false,
                     maxItems = 2,
                     highlight = false,
                     modifier = GlanceModifier.defaultWeight(),
                 )
             }
         } else {
+            val showTomorrow = runtime.showTomorrowFocus
+            val title = if (showTomorrow) {
+                val earlySuffix = if (runtime.tomorrowHasEarlyEight) " · 明日早八" else ""
+                val prefix = if (runtime.finishedTodayCount > 0) "今日已上完 · " else ""
+                "$prefix${runtime.tomorrowTitle}$earlySuffix"
+            } else {
+                "${payload.weekLabel} · ${runtime.todayTitle}"
+            }
+            val listToShow = if (showTomorrow) runtime.effectiveTomorrow else runtime.activeTodayCourses
+
             WidgetHeader(
-                title = "${payload.weekLabel} · ${payload.todayTitle}",
-                payload = payload,
+                title = title,
+                weather = runtime.effectiveWeather,
             )
             Spacer(modifier = GlanceModifier.height(6.dp))
-            if (payload.today.isEmpty()) {
+            if (listToShow.isEmpty()) {
                 Box(
                     modifier = GlanceModifier
                         .fillMaxWidth()
@@ -552,12 +827,14 @@ private fun Widget4x2Content(payload: WidgetPayload) {
                         .padding(horizontal = 10.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
+                    val emptyMsg = when {
+                        payload.nextDayCourses.isNotEmpty() && payload.nextDayTitle.isNotEmpty() ->
+                            "今日无剩余课程 · ${payload.nextDayTitle}共 ${payload.nextDayCourses.size} 节（首节 ${payload.nextDayCourses.first().name}）"
+                        runtime.finishedTodayCount > 0 -> "今日课程已全部结束，明天无课，好好休息"
+                        else -> "今天没有安排课程，好好休息"
+                    }
                     Text(
-                        text = if (payload.tomorrow.isNotEmpty()) {
-                            "今日无课 · 明天共 ${payload.tomorrow.size} 节课（首节 ${payload.tomorrow.first().name}）"
-                        } else {
-                            "今天没有安排课程，好好休息"
-                        },
+                        text = emptyMsg,
                         style = TextStyle(
                             color = WidgetColors.textSecondary,
                             fontSize = 11.sp,
@@ -571,12 +848,14 @@ private fun Widget4x2Content(payload: WidgetPayload) {
                         .fillMaxWidth()
                         .defaultWeight(),
                 ) {
-                    payload.today.take(3).forEachIndexed { idx, course ->
+                    listToShow.take(3).forEachIndexed { idx, course ->
                         if (idx > 0) Spacer(modifier = GlanceModifier.height(4.dp))
                         CourseRowCard(
                             course = course,
                             prefs = payload.prefs,
                             compact = true,
+                            isOngoing = !showTomorrow && isCourseOngoing(course, runtime.nowMinutes),
+                            accentArgb = payload.accentArgb,
                         )
                     }
                 }
@@ -590,8 +869,11 @@ private fun CompactDayColumn(
     title: String,
     badge: String,
     courses: List<WidgetCourse>,
+    emptyText: String,
     accentArgb: Long,
     prefs: WidgetPrefs,
+    nowMinutes: Int,
+    checkOngoing: Boolean,
     maxItems: Int,
     highlight: Boolean,
     modifier: GlanceModifier,
@@ -617,8 +899,13 @@ private fun CompactDayColumn(
                 Text(
                     text = badge,
                     style = TextStyle(
-                        color = WidgetColors.textSecondary,
+                        color = if (badge.contains("早八")) {
+                            WidgetColors.weatherAlertText
+                        } else {
+                            WidgetColors.textSecondary
+                        },
                         fontSize = 9.5.sp,
+                        fontWeight = if (badge.contains("早八")) FontWeight.Bold else FontWeight.Normal,
                     ),
                     maxLines = 1,
                 )
@@ -636,7 +923,7 @@ private fun CompactDayColumn(
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
-                    text = "无课安排",
+                    text = emptyText,
                     style = TextStyle(
                         color = WidgetColors.textSecondary,
                         fontSize = 10.5.sp,
@@ -652,6 +939,8 @@ private fun CompactDayColumn(
                     course = course,
                     prefs = prefs,
                     compact = true,
+                    isOngoing = checkOngoing && isCourseOngoing(course, nowMinutes),
+                    accentArgb = accentArgb,
                 )
             }
             if (courses.size > maxItems) {
@@ -670,7 +959,10 @@ private fun CompactDayColumn(
 }
 
 @Composable
-private fun Widget4x4Content(payload: WidgetPayload) {
+private fun Widget4x4Content(runtime: WidgetRuntimeState) {
+    val payload = runtime.payload
+    val showTomorrow = runtime.showTomorrowFocus
+
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
@@ -679,27 +971,59 @@ private fun Widget4x4Content(payload: WidgetPayload) {
             .clickable(actionStartActivity<MainActivity>())
             .padding(13.dp),
     ) {
+        val headerTitle = when {
+            runtime.isStaleCrossDay -> "${payload.weekLabel} · 课表已跨天"
+            showTomorrow -> {
+                val earlySuffix = if (runtime.tomorrowHasEarlyEight) " · 明日早八" else ""
+                val prefix = if (runtime.finishedTodayCount > 0) "今日已上完 · " else ""
+                "$prefix明日课表$earlySuffix"
+            }
+            payload.prefs.dualColumn -> "${payload.weekLabel} · 今明课表"
+            else -> "${payload.weekLabel} · ${runtime.todayTitle}"
+        }
         WidgetHeader(
-            title = "${payload.weekLabel} · ${if (payload.prefs.dualColumn) "今明课表" else payload.todayTitle}",
-            payload = payload,
+            title = headerTitle,
+            weather = runtime.effectiveWeather,
         )
         Spacer(modifier = GlanceModifier.height(8.dp))
-        if (payload.prefs.dualColumn) {
+
+        if (runtime.isStaleCrossDay) {
+            Box(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .defaultWeight()
+                    .background(WidgetColors.card)
+                    .cornerRadius(14.dp)
+                    .padding(12.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(
+                    text = "课表数据已跨天\n点击打开 AHPU Next 自动刷新今日课程",
+                    style = TextStyle(
+                        color = WidgetColors.textSecondary,
+                        fontSize = 12.sp,
+                    ),
+                )
+            }
+        } else if (payload.prefs.dualColumn && !showTomorrow) {
             Row(
                 modifier = GlanceModifier
                     .fillMaxWidth()
                     .defaultWeight(),
             ) {
                 CompactDayColumn(
-                    title = payload.todayTitle,
-                    badge = if (payload.prefs.showRemaining && payload.today.isNotEmpty()) {
-                        "${payload.today.size}节"
+                    title = runtime.todayTitle,
+                    badge = if (payload.prefs.showRemaining && runtime.activeTodayCourses.isNotEmpty()) {
+                        "剩${runtime.activeTodayCourses.size}节"
                     } else {
                         ""
                     },
-                    courses = payload.today,
+                    courses = runtime.activeTodayCourses,
+                    emptyText = if (runtime.finishedTodayCount > 0) "今日已上完" else "无课安排",
                     accentArgb = payload.accentArgb,
                     prefs = payload.prefs,
+                    nowMinutes = runtime.nowMinutes,
+                    checkOngoing = true,
                     maxItems = 5,
                     highlight = true,
                     modifier = GlanceModifier.defaultWeight(),
@@ -714,27 +1038,33 @@ private fun Widget4x4Content(payload: WidgetPayload) {
                 ) {}
                 Spacer(modifier = GlanceModifier.width(8.dp))
                 CompactDayColumn(
-                    title = payload.tomorrowTitle,
-                    badge = if (payload.prefs.showRemaining && payload.tomorrow.isNotEmpty()) {
-                        "${payload.tomorrow.size}节"
+                    title = runtime.tomorrowTitle,
+                    badge = if (runtime.tomorrowHasEarlyEight) {
+                        "明日早八"
+                    } else if (payload.prefs.showRemaining && runtime.effectiveTomorrow.isNotEmpty()) {
+                        "${runtime.effectiveTomorrow.size}节"
                     } else {
                         ""
                     },
-                    courses = payload.tomorrow,
+                    courses = runtime.effectiveTomorrow,
+                    emptyText = "无课安排",
                     accentArgb = payload.accentArgb,
                     prefs = payload.prefs,
+                    nowMinutes = runtime.nowMinutes,
+                    checkOngoing = false,
                     maxItems = 5,
                     highlight = false,
                     modifier = GlanceModifier.defaultWeight(),
                 )
             }
         } else {
+            val targetCourses = if (showTomorrow) runtime.effectiveTomorrow else runtime.activeTodayCourses
             Column(
                 modifier = GlanceModifier
                     .fillMaxWidth()
                     .defaultWeight(),
             ) {
-                if (payload.today.isEmpty()) {
+                if (targetCourses.isEmpty()) {
                     Box(
                         modifier = GlanceModifier
                             .fillMaxWidth()
@@ -744,8 +1074,13 @@ private fun Widget4x4Content(payload: WidgetPayload) {
                             .padding(12.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
+                        val msg = if (runtime.finishedTodayCount > 0) {
+                            "今日课程已全部结束，明天无课，好好休息"
+                        } else {
+                            "今日无课，可提前预习或休息"
+                        }
                         Text(
-                            text = "今日无课，可提前预习或休息",
+                            text = msg,
                             style = TextStyle(
                                 color = WidgetColors.textSecondary,
                                 fontSize = 12.sp,
@@ -753,18 +1088,20 @@ private fun Widget4x4Content(payload: WidgetPayload) {
                         )
                     }
                 } else {
-                    payload.today.take(5).forEachIndexed { idx, course ->
+                    targetCourses.take(5).forEachIndexed { idx, course ->
                         if (idx > 0) Spacer(modifier = GlanceModifier.height(5.dp))
                         CourseRowCard(
                             course = course,
                             prefs = payload.prefs,
                             compact = false,
+                            isOngoing = !showTomorrow && isCourseOngoing(course, runtime.nowMinutes),
+                            accentArgb = payload.accentArgb,
                         )
                     }
-                    if (payload.today.size > 5) {
+                    if (targetCourses.size > 5) {
                         Spacer(modifier = GlanceModifier.height(4.dp))
                         Text(
-                            text = "还有 ${payload.today.size - 5} 门课…",
+                            text = "还有 ${targetCourses.size - 5} 门课…",
                             style = TextStyle(
                                 color = WidgetColors.textSecondary,
                                 fontSize = 10.sp,
@@ -773,7 +1110,7 @@ private fun Widget4x4Content(payload: WidgetPayload) {
                         )
                     }
                 }
-                if (payload.tomorrow.isNotEmpty()) {
+                if (!showTomorrow && runtime.effectiveTomorrow.isNotEmpty()) {
                     Spacer(modifier = GlanceModifier.height(6.dp))
                     Box(
                         modifier = GlanceModifier
@@ -782,9 +1119,10 @@ private fun Widget4x4Content(payload: WidgetPayload) {
                             .cornerRadius(10.dp)
                             .padding(horizontal = 9.dp, vertical = 5.dp),
                     ) {
-                        val first = payload.tomorrow.first()
+                        val first = runtime.effectiveTomorrow.first()
+                        val earlyHint = if (runtime.tomorrowHasEarlyEight) "（含早八）" else ""
                         Text(
-                            text = "明日预告 · 共 ${payload.tomorrow.size} 节 · 首节 ${first.startTime} ${first.name}",
+                            text = "明日预告$earlyHint · 共 ${runtime.effectiveTomorrow.size} 节 · 首节 ${first.startTime} ${first.name}",
                             style = TextStyle(
                                 color = WidgetColors.textSecondary,
                                 fontSize = 10.sp,
@@ -795,12 +1133,13 @@ private fun Widget4x4Content(payload: WidgetPayload) {
                 }
             }
         }
-        WeatherTipStrip(payload.weather)
+        WeatherTipStrip(runtime.effectiveWeather)
     }
 }
 
 @Composable
-private fun Widget4x6Content(payload: WidgetPayload) {
+private fun Widget4x6Content(runtime: WidgetRuntimeState) {
+    val payload = runtime.payload
     val accent = WidgetColors.accent(payload.accentArgb)
     val accentSoft = WidgetColors.accentSoft(payload.accentArgb)
     val hasWeekend = payload.weekDays.any { it.dayOfWeek >= 6 && it.courses.isNotEmpty() }
@@ -819,11 +1158,15 @@ private fun Widget4x6Content(payload: WidgetPayload) {
             .padding(13.dp),
     ) {
         WidgetHeader(
-            title = "${payload.weekLabel} · 本周课表",
-            payload = payload,
+            title = if (runtime.isStaleCrossDay) {
+                "${payload.weekLabel} · 课表已跨天"
+            } else {
+                "${payload.weekLabel} · 本周课表"
+            },
+            weather = runtime.effectiveWeather,
         )
         Spacer(modifier = GlanceModifier.height(8.dp))
-        if (daysToShow.isEmpty()) {
+        if (daysToShow.isEmpty() || runtime.isStaleCrossDay) {
             Box(
                 modifier = GlanceModifier
                     .fillMaxWidth()
@@ -834,7 +1177,11 @@ private fun Widget4x6Content(payload: WidgetPayload) {
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
-                    text = "打开 AHPU Next 同步本学期课表",
+                    text = if (runtime.isStaleCrossDay) {
+                        "课表数据已跨天 · 点击打开 AHPU Next 同步本周最新课表"
+                    } else {
+                        "打开 AHPU Next 同步本学期课表"
+                    },
                     style = TextStyle(
                         color = WidgetColors.textSecondary,
                         fontSize = 12.sp,
@@ -849,11 +1196,12 @@ private fun Widget4x6Content(payload: WidgetPayload) {
             ) {
                 daysToShow.forEachIndexed { idx, day ->
                     if (idx > 0) Spacer(modifier = GlanceModifier.height(5.dp))
+                    val highlightToday = day.dayOfWeek == runtime.todayDayOfWeek
                     Row(
                         modifier = GlanceModifier
                             .fillMaxWidth()
                             .defaultWeight()
-                            .background(if (day.isToday) accentSoft else WidgetColors.card)
+                            .background(if (highlightToday) accentSoft else WidgetColors.card)
                             .cornerRadius(13.dp)
                             .padding(horizontal = 9.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -865,7 +1213,7 @@ private fun Widget4x6Content(payload: WidgetPayload) {
                             Text(
                                 text = day.label,
                                 style = TextStyle(
-                                    color = if (day.isToday) accent else WidgetColors.textPrimary,
+                                    color = if (highlightToday) accent else WidgetColors.textPrimary,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                 ),
@@ -875,7 +1223,7 @@ private fun Widget4x6Content(payload: WidgetPayload) {
                                 Text(
                                     text = "${day.courses.size}节",
                                     style = TextStyle(
-                                        color = if (day.isToday) accent else WidgetColors.textSecondary,
+                                        color = if (highlightToday) accent else WidgetColors.textSecondary,
                                         fontSize = 9.sp,
                                     ),
                                     maxLines = 1,
@@ -941,6 +1289,6 @@ private fun Widget4x6Content(payload: WidgetPayload) {
                 }
             }
         }
-        WeatherTipStrip(payload.weather)
+        WeatherTipStrip(runtime.effectiveWeather)
     }
 }

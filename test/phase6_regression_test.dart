@@ -104,6 +104,9 @@ void main() {
           jsonDecode(raw) as Map<String, dynamic>;
 
       expect(decoded['week'], 2);
+      expect(decoded['payloadDate'], '2026-09-07');
+      expect(decoded['tomorrowDate'], '2026-09-08');
+      expect(decoded['tomorrowHasEarlyEight'], isFalse);
       expect(
         decoded['accentArgb'],
         PrismSeedPreset.bambooTeal.seedColor.toARGB32(),
@@ -111,12 +114,14 @@ void main() {
 
       final List<dynamic> todayList = decoded['today'] as List<dynamic>;
       expect(todayList, hasLength(1));
-      expect((todayList.first as Map<String, dynamic>)['name'], '高等数学');
-      expect((todayList.first as Map<String, dynamic>)['teacher'], '王老师');
-      expect(
-        (todayList.first as Map<String, dynamic>)['timeRange'],
-        '08:00-09:35',
-      );
+      final Map<String, dynamic> firstToday =
+          todayList.first as Map<String, dynamic>;
+      expect(firstToday['name'], '高等数学');
+      expect(firstToday['teacher'], '王老师');
+      expect(firstToday['timeRange'], '08:00-09:35');
+      expect(firstToday['startMinutes'], 8 * 60);
+      expect(firstToday['endMinutes'], 9 * 60 + 35);
+      expect(firstToday['endTime'], '09:35');
 
       final List<dynamic> tomorrowList = decoded['tomorrow'] as List<dynamic>;
       expect(tomorrowList, hasLength(1));

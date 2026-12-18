@@ -70,6 +70,8 @@ class MainActivity : FlutterActivity() {
                             result.success(false)
                         } else {
                             WidgetStore.save(applicationContext, payloadJson)
+                            val parsed = WidgetStore.load(applicationContext)
+                            WidgetRefreshScheduler.scheduleNextRefresh(applicationContext, parsed)
                             CoroutineScope(Dispatchers.IO).launch {
                                 runCatching { TimetableWidget2x2().updateAll(applicationContext) }
                                 runCatching { TimetableWidget4x2().updateAll(applicationContext) }

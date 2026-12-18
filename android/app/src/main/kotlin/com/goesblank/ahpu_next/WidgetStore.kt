@@ -12,7 +12,20 @@ data class WidgetCourse(
     val endNode: Int,
     val timeRange: String,
     val startTime: String = "",
+    val endTime: String = "",
+    val startMinutes: Int = 0,
+    val endMinutes: Int = 0,
+    val isEndingCourse: Boolean = false,
     val colorIndex: Int = 0,
+)
+
+data class WidgetExam(
+    val courseName: String,
+    val timeRange: String,
+    val room: String,
+    val seat: String,
+    val startMinutes: Int = 0,
+    val endMinutes: Int = 0,
 )
 
 data class WidgetDay(
@@ -41,16 +54,23 @@ data class WidgetPrefs(
 )
 
 data class WidgetPayload(
+    val payloadDate: String,
+    val tomorrowDate: String,
     val termCode: String,
     val weekLabel: String,
     val todayTitle: String,
     val tomorrowTitle: String,
     val todayRemainingCount: Int,
+    val tomorrowHasEarlyEight: Boolean,
+    val nextDayTitle: String,
+    val nextDayHasEarlyEight: Boolean,
     val accentArgb: Long,
     val prefs: WidgetPrefs,
     val weather: WidgetWeather,
+    val todayExams: List<WidgetExam>,
     val today: List<WidgetCourse>,
     val tomorrow: List<WidgetCourse>,
+    val nextDayCourses: List<WidgetCourse>,
     val weekDays: List<WidgetDay>,
     val hasData: Boolean,
 )
@@ -105,17 +125,28 @@ object WidgetStore {
             showRemaining = prefsObj?.optBoolean("showRemaining", true) ?: true,
         )
         val todayList = parseCourses(root.optJSONArray("today"))
+        val tomorrowList = parseCourses(root.optJSONArray("tomorrow"))
         return WidgetPayload(
+            payloadDate = root.optString("payloadDate", "").trim(),
+            tomorrowDate = root.optString("tomorrowDate", "").trim(),
             termCode = root.optString("termCode", ""),
             weekLabel = root.optString("weekLabel", "AHPU Next"),
             todayTitle = root.optString("todayTitle", "今天"),
             tomorrowTitle = root.optString("tomorrowTitle", "明天"),
             todayRemainingCount = root.optInt("todayRemainingCount", todayList.size),
+            tomorrowHasEarlyEight = root.optBoolean(
+                "tomorrowHasEarlyEight",
+                tomorrowList.any { it.startNode == 1 },
+            ),
+            nextDayTitle = root.optString("nextDayTitle", ""),
+            nextDayHasEarlyEight = root.optBoolean("nextDayHasEarlyEight", false),
             accentArgb = root.optLong("accentArgb", DEFAULT_ACCENT),
             prefs = prefs,
             weather = weather,
+            todayExams = parseExams(root.optJSONArray("todayExams")),
             today = todayList,
-            tomorrow = parseCourses(root.optJSONArray("tomorrow")),
+            tomorrow = tomorrowList,
+            nextDayCourses = parseCourses(root.optJSONArray("nextDayCourses")),
             weekDays = parseDays(root.optJSONArray("weekDays")),
             hasData = true,
         )
@@ -128,6 +159,11 @@ object WidgetStore {
             val obj = arr.optJSONObject(i) ?: continue
             val range = obj.optString("timeRange", "")
             val fallbackStart = range.substringBefore("-").trim()
+            val fallbackEnd = range.substringAfter("-", "").trim()
+            val startTime = obj.optString("startTime", fallbackStart)
+            val endTime = obj.optString("endTime", fallbackEnd)
+            val startMin = obj.optInt("startMinutes", parseHhMmToMinutes(startTime))
+            val endMin = obj.optInt("endMinutes", parseHhMmToMinutes(endTime))
             val name = obj.optString("name", "")
             list.add(
                 WidgetCourse(
@@ -137,8 +173,34 @@ object WidgetStore {
                     startNode = obj.optInt("startNode", 1),
                     endNode = obj.optInt("endNode", 2),
                     timeRange = range,
-                    startTime = obj.optString("startTime", fallbackStart),
+                    startTime = startTime,
+                    endTime = endTime,
+                    startMinutes = startMin,
+                    endMinutes = endMin,
+                    isEndingCourse = obj.optBoolean("isEndingCourse", false),
                     colorIndex = obj.optInt("colorIndex", kotlin.math.abs(name.hashCode()) % 8),
+                ),
+            )
+        }
+        return list
+    }
+
+    private fun parseExams(arr: JSONArray?): List<WidgetExam> {
+        if (arr == null) return emptyList()
+        val list = ArrayList<WidgetExam>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val range = obj.optString("timeRange", "")
+            val fallbackStart = range.substringBefore("-").trim()
+            val fallbackEnd = range.substringAfter("-", "").trim()
+            list.add(
+                WidgetExam(
+                    courseName = obj.optString("courseName", ""),
+                    timeRange = range,
+                    room = obj.optString("room", ""),
+                    seat = obj.optString("seat", ""),
+                    startMinutes = obj.optInt("startMinutes", parseHhMmToMinutes(fallbackStart)),
+                    endMinutes = obj.optInt("endMinutes", parseHhMmToMinutes(fallbackEnd)),
                 ),
             )
         }
@@ -162,12 +224,25 @@ object WidgetStore {
         return list
     }
 
+    private fun parseHhMmToMinutes(hhmm: String): Int {
+        val parts = hhmm.trim().split(":")
+        if (parts.size != 2) return 0
+        val h = parts[0].toIntOrNull() ?: return 0
+        val m = parts[1].toIntOrNull() ?: return 0
+        return h * 60 + m
+    }
+
     private fun emptyPayload(): WidgetPayload = WidgetPayload(
+        payloadDate = "",
+        tomorrowDate = "",
         termCode = "",
         weekLabel = "AHPU Next",
         todayTitle = "今天",
         tomorrowTitle = "明天",
         todayRemainingCount = 0,
+        tomorrowHasEarlyEight = false,
+        nextDayTitle = "",
+        nextDayHasEarlyEight = false,
         accentArgb = DEFAULT_ACCENT,
         prefs = WidgetPrefs(),
         weather = WidgetWeather(
@@ -179,8 +254,10 @@ object WidgetStore {
             tip = "",
             isSevere = false,
         ),
+        todayExams = emptyList(),
         today = emptyList(),
         tomorrow = emptyList(),
+        nextDayCourses = emptyList(),
         weekDays = emptyList(),
         hasData = false,
     )

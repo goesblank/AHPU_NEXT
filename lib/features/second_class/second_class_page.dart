@@ -2381,7 +2381,9 @@ class _SecondClassWarningDetailPage extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 10),
-                        ...ov.stageWarnings.map((SecondClassStageWarning w) {
+                        ...ov.sortedStageWarnings.map((
+                          SecondClassStageWarning w,
+                        ) {
                           final double ratio = w.targetHours > 0
                               ? (w.totalHours / w.targetHours).clamp(0.0, 1.0)
                               : (w.qualified ? 1.0 : 0.0);

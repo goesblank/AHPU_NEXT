@@ -159,7 +159,8 @@ class _PeTestPageState extends State<PeTestPage> {
                 },
               );
               if (!mounted) return;
-              if (status == 403 ||
+              if ((_useWebVpn && status == 404) ||
+                  status == 403 ||
                   status == 502 ||
                   status == 503 ||
                   status == 504) {

@@ -1489,7 +1489,7 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            '当前 ${sem.statusLabelAt(now)} · 零第三方服务器 · 直连官方系统',
+                            '当前 ${sem.statusLabelAt(now)} · 原生轻量直连 · 数据仅留本机',
                             style: PrismTypography.caption1.copyWith(
                               color: p.onAccentContainer.withValues(alpha: 0.85),
                             ),
@@ -1505,24 +1505,24 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                 child: Column(
                   children: <Widget>[
                     tipRow(
-                      Icons.verified_user_outlined,
-                      p.success,
-                      '隐私与校内外自动切换',
-                      '账号凭据与课表成绩均仅加密保存在本机，自动识别校内直连或校外 Enlink WebVPN，一次统一认证全站通用。',
-                    ),
-                    Divider(height: 18, color: p.divider),
-                    tipRow(
-                      Icons.grid_view_rounded,
+                      Icons.schedule_rounded,
                       p.accent,
-                      '网格课表、二课与桌面小组件',
-                      '课表支持左右滑切周与考试叠显；二课支持五育预警、可报名筛选与全名单检索；支持 2×2 / 4×2 / 4×4 / 4×6 四尺寸桌面小组件。',
+                      '实时课表、三态倒计时与小组件',
+                      '首页按分钟实时区分上课中/下一节/已结束，自动标出结课、置顶当日考试并在放学后切明日与早八提醒；4 尺寸桌面小组件同步按课程下课点自动刷新。',
                     ),
                     Divider(height: 18, color: p.divider),
                     tipRow(
-                      Icons.palette_outlined,
+                      Icons.wifi_tethering_rounded,
+                      p.success,
+                      '校内外网络自动切换',
+                      '校园网下自动直连教务、电费与体测系统；校外自动经学校 Enlink WebVPN 加密转发，账号密码仅加密保存在本机安全存储。',
+                    ),
+                    Divider(height: 18, color: p.divider),
+                    tipRow(
+                      Icons.auto_stories_outlined,
                       p.info,
-                      '外观与个性定制',
-                      '前往「我的 → 外观、主题色与图标」可切换 6 款主题种子色、浅/深/跟随系统、悬浮导航坞与 8 款原地切换桌面图标。',
+                      '学业成绩、二课与问题反馈',
+                      '支持多学期绩点与成绩同步、二课五育学年预警与活动直达；若遇到教务限流或网页异常，可随时点击下方导出脱敏诊断日志反馈。',
                     ),
                   ],
                 ),

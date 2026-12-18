@@ -518,14 +518,20 @@ void main() {
       expect(junior.displayTitle, '大三学年要求（第5-6学期）');
       expect(realtimeCum.isGraduationRule, isFalse);
       expect(realtimeCum.hasExplicitTermRange, isFalse);
-      expect(realtimeCum.displayTitle, '实时预警 · 累计学时核算');
+      expect(realtimeCum.isFreshmanRealtimeRule, isTrue);
+      expect(realtimeCum.displayTitle, '大一学年要求（第1-2学期）');
 
       final SecondClassOverview ov = SecondClassOverview(
         items: const <SecondClassCreditItem>[],
-        stageWarnings: <SecondClassStageWarning>[grad, realtimeCum, junior],
+        stageWarnings: <SecondClassStageWarning>[junior, realtimeCum, grad],
         fetchedAt: DateTime(2026, 12, 18),
       );
       expect(ov.currentYearStageWarning, same(junior));
+      expect(ov.sortedStageWarnings, <SecondClassStageWarning>[
+        grad,
+        realtimeCum,
+        junior,
+      ]);
     });
 
     test('parses MyActivity personal status cleanly without fake 0 count', () {

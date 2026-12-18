@@ -360,6 +360,11 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
               unawaited(_refreshCanGoBack());
             },
             onWebResourceError: (WebResourceError err) {
+              // 静默忽略非主帧自定义桥接 scheme（如超星学习通 jsbridge://）与良性中断噪音
+              if (err.isForMainFrame == false &&
+                  CampusWebViewPage.isBenignNavigationError(err)) {
+                return;
+              }
               _log.warning(
                 'webview.resource_error',
                 fields: <String, Object?>{

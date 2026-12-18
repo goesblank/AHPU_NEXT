@@ -59,8 +59,8 @@ class AboutPage extends StatefulWidget {
 }
 
 class _AboutPageState extends State<AboutPage> {
-  String _rawVersion = '1.0.0';
-  String _version = '1.0.0';
+  String _rawVersion = '0.1.0';
+  String _version = '0.1.0';
   int _versionTapCount = 0;
   bool _checkingUpdate = false;
   String? _updateMessage;
@@ -217,21 +217,54 @@ class _AboutPageState extends State<AboutPage> {
                     ),
                   ),
                 ),
+                const SizedBox(height: 8),
+                Text(
+                  '面向安徽工程大学打造的独立原生校园客户端，零第三方服务器中转，所有凭据与课程数据仅保存在本机。',
+                  textAlign: TextAlign.center,
+                  style: PrismTypography.caption1.copyWith(
+                    color: p.textSecondary,
+                    height: 1.45,
+                  ),
+                ),
                 const SizedBox(height: PrismSpacing.md),
                 PrismBlock(
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: <Widget>[
+                          Text(
+                            '核心开发者',
+                            style: PrismTypography.footnote.copyWith(
+                              color: p.textSecondary,
+                            ),
+                          ),
+                          Text(
+                            kAppAuthor,
+                            style: PrismTypography.headline.copyWith(
+                              color: p.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Divider(height: 16, color: p.divider),
                       Text(
-                        '核心开发者',
-                        style: PrismTypography.footnote.copyWith(
-                          color: p.textSecondary,
+                        'v0.1.0 核心特性',
+                        style: PrismTypography.caption1.copyWith(
+                          color: p.textPrimary,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
+                      const SizedBox(height: 4),
                       Text(
-                        kAppAuthor,
-                        style: PrismTypography.headline.copyWith(
-                          color: p.textPrimary,
+                        '• 统一身份认证单飞锁与教务防抖节流，校内外自动直连 / WebVPN\n'
+                        '• 实时三态首页课表、结课与早八提示、4 尺寸自动推进桌面小组件\n'
+                        '• 培养计划与全学期成绩多级兜底解析、二课五育预警、电费与课前天气\n'
+                        '• 国内多节点并发竞速检查更新，强制 64 位 SHA-256 校验直装',
+                        style: PrismTypography.caption1.copyWith(
+                          color: p.textSecondary,
+                          height: 1.45,
                         ),
                       ),
                     ],
