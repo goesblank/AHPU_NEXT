@@ -934,7 +934,7 @@ class _WidgetSizePill extends StatelessWidget {
       radius: 14,
       onTap: onTap,
       child: AnimatedContainer(
-        duration: PrismMotion.fast,
+        duration: const Duration(milliseconds: 180),
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
         decoration: ShapeDecoration(
           color: selected ? p.accent : p.surfaceBlock,
@@ -1144,14 +1144,17 @@ class _WidgetPreviewBox extends StatelessWidget {
     final weather = _cachedWeatherLabels();
 
     Widget widgetSurface(Widget child, {double? maxWidth}) {
-      final Widget card = Container(
-        padding: const EdgeInsets.all(12),
-        decoration: ShapeDecoration(
-          color: p.surfaceCard,
-          shape: PrismShape.rounded(22),
-          shadows: PrismShadows.card(p),
+      final Widget card = PrismHollowShadow(
+        radius: 22,
+        layers: PrismShadows.card(p),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: ShapeDecoration(
+            color: p.surfaceCard,
+            shape: PrismShape.rounded(22),
+          ),
+          child: child,
         ),
-        child: child,
       );
       if (maxWidth != null) {
         return Center(

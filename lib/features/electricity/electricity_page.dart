@@ -532,7 +532,7 @@ class _ElecLineChart extends StatelessWidget {
             enabled: true,
             handleBuiltInTouches: true,
             touchTooltipData: LineTouchTooltipData(
-              tooltipRoundedRadius: 12,
+              tooltipBorderRadius: BorderRadius.circular(12),
               tooltipPadding: const EdgeInsets.symmetric(
                 horizontal: 10,
                 vertical: 6,
