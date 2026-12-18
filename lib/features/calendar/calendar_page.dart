@@ -38,11 +38,20 @@ class _CalendarPageState extends State<CalendarPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('校历与作息'),
+        title: const Text(
+          '校历与作息',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: <Widget>[
           TextButton(
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              minimumSize: const Size(44, 36),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
             onPressed: () => setState(() => _selectedDate = DateTime.now()),
-            child: const Text('回今天'),
+            child: const Text('今天'),
           ),
           IconButton(
             tooltip: '教务处校历原页',
@@ -51,7 +60,7 @@ class _CalendarPageState extends State<CalendarPage> {
                 AhpuCalendar.officialCalendarListUri.toString(),
               ),
             ),
-            icon: const Icon(Icons.open_in_new_rounded, size: 20),
+            icon: const Icon(Icons.open_in_new_rounded, size: 19),
           ),
         ],
       ),
@@ -234,10 +243,12 @@ class _CalendarPageState extends State<CalendarPage> {
                   const SizedBox(height: 6),
                   Row(
                     children: <Widget>[
-                      PrismStatusChip(
-                        label: '寒假（4 周 · 1月16日起，2月20日元宵节）',
-                        backgroundColor: p.infoContainer,
-                        foregroundColor: p.onInfoContainer,
+                      Flexible(
+                        child: PrismStatusChip(
+                          label: '寒假 4 周 · 1月16日起',
+                          backgroundColor: p.infoContainer,
+                          foregroundColor: p.onInfoContainer,
+                        ),
                       ),
                     ],
                   ),
@@ -324,8 +335,10 @@ class _CalendarPageState extends State<CalendarPage> {
                 ),
               ],
               const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              Wrap(
+                spacing: 12,
+                runSpacing: 4,
+                alignment: WrapAlignment.spaceBetween,
                 children: <Widget>[
                   Text(
                     AhpuCalendar.motto,

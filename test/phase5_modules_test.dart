@@ -704,7 +704,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('2026-2027学年第一学期'), findsOneWidget);
-      expect(find.text('回今天'), findsOneWidget);
+      expect(find.text('今天'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
