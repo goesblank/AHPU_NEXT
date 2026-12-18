@@ -746,7 +746,7 @@ class AhpuAuthEngine {
       final Future<void>? activeSubmit = _casSubmitInflight;
       if (activeSubmit != null) {
         await activeSubmit;
-        return _casAcquireLanding(
+        return await _casAcquireLanding(
           serviceUrl,
           cred,
           allowRetryAfterWait: false,
@@ -814,7 +814,7 @@ class AhpuAuthEngine {
       final Future<void>? racingSubmit = _casSubmitInflight;
       if (racingSubmit != null) {
         await racingSubmit;
-        return _casAcquireLanding(
+        return await _casAcquireLanding(
           serviceUrl,
           cred,
           allowRetryAfterWait: false,
