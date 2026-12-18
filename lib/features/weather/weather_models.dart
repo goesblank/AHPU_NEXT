@@ -47,17 +47,17 @@ WeatherCodeInfo describeWeatherCode(int code) {
   return switch (code) {
     0 => const WeatherCodeInfo(
       label: '晴',
-      icon: Icons.wb_sunny_outlined,
+      icon: Icons.wb_sunny_rounded,
       isPrecipitation: false,
     ),
     1 || 2 => const WeatherCodeInfo(
       label: '多云',
-      icon: Icons.wb_cloudy_outlined,
+      icon: Icons.wb_cloudy_rounded,
       isPrecipitation: false,
     ),
     3 => const WeatherCodeInfo(
       label: '阴',
-      icon: Icons.cloud_outlined,
+      icon: Icons.cloud_rounded,
       isPrecipitation: false,
     ),
     45 || 48 => const WeatherCodeInfo(
@@ -66,8 +66,8 @@ WeatherCodeInfo describeWeatherCode(int code) {
       isPrecipitation: false,
     ),
     51 || 53 || 55 => const WeatherCodeInfo(
-      label: '毛毛雨',
-      icon: Icons.grain_rounded,
+      label: '小雨',
+      icon: Icons.water_drop_rounded,
       isPrecipitation: true,
     ),
     56 || 57 => const WeatherCodeInfo(

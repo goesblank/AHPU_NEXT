@@ -1239,11 +1239,29 @@ class SecondClassActivityRecord {
     required this.title,
     required this.subtitle,
     this.badge = '',
+    this.studentIdMasked = '',
+    this.extraMeta = '',
   });
 
   final String title;
   final String subtitle;
   final String badge;
+  final String studentIdMasked;
+  final String extraMeta;
+}
+
+/// 活动课程记录分页结果（含本人累计签到次数与是否还有下一页）。
+@immutable
+class SecondClassRecordsPage {
+  const SecondClassRecordsPage({
+    this.records = const <SecondClassActivityRecord>[],
+    this.hasMore = false,
+    this.mySignInCount,
+  });
+
+  final List<SecondClassActivityRecord> records;
+  final bool hasMore;
+  final int? mySignInCount;
 }
 
 /// 自定义毕业与学期预警标准配置。

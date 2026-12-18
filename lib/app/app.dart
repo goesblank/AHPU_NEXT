@@ -73,6 +73,8 @@ class _AhpuNextAppState extends State<AhpuNextApp> {
   late final LibraryController _libraryController;
   late final GoRouter _router;
   Timer? _widgetSyncTimer;
+  Timer? _postBindAcademicTimer;
+  String? _lastBoundStudentId;
 
   @override
   void initState() {
@@ -115,6 +117,9 @@ class _AhpuNextAppState extends State<AhpuNextApp> {
     _libraryController =
         widget.libraryController ?? LibraryController.instance;
 
+    _lastBoundStudentId = _authEngine.credential.value?.studentId;
+    _authEngine.credential.addListener(_onCredentialChanged);
+
     _router = buildAppRouter(
       themeController: _themeController,
       authEngine: _authEngine,
@@ -132,7 +137,43 @@ class _AhpuNextAppState extends State<AhpuNextApp> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         unawaited(_weatherController.refresh());
         _scheduleWidgetSync();
+        if (_authEngine.credential.value != null) {
+          _triggerStaggeredInitialSync(forceAcademic: false);
+        }
       });
+    }
+  }
+
+  void _onCredentialChanged() {
+    final String? sid = _authEngine.credential.value?.studentId;
+    if (sid != null && sid != _lastBoundStudentId) {
+      _lastBoundStudentId = sid;
+      _triggerStaggeredInitialSync(forceAcademic: true);
+    } else if (sid == null) {
+      _lastBoundStudentId = null;
+      _postBindAcademicTimer?.cancel();
+    }
+  }
+
+  /// 绑定成功或冷启动已绑定且无缓存时，错峰静默预同步二课、课表与学业概览（规避教务防抖限流）。
+  void _triggerStaggeredInitialSync({required bool forceAcademic}) {
+    if (!widget.autoRefreshWeather) return;
+    if (_secondClassController.overview == null) {
+      unawaited(_secondClassController.refreshOverview());
+    }
+    final bool needTimetable = _timetableController.snapshot == null;
+    if (needTimetable) {
+      unawaited(_timetableController.sync());
+    }
+    if (forceAcademic || _academicController.snapshot == null) {
+      _postBindAcademicTimer?.cancel();
+      _postBindAcademicTimer = Timer(
+        Duration(milliseconds: needTimetable ? 1650 : 250),
+        () {
+          if (!mounted || _authEngine.credential.value == null) return;
+          unawaited(_academicController.refresh());
+        },
+      );
     }
   }
 
@@ -157,6 +198,8 @@ class _AhpuNextAppState extends State<AhpuNextApp> {
   @override
   void dispose() {
     _widgetSyncTimer?.cancel();
+    _postBindAcademicTimer?.cancel();
+    _authEngine.credential.removeListener(_onCredentialChanged);
     _timetableController.removeListener(_scheduleWidgetSync);
     _weatherController.removeListener(_scheduleWidgetSync);
     _themeController.removeListener(_scheduleWidgetSync);

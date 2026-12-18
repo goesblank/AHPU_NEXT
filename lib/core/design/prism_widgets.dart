@@ -44,8 +44,7 @@ class PrismCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
     final Color bg = color ?? p.surfaceFor(level);
-    final BorderSide side =
-        borderSide ?? BorderSide(color: p.hairline, width: 1.0);
+    final BorderSide side = borderSide ?? BorderSide.none;
 
     Widget surface = DecoratedBox(
       decoration: ShapeDecoration(
@@ -54,7 +53,10 @@ class PrismCard extends StatelessWidget {
       ),
       child: ClipPath(
         clipper: ShapeBorderClipper(shape: PrismShape.rounded(radius)),
-        child: Padding(padding: padding, child: child),
+        child: Material(
+          type: MaterialType.transparency,
+          child: Padding(padding: padding, child: child),
+        ),
       ),
     );
 
@@ -83,7 +85,7 @@ class PrismCard extends StatelessWidget {
   }
 }
 
-/// 卡片内嵌套的二级微染超椭圆信息块。
+/// 卡片内嵌套的二级微染超椭圆信息块（默认撑满父宽，防止空态半宽塌陷）。
 class PrismBlock extends StatelessWidget {
   const PrismBlock({
     super.key,
@@ -91,6 +93,7 @@ class PrismBlock extends StatelessWidget {
     this.padding = const EdgeInsets.all(PrismSpacing.blockPadding),
     this.radius = PrismRadius.block,
     this.color,
+    this.width = double.infinity,
     this.onTap,
   });
 
@@ -98,11 +101,12 @@ class PrismBlock extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final double radius;
   final Color? color;
+  final double? width;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return PrismCard(
+    final Widget card = PrismCard(
       padding: padding,
       radius: radius,
       level: PrismSurfaceLevel.block,
@@ -111,6 +115,8 @@ class PrismBlock extends StatelessWidget {
       onTap: onTap,
       child: child,
     );
+    if (width == null) return card;
+    return SizedBox(width: width, child: card);
   }
 }
 
@@ -464,6 +470,15 @@ class _WavyProgressPainter extends CustomPainter {
       );
     }
 
+    // M3 Expressive 末端收尾圆点（Stop Indicator）
+    if (progress < 0.97) {
+      canvas.drawCircle(
+        Offset(size.width - pad, midY),
+        strokeWidth * 0.55,
+        Paint()..color = activeColor,
+      );
+    }
+
     if (progress <= 0.001) return;
 
     final Paint activePaint = Paint()
@@ -752,7 +767,7 @@ class PrismListGroup extends StatelessWidget {
   }
 }
 
-/// 分组列表项，支持前置柔光图标、副标题、尾部控件与触感按压。
+/// 分组列表项，支持前置极简线性图标或柔光徽章、副标题、尾部控件与触感按压。
 class PrismListTile extends StatelessWidget {
   const PrismListTile({
     super.key,
@@ -760,6 +775,7 @@ class PrismListTile extends StatelessWidget {
     this.subtitle,
     this.leadingIcon,
     this.leadingTint,
+    this.minimalIcon = false,
     this.leading,
     this.trailing,
     this.showChevron = true,
@@ -770,6 +786,7 @@ class PrismListTile extends StatelessWidget {
   final String? subtitle;
   final IconData? leadingIcon;
   final Color? leadingTint;
+  final bool minimalIcon;
   final Widget? leading;
   final Widget? trailing;
   final bool showChevron;
@@ -780,13 +797,23 @@ class PrismListTile extends StatelessWidget {
     final PrismPalette p = PrismPalette.of(context);
     final Widget? leadingWidget = leading ??
         (leadingIcon != null
-            ? PrismIconTile(
-                icon: leadingIcon!,
-                tint: leadingTint ?? p.accent,
-                size: 36,
-                iconSize: 18,
-                radius: PrismRadius.sm,
-              )
+            ? (minimalIcon
+                  ? SizedBox(
+                      width: 28,
+                      height: 28,
+                      child: Icon(
+                        leadingIcon!,
+                        size: 21,
+                        color: leadingTint ?? p.textSecondary,
+                      ),
+                    )
+                  : PrismIconTile(
+                      icon: leadingIcon!,
+                      tint: leadingTint ?? p.accent,
+                      size: 36,
+                      iconSize: 18,
+                      radius: PrismRadius.sm,
+                    ))
             : null);
 
     final Widget row = Padding(
@@ -965,4 +992,337 @@ Future<T?> showPrismSheet<T>({
       );
     },
   );
+}
+
+/// FlClash 标杆 42dp 纯白/炭灰悬浮圆形图标按钮。
+class PrismFloatingIconButton extends StatelessWidget {
+  const PrismFloatingIconButton({
+    super.key,
+    required this.icon,
+    required this.onTap,
+    this.tooltip,
+    this.size = 42,
+    this.iconSize = 20,
+    this.loading = false,
+  });
+
+  final IconData icon;
+  final VoidCallback? onTap;
+  final String? tooltip;
+  final double size;
+  final double iconSize;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    Widget btn = PrismHollowShadow(
+      radius: PrismRadius.full,
+      layers: PrismShadows.floatingButton(p),
+      child: Container(
+        width: size,
+        height: size,
+        decoration: ShapeDecoration(
+          color: p.surfaceCard,
+          shape: PrismShape.pill(
+            side: p.isDark ? BorderSide(color: p.hairline) : BorderSide.none,
+          ),
+        ),
+        child: Center(
+          child: loading
+              ? SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: p.accent,
+                  ),
+                )
+              : Icon(
+                  icon,
+                  size: iconSize,
+                  color: onTap == null ? p.textTertiary : p.textPrimary,
+                ),
+        ),
+      ),
+    );
+    if (onTap != null && !loading) {
+      btn = PrismPressSurface(
+        radius: PrismRadius.full,
+        onTap: onTap,
+        semanticLabel: tooltip,
+        child: btn,
+      );
+    }
+    if (tooltip != null) {
+      return Tooltip(message: tooltip!, child: btn);
+    }
+    return btn;
+  }
+}
+
+/// FlClash 标杆双联悬浮胶囊操作组（2 个关联动作合并为 1 枚轻盈胶囊，消除顶栏拥挤）。
+class PrismPairedPillActions extends StatelessWidget {
+  const PrismPairedPillActions({
+    super.key,
+    required this.firstIcon,
+    required this.onFirstTap,
+    required this.secondIcon,
+    required this.onSecondTap,
+    this.firstTooltip,
+    this.secondTooltip,
+    this.secondLoading = false,
+  });
+
+  final IconData firstIcon;
+  final VoidCallback? onFirstTap;
+  final IconData secondIcon;
+  final VoidCallback? onSecondTap;
+  final String? firstTooltip;
+  final String? secondTooltip;
+  final bool secondLoading;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    return PrismHollowShadow(
+      radius: PrismRadius.full,
+      layers: PrismShadows.floatingButton(p),
+      child: Container(
+        height: 40,
+        decoration: ShapeDecoration(
+          color: p.surfaceCard,
+          shape: PrismShape.pill(
+            side: p.isDark ? BorderSide(color: p.hairline) : BorderSide.none,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            _PillActionHalf(
+              icon: firstIcon,
+              onTap: onFirstTap,
+              tooltip: firstTooltip,
+            ),
+            Container(width: 1, height: 18, color: p.divider),
+            _PillActionHalf(
+              icon: secondIcon,
+              onTap: secondLoading ? null : onSecondTap,
+              tooltip: secondTooltip,
+              loading: secondLoading,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PillActionHalf extends StatelessWidget {
+  const _PillActionHalf({
+    required this.icon,
+    required this.onTap,
+    this.tooltip,
+    this.loading = false,
+  });
+
+  final IconData icon;
+  final VoidCallback? onTap;
+  final String? tooltip;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    final Widget inner = SizedBox(
+      width: 40,
+      height: 40,
+      child: Center(
+        child: loading
+            ? SizedBox(
+                width: 15,
+                height: 15,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: p.accent,
+                ),
+              )
+            : Icon(
+                icon,
+                size: 19,
+                color: onTap == null ? p.textTertiary : p.textPrimary,
+              ),
+      ),
+    );
+    final Widget clickable = onTap == null
+        ? inner
+        : PrismPressSurface(
+            radius: PrismRadius.full,
+            onTap: onTap,
+            semanticLabel: tooltip,
+            child: inner,
+          );
+    return tooltip != null
+        ? Tooltip(message: tooltip!, child: clickable)
+        : clickable;
+  }
+}
+
+/// 顶部状态栏安全区渐隐护垫（滚动时柔化过渡，杜绝大标题穿入状态栏被生硬削半）。
+class PrismTopFadeScrim extends StatelessWidget {
+  const PrismTopFadeScrim({super.key, this.extraHeight = 16});
+
+  final double extraHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    final double topInset = MediaQuery.paddingOf(context).top;
+    return IgnorePointer(
+      child: Container(
+        height: topInset + extraHeight,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            stops: <double>[
+              0.0,
+              topInset > 0 ? (topInset / (topInset + extraHeight)).clamp(0.4, 0.85) : 0.6,
+              1.0,
+            ],
+            colors: <Color>[
+              p.surfacePage,
+              p.surfacePage.withValues(alpha: 0.92),
+              p.surfacePage.withValues(alpha: 0.0),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// M3 Expressive 形状变形分段控制器（对齐 FlClash：选中舒展为全胶囊实心主色，未选中为 14dp 圆角中性块）。
+class PrismMorphingSegmentedControl<T> extends StatelessWidget {
+  const PrismMorphingSegmentedControl({
+    super.key,
+    required this.items,
+    required this.selected,
+    required this.onChanged,
+    this.height = 40,
+    this.gap = 6,
+    this.unselectedColor,
+  });
+
+  final List<PrismSegmentItem<T>> items;
+  final T selected;
+  final ValueChanged<T> onChanged;
+  final double height;
+  final double gap;
+  final Color? unselectedColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    final Color idleBg = unselectedColor ?? p.surfaceBlock;
+    return SizedBox(
+      height: height,
+      child: Row(
+        children: <Widget>[
+          for (int i = 0; i < items.length; i++) ...<Widget>[
+            if (i > 0) SizedBox(width: gap),
+            Expanded(
+              child: _MorphingSegmentChip<T>(
+                item: items[i],
+                selected: items[i].value == selected,
+                idleBg: idleBg,
+                onTap: () => onChanged(items[i].value),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _MorphingSegmentChip<T> extends StatelessWidget {
+  const _MorphingSegmentChip({
+    required this.item,
+    required this.selected,
+    required this.idleBg,
+    required this.onTap,
+  });
+
+  final PrismSegmentItem<T> item;
+  final bool selected;
+  final Color idleBg;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    final double radius = selected ? PrismRadius.full : PrismRadius.md;
+    final Color fg = selected ? p.onAccent : p.textSecondary;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: PrismDurations.fast,
+        curve: PrismCurves.snappy,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: ShapeDecoration(
+          color: selected ? p.accent : idleBg,
+          shape: PrismShape.rounded(radius),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            if (item.icon != null) ...<Widget>[
+              Icon(item.icon, size: 16, color: fg),
+              const SizedBox(width: 5),
+            ],
+            Flexible(
+              child: Text(
+                item.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: PrismTypography.footnote.copyWith(
+                  color: fg,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 带右侧柔和渐隐过渡的横向滚动容器（防止横向学期胶囊在右边缘生硬硬切半个字）。
+class PrismFadeEdgeScroll extends StatelessWidget {
+  const PrismFadeEdgeScroll({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return ShaderMask(
+      shaderCallback: (Rect bounds) => const LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        stops: <double>[0.0, 0.88, 1.0],
+        colors: <Color>[Colors.white, Colors.white, Colors.transparent],
+      ).createShader(bounds),
+      blendMode: BlendMode.dstIn,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.only(right: 20),
+        child: child,
+      ),
+    );
+  }
 }

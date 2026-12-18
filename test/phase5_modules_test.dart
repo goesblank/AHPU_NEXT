@@ -6,10 +6,13 @@ import 'package:ahpu_next/core/storage/secure_vault.dart';
 import 'package:ahpu_next/features/bulletin/bulletin_controller.dart';
 import 'package:ahpu_next/features/campus_map/campus_map_data.dart';
 import 'package:ahpu_next/features/library/library_controller.dart';
+import 'package:ahpu_next/features/second_class/second_class_controller.dart';
 import 'package:ahpu_next/features/second_class/second_class_models.dart';
 import 'package:ahpu_next/features/services/campus_webview_page.dart';
 import 'package:ahpu_next/features/timetable/timetable_controller.dart';
 import 'package:ahpu_next/features/timetable/timetable_models.dart';
+import 'package:ahpu_next/features/timetable/timetable_page.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -309,6 +312,100 @@ void main() {
         TimetableSettings.fromJson(ctrl.settings.toJson()).widgetDualColumn,
         isFalse,
       );
+    });
+
+    test('compacts redundant campus suffixes and computes section break offsets', () {
+      expect(TimetablePage.compactRoomLabel('X512(国际工程师学院)'), 'X512');
+      expect(TimetablePage.compactRoomLabel('六教303（校本部）'), '六教303');
+      expect(TimetablePage.compactRoomLabel('@A201'), 'A201');
+      expect(TimetablePage.nodeTopOffset(1, 56, breakGap: 10), 0);
+      expect(TimetablePage.nodeTopOffset(6, 56, breakGap: 10), 5 * 56 + 10);
+      expect(TimetablePage.nodeTopOffset(10, 56, breakGap: 10), 9 * 56 + 20);
+      expect(TimetablePage.nodeSpanHeight(5, 6, 56, breakGap: 10), 2 * 56 + 10);
+    });
+
+    testWidgets('TimetablePage renders without overflow at 320dp narrow width', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 740);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final HotCache cache = HotCache.inMemory();
+      final AhpuAuthEngine auth = AhpuAuthEngine(vault: SecureVault.inMemory());
+      final TimetableController ctrl = TimetableController(
+        auth: auth,
+        cache: cache,
+      );
+      await ctrl.addManualCourse(
+        const CourseItem(
+          id: 'c_narrow',
+          name: '机器人学基础与机电控制技术',
+          isManual: true,
+          slots: <CourseSlot>[
+            CourseSlot(
+              dayOfWeek: 2,
+              startNode: 3,
+              endNode: 5,
+              weeks: <int>[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+              room: 'X512(国际工程师学院)',
+              teacher: '王老师',
+            ),
+          ],
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(home: TimetablePage(controller: ctrl)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('X512'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('SecondClass records parsing & pagination', () {
+    test('parses real getPersonQdJl fields (CYRXM/CYSJ/QTSJ/CYR/qdcs)', () {
+      final SecondClassRecordsPage page =
+          SecondClassController.parseSignInRecords(<String, dynamic>{
+            'qdcs': 2,
+            'qddata': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'CYRXM': '测试同学',
+                'CYSJ': '2026-12-01 18:05:04',
+                'QTSJ': '2026-12-01 19:10:00',
+                'CYR': '202512340001',
+                'REMARK': '主会场',
+              },
+            ],
+          });
+      expect(page.mySignInCount, 2);
+      expect(page.hasMore, isFalse);
+      expect(page.records, hasLength(1));
+      expect(page.records.first.title, '测试同学');
+      expect(page.records.first.studentIdMasked, '2025****001');
+      expect(page.records.first.subtitle, contains('18:05:04'));
+      expect(page.records.first.subtitle, contains('19:10:00'));
+      expect(page.records.first.extraMeta, '主会场');
+    });
+
+    test('sets hasMore true when enrol page hits server page size', () {
+      final List<Map<String, dynamic>> fullPage = List<Map<String, dynamic>>.generate(
+        20,
+        (int i) => <String, dynamic>{
+          'VALUE': '同学$i',
+          'SPZT': '同意',
+          'INLINEDESC': null,
+        },
+      );
+      final SecondClassRecordsPage page =
+          SecondClassController.parseEnrolRecords(fullPage, pageSize: 20);
+      expect(page.records, hasLength(20));
+      expect(page.hasMore, isTrue);
+      expect(page.records.first.title, '同学0');
+      expect(page.records.first.badge, '同意');
     });
   });
 }

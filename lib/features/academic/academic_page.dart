@@ -95,18 +95,17 @@ class _AcademicPageState extends State<AcademicPage> {
                     ),
                   )
                 else ...<Widget>[
-                  // 总绩点 / 分学期切换胶囊条
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
+                  // 总绩点 / 分学期切换胶囊条（右侧柔和渐隐）
+                  PrismFadeEdgeScroll(
                     child: Row(
                       children: <Widget>[
                         PrismStatusChip(
                           label: '总绩点',
                           backgroundColor: _selectedScope == 'all'
-                              ? p.accentContainer
+                              ? p.accent
                               : p.surfaceCard,
                           foregroundColor: _selectedScope == 'all'
-                              ? p.onAccentContainer
+                              ? p.onAccent
                               : p.textSecondary,
                           onTap: () => setState(() => _selectedScope = 'all'),
                         ),
@@ -115,10 +114,10 @@ class _AcademicPageState extends State<AcademicPage> {
                           PrismStatusChip(
                             label: t.term,
                             backgroundColor: _selectedScope == t.term
-                                ? p.accentContainer
+                                ? p.accent
                                 : p.surfaceCard,
                             foregroundColor: _selectedScope == t.term
-                                ? p.onAccentContainer
+                                ? p.onAccent
                                 : p.textSecondary,
                             onTap: () =>
                                 setState(() => _selectedScope = t.term),
@@ -307,8 +306,7 @@ class _ScoresPageState extends State<ScoresPage> {
                   )
                 else ...<Widget>[
                   if (terms.isNotEmpty) ...<Widget>[
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
+                    PrismFadeEdgeScroll(
                       child: Row(
                         children: <Widget>[
                           for (int i = 0; i < terms.length; i++) ...<Widget>[
@@ -316,10 +314,10 @@ class _ScoresPageState extends State<ScoresPage> {
                             PrismStatusChip(
                               label: terms[i],
                               backgroundColor: terms[i] == activeTerm
-                                  ? p.accentContainer
+                                  ? p.accent
                                   : p.surfaceCard,
                               foregroundColor: terms[i] == activeTerm
-                                  ? p.onAccentContainer
+                                  ? p.onAccent
                                   : p.textSecondary,
                               onTap: () =>
                                   setState(() => _selectedTerm = terms[i]),

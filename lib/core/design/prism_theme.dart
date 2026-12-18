@@ -235,6 +235,51 @@ abstract final class PrismTheme {
         surfaceTintColor: Colors.transparent,
         shape: PrismShape.sheetTop(),
       ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: p.surfaceCard,
+        surfaceTintColor: Colors.transparent,
+        elevation: 6,
+        shadowColor: p.shadowColor,
+        shape: PrismShape.rounded(22),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: p.surfaceBlock,
+        floatingLabelBehavior: FloatingLabelBehavior.never,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 14,
+        ),
+        hintStyle: PrismTypography.body.copyWith(color: p.textTertiary),
+        labelStyle: PrismTypography.subheadline.copyWith(
+          color: p.textSecondary,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(PrismRadius.md),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(PrismRadius.md),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(PrismRadius.md),
+          borderSide: BorderSide(color: p.accent, width: 1.4),
+        ),
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith<Color>(
+          (Set<WidgetState> states) => states.contains(WidgetState.selected)
+              ? Colors.white
+              : (p.isDark ? const Color(0xFFB4BDCB) : Colors.white),
+        ),
+        trackColor: WidgetStateProperty.resolveWith<Color>(
+          (Set<WidgetState> states) => states.contains(WidgetState.selected)
+              ? p.accent
+              : p.surfaceInset,
+        ),
+        trackOutlineColor: WidgetStateProperty.all<Color>(Colors.transparent),
+      ),
       extensions: <ThemeExtension<dynamic>>[p],
     );
   }

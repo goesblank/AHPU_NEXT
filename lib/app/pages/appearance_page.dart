@@ -73,12 +73,13 @@ class _AppearancePageState extends State<AppearancePage> {
                   children: <Widget>[
                     Text(
                       '明暗模式',
-                      style: PrismTypography.headline.copyWith(
-                        color: p.textPrimary,
+                      style: PrismTypography.subheadline.copyWith(
+                        color: p.textSecondary,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                     const SizedBox(height: PrismSpacing.sm),
-                    PrismSegmentedControl<ThemeMode>(
+                    PrismMorphingSegmentedControl<ThemeMode>(
                       selected: cfg.themeMode,
                       onChanged: widget.themeController.setThemeMode,
                       items: const <PrismSegmentItem<ThemeMode>>[
@@ -99,12 +100,13 @@ class _AppearancePageState extends State<AppearancePage> {
                     const SizedBox(height: PrismSpacing.lg),
                     Text(
                       '色彩渲染风格',
-                      style: PrismTypography.headline.copyWith(
-                        color: p.textPrimary,
+                      style: PrismTypography.subheadline.copyWith(
+                        color: p.textSecondary,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                     const SizedBox(height: PrismSpacing.sm),
-                    PrismSegmentedControl<PrismColorStyle>(
+                    PrismMorphingSegmentedControl<PrismColorStyle>(
                       selected: cfg.colorStyle,
                       onChanged: widget.themeController.setColorStyle,
                       items: PrismColorStyle.values
@@ -118,65 +120,66 @@ class _AppearancePageState extends State<AppearancePage> {
                           .toList(growable: false),
                     ),
                     const SizedBox(height: PrismSpacing.lg),
-                    Text(
-                      '主题种子色',
-                      style: PrismTypography.headline.copyWith(
-                        color: p.textPrimary,
-                      ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: <Widget>[
+                        Text(
+                          '主题种子色',
+                          style: PrismTypography.subheadline.copyWith(
+                            color: p.textSecondary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          cfg.seedPreset.label,
+                          style: PrismTypography.caption1.copyWith(
+                            color: p.accent,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: PrismSpacing.sm),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
+                    // FlClash 标杆 6 列整齐圆形色板（外环 + 间隙 + 实心圆 + 白勾）
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: PrismSeedPreset.values.map((
                         PrismSeedPreset preset,
                       ) {
                         final bool selected = preset == cfg.seedPreset;
-                        return PrismPressSurface(
-                          radius: PrismRadius.md,
-                          onTap: () =>
-                              widget.themeController.setSeedPreset(preset),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 10,
-                            ),
-                            decoration: ShapeDecoration(
-                              color: selected
-                                  ? p.accentContainer
-                                  : p.surfaceBlock,
-                              shape: PrismShape.rounded(
-                                PrismRadius.md,
-                                side: BorderSide(
-                                  color: selected ? p.accent : p.hairline,
-                                  width: selected ? 1.5 : 1.0,
+                        return Tooltip(
+                          message: preset.label,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () =>
+                                widget.themeController.setSeedPreset(preset),
+                            child: AnimatedContainer(
+                              duration: PrismDurations.fast,
+                              width: 44,
+                              height: 44,
+                              padding: const EdgeInsets.all(3),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: selected
+                                      ? preset.seedColor
+                                      : Colors.transparent,
+                                  width: 2.2,
                                 ),
                               ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                Container(
-                                  width: 14,
-                                  height: 14,
-                                  decoration: BoxDecoration(
-                                    color: preset.seedColor,
-                                    shape: BoxShape.circle,
-                                  ),
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: preset.seedColor,
+                                  shape: BoxShape.circle,
                                 ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  preset.label,
-                                  style: PrismTypography.footnote.copyWith(
-                                    color: selected
-                                        ? p.onAccentContainer
-                                        : p.textPrimary,
-                                    fontWeight: selected
-                                        ? FontWeight.w600
-                                        : FontWeight.w500,
-                                  ),
-                                ),
-                              ],
+                                child: selected
+                                    ? const Icon(
+                                        Icons.check_rounded,
+                                        size: 18,
+                                        color: Colors.white,
+                                      )
+                                    : null,
+                              ),
                             ),
                           ),
                         );
@@ -192,14 +195,13 @@ class _AppearancePageState extends State<AppearancePage> {
                   PrismListTile(
                     title: '悬浮胶囊导航坞',
                     subtitle: cfg.useFloatingDock
-                        ? '已开启悬浮弹簧导航坞（FlClash 风格）'
+                        ? '已开启 FlClash 风格悬浮胶囊底栏'
                         : '当前使用经典贴底导航栏',
-                    leadingIcon: Icons.dock_rounded,
-                    leadingTint: p.accent,
+                    leadingIcon: Icons.dock_outlined,
+                    minimalIcon: true,
                     showChevron: false,
                     trailing: Switch.adaptive(
                       value: cfg.useFloatingDock,
-                      activeTrackColor: p.accent,
                       onChanged: widget.themeController.setUseFloatingDock,
                     ),
                   ),

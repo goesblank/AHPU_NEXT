@@ -78,11 +78,13 @@ GoRouter buildAppRouter({
                     electricityController: electricityController,
                     timetableController: timetableController,
                     bulletinController: bulletinController,
+                    authEngine: authEngine,
                     useFloatingDock: dock,
                   ),
                   StudyTab(
                     academicController: academicController,
                     secondClassController: secondClassController,
+                    authEngine: authEngine,
                     useFloatingDock: dock,
                   ),
                   ProfileTab(

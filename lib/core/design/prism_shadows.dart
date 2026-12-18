@@ -31,26 +31,35 @@ class PrismShadowLayer {
 
 /// 预设阴影层级。
 abstract final class PrismShadows {
-  /// 常规卡片柔影（深色模式采用极浅轮廓，避免脏黑）。
+  /// 常规卡片柔影（对齐 FlClash：浅色极轻弥散影，深色依靠纯粹明度阶梯零黑影）。
   static List<PrismShadowLayer> card(PrismPalette p) {
+    if (p.isDark) {
+      return const <PrismShadowLayer>[];
+    }
+    return <PrismShadowLayer>[
+      PrismShadowLayer(
+        offset: const Offset(0, 4),
+        cssBlur: 18,
+        color: p.shadowColor.withValues(alpha: 0.045),
+      ),
+    ];
+  }
+
+  /// 悬浮圆钮与双联胶囊轻盈柔影。
+  static List<PrismShadowLayer> floatingButton(PrismPalette p) {
     if (p.isDark) {
       return <PrismShadowLayer>[
         PrismShadowLayer(
-          offset: const Offset(0, 6),
-          cssBlur: 18,
-          color: Colors.black.withValues(alpha: 0.28),
+          offset: const Offset(0, 4),
+          cssBlur: 16,
+          color: Colors.black.withValues(alpha: 0.30),
         ),
       ];
     }
     return <PrismShadowLayer>[
       PrismShadowLayer(
-        offset: const Offset(0, 2),
-        cssBlur: 6,
-        color: p.shadowColor.withValues(alpha: 0.05),
-      ),
-      PrismShadowLayer(
-        offset: const Offset(0, 10),
-        cssBlur: 24,
+        offset: const Offset(0, 4),
+        cssBlur: 16,
         color: p.shadowColor.withValues(alpha: 0.08),
       ),
     ];
@@ -61,22 +70,17 @@ abstract final class PrismShadows {
     if (p.isDark) {
       return <PrismShadowLayer>[
         PrismShadowLayer(
-          offset: const Offset(0, 10),
-          cssBlur: 28,
-          color: Colors.black.withValues(alpha: 0.45),
+          offset: const Offset(0, 8),
+          cssBlur: 24,
+          color: Colors.black.withValues(alpha: 0.38),
         ),
       ];
     }
     return <PrismShadowLayer>[
       PrismShadowLayer(
-        offset: const Offset(0, 8),
-        cssBlur: 26,
-        color: p.shadowColor.withValues(alpha: 0.12),
-      ),
-      PrismShadowLayer(
-        offset: const Offset(0, 2),
-        cssBlur: 8,
-        color: p.shadowColor.withValues(alpha: 0.06),
+        offset: const Offset(0, 6),
+        cssBlur: 22,
+        color: p.shadowColor.withValues(alpha: 0.09),
       ),
     ];
   }

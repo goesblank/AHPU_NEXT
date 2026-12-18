@@ -74,6 +74,7 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
     required this.surfaceBlock,
     required this.surfaceInset,
     required this.floatingDock,
+    required this.dockIndicator,
     required this.textPrimary,
     required this.textSecondary,
     required this.textTertiary,
@@ -108,6 +109,7 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
   final Color surfaceBlock;
   final Color surfaceInset;
   final Color floatingDock;
+  final Color dockIndicator;
 
   final Color textPrimary;
   final Color textSecondary;
@@ -202,25 +204,26 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
       PrismColorStyle.soft => 0.72,
     };
     final double tintStrength = switch (colorStyle) {
-      PrismColorStyle.vivid => 0.025,
-      PrismColorStyle.tinted => 0.065,
-      PrismColorStyle.soft => 0.035,
+      PrismColorStyle.vivid => 0.016,
+      PrismColorStyle.tinted => 0.042,
+      PrismColorStyle.soft => 0.022,
     };
+    final double darkTintStrength = tintStrength * 0.42;
 
     final double accentSat = (seedHsl.saturation * accentSatScale).clamp(
       0.16,
       0.96,
     );
 
-    // 四级表面色阶：浅色突出白纸卡片，深色严格逐级抬升
+    // 四级表面色阶（对齐 FlClash 无边框阶梯：浅色冷灰画布→纯白主卡→微灰子卡；深色炭黑严格递增）
     final Color pageBase =
-        dark ? const Color(0xFF0E1015) : const Color(0xFFF1F3F7);
+        dark ? const Color(0xFF0E1013) : const Color(0xFFF2F3F7);
     final Color cardBase =
-        dark ? const Color(0xFF171B23) : const Color(0xFFFFFFFF);
+        dark ? const Color(0xFF191B1F) : const Color(0xFFFFFFFF);
     final Color blockBase =
-        dark ? const Color(0xFF212632) : const Color(0xFFF3F5F9);
+        dark ? const Color(0xFF24262B) : const Color(0xFFF3F4F8);
     final Color insetBase =
-        dark ? const Color(0xFF2B3242) : const Color(0xFFE9EDF4);
+        dark ? const Color(0xFF2E323A) : const Color(0xFFEAECEF);
 
     final Color tintColor = HSLColor.fromAHSL(
       1,
@@ -229,26 +232,35 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
       dark ? 0.56 : 0.46,
     ).toColor();
 
-    final Color surfacePage = Color.lerp(pageBase, tintColor, tintStrength)!;
+    final Color surfacePage = Color.lerp(
+      pageBase,
+      tintColor,
+      dark ? darkTintStrength * 0.5 : tintStrength,
+    )!;
     final Color surfaceCard = Color.lerp(
       cardBase,
       tintColor,
-      dark ? tintStrength * 1.15 : tintStrength * 0.18,
+      dark ? darkTintStrength * 0.7 : tintStrength * 0.08,
     )!;
     final Color surfaceBlock = Color.lerp(
       blockBase,
       tintColor,
-      dark ? tintStrength * 1.35 : tintStrength * 0.95,
+      dark ? darkTintStrength * 0.85 : tintStrength * 0.75,
     )!;
     final Color surfaceInset = Color.lerp(
       insetBase,
       tintColor,
-      dark ? tintStrength * 1.45 : tintStrength * 1.15,
+      dark ? darkTintStrength : tintStrength * 0.95,
     )!;
     final Color floatingDock = Color.lerp(
-      dark ? const Color(0xFF1B202B) : const Color(0xFFFCFDFF),
+      dark ? const Color(0xFF1E2025) : const Color(0xFFFFFFFF),
       tintColor,
-      dark ? tintStrength * 1.2 : tintStrength * 0.3,
+      dark ? darkTintStrength * 0.6 : tintStrength * 0.12,
+    )!;
+    final Color dockIndicator = Color.lerp(
+      dark ? const Color(0xFF2E323A) : const Color(0xFFEEF0F4),
+      tintColor,
+      dark ? darkTintStrength * 0.9 : tintStrength * 0.55,
     )!;
 
     // 主强调色：自动调光以确保作为文字或实心按钮底色时均清晰可读
@@ -350,15 +362,16 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
       surfaceBlock: surfaceBlock,
       surfaceInset: surfaceInset,
       floatingDock: floatingDock,
+      dockIndicator: dockIndicator,
       textPrimary: textPrimary,
       textSecondary: textSecondary,
       textTertiary: textTertiary,
       hairline: dark
-          ? Colors.white.withValues(alpha: 0.08)
-          : Colors.black.withValues(alpha: 0.06),
+          ? Colors.white.withValues(alpha: 0.06)
+          : Colors.black.withValues(alpha: 0.05),
       divider: dark
           ? Colors.white.withValues(alpha: 0.07)
-          : Colors.black.withValues(alpha: 0.07),
+          : Colors.black.withValues(alpha: 0.06),
       shadowColor: dark
           ? Colors.black.withValues(alpha: 0.42)
           : const Color(0xFF0E172A).withValues(alpha: 0.08),
@@ -391,6 +404,7 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
     Color? surfaceBlock,
     Color? surfaceInset,
     Color? floatingDock,
+    Color? dockIndicator,
     Color? textPrimary,
     Color? textSecondary,
     Color? textTertiary,
@@ -423,6 +437,7 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
       surfaceBlock: surfaceBlock ?? this.surfaceBlock,
       surfaceInset: surfaceInset ?? this.surfaceInset,
       floatingDock: floatingDock ?? this.floatingDock,
+      dockIndicator: dockIndicator ?? this.dockIndicator,
       textPrimary: textPrimary ?? this.textPrimary,
       textSecondary: textSecondary ?? this.textSecondary,
       textTertiary: textTertiary ?? this.textTertiary,
@@ -464,6 +479,7 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
       surfaceBlock: Color.lerp(surfaceBlock, other.surfaceBlock, t)!,
       surfaceInset: Color.lerp(surfaceInset, other.surfaceInset, t)!,
       floatingDock: Color.lerp(floatingDock, other.floatingDock, t)!,
+      dockIndicator: Color.lerp(dockIndicator, other.dockIndicator, t)!,
       textPrimary: Color.lerp(textPrimary, other.textPrimary, t)!,
       textSecondary: Color.lerp(textSecondary, other.textSecondary, t)!,
       textTertiary: Color.lerp(textTertiary, other.textTertiary, t)!,

@@ -57,17 +57,17 @@ class _ElectricityPageState extends State<ElectricityPage> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
+                  Text(
+                    '选择宿舍楼栋',
+                    style: PrismTypography.caption1.copyWith(
+                      color: p.textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
                   DropdownButtonFormField<ElecOption>(
                     initialValue: selectedBuilding,
-                    decoration: InputDecoration(
-                      labelText: '选择宿舍楼栋',
-                      filled: true,
-                      fillColor: p.surfaceBlock,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(PrismRadius.md),
-                        borderSide: BorderSide.none,
-                      ),
-                    ),
+                    decoration: const InputDecoration(hintText: '选择楼栋'),
                     items: AhpuDormCatalog.buildings
                         .map(
                           (ElecOption b) => DropdownMenuItem<ElecOption>(
@@ -83,17 +83,17 @@ class _ElectricityPageState extends State<ElectricityPage> {
                     },
                   ),
                   const SizedBox(height: PrismSpacing.sm),
+                  Text(
+                    '房间号',
+                    style: PrismTypography.caption1.copyWith(
+                      color: p.textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
                   TextField(
                     controller: roomCtrl,
-                    decoration: InputDecoration(
-                      labelText: '房间号（如 605）',
-                      filled: true,
-                      fillColor: p.surfaceBlock,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(PrismRadius.md),
-                        borderSide: BorderSide.none,
-                      ),
-                    ),
+                    decoration: const InputDecoration(hintText: '如 605'),
                   ),
                   const SizedBox(height: PrismSpacing.md),
                   FilledButton(
@@ -136,14 +136,11 @@ class _ElectricityPageState extends State<ElectricityPage> {
         title: const Text('宿舍电费'),
         actions: <Widget>[
           IconButton(
-            tooltip: '切换房间',
-            onPressed: _openRoomPicker,
-            icon: const Icon(Icons.meeting_room_outlined),
-          ),
-          IconButton(
-            tooltip: '一卡通电控授权',
-            onPressed: _openAuthWebView,
-            icon: const Icon(Icons.verified_user_outlined),
+            tooltip: '刷新余额',
+            onPressed: widget.controller.loading
+                ? null
+                : widget.controller.refresh,
+            icon: const Icon(Icons.refresh_rounded),
           ),
         ],
       ),
@@ -290,15 +287,20 @@ class _ElectricityPageState extends State<ElectricityPage> {
                         children: <Widget>[
                           Expanded(
                             child: Text(
-                              '余额变化趋势（元）',
+                              '余额趋势（元）',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: PrismTypography.headline.copyWith(
                                 color: p.textPrimary,
                               ),
                             ),
                           ),
+                          const SizedBox(width: 8),
                           SizedBox(
-                            width: 170,
-                            child: PrismSegmentedControl<ElecHistoryRange>(
+                            width: 156,
+                            child: PrismMorphingSegmentedControl<
+                              ElecHistoryRange
+                            >(
                               height: 34,
                               selected: _range,
                               onChanged: (ElecHistoryRange r) =>
@@ -316,6 +318,15 @@ class _ElectricityPageState extends State<ElectricityPage> {
                           ),
                         ],
                       ),
+                      if (points.length == 1) ...<Widget>[
+                        const SizedBox(height: 8),
+                        Text(
+                          '已记录 1 天数据，累积 2 天及以上将自动连成趋势曲线',
+                          style: PrismTypography.caption1.copyWith(
+                            color: p.textSecondary,
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: PrismSpacing.md),
                       SizedBox(
                         height: 200,
@@ -364,15 +375,27 @@ class _ElecLineChart extends StatelessWidget {
     final double maxVal = points
         .map((DailyElecPoint e) => e.balanceYuan)
         .reduce(math.max);
-    final double span = math.max(5.0, (maxVal - minVal) * 0.25);
+    final double rawSpan = math.max(8.0, (maxVal - minVal) * 1.4);
+    final double yInterval = rawSpan <= 12
+        ? 4.0
+        : (rawSpan <= 30 ? 10.0 : (rawSpan / 4).ceilToDouble());
+    final double chartMinY = math.max(
+      0.0,
+      ((minVal - yInterval * 0.6) / yInterval).floor() * yInterval,
+    );
+    final double chartMaxY = math.max(
+      chartMinY + yInterval * 2,
+      ((maxVal + yInterval * 0.6) / yInterval).ceil() * yInterval,
+    );
 
     return LineChart(
       LineChartData(
-        minY: math.max(0.0, minVal - span),
-        maxY: maxVal + span,
+        minY: chartMinY,
+        maxY: chartMaxY,
         gridData: FlGridData(
           show: true,
           drawVerticalLine: false,
+          horizontalInterval: yInterval,
           getDrawingHorizontalLine: (_) =>
               FlLine(color: p.divider, strokeWidth: 1),
         ),
@@ -387,11 +410,28 @@ class _ElecLineChart extends StatelessWidget {
           leftTitles: AxisTitles(
             sideTitles: SideTitles(
               showTitles: true,
-              reservedSize: 42,
-              getTitlesWidget: (double v, _) => Text(
-                v.toStringAsFixed(0),
-                style: PrismTypography.caption2.copyWith(color: p.textTertiary),
-              ),
+              reservedSize: 40,
+              interval: yInterval,
+              getTitlesWidget: (double v, TitleMeta meta) {
+                if ((v - meta.max).abs() > 0.01 &&
+                    (meta.max - v).abs() < yInterval * 0.35) {
+                  return const SizedBox.shrink();
+                }
+                if ((v - meta.min).abs() > 0.01 &&
+                    (v - meta.min).abs() < yInterval * 0.35) {
+                  return const SizedBox.shrink();
+                }
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: Text(
+                    v.toStringAsFixed(0),
+                    textAlign: TextAlign.right,
+                    style: PrismTypography.caption2.copyWith(
+                      color: p.textTertiary,
+                    ),
+                  ),
+                );
+              },
             ),
           ),
           bottomTitles: AxisTitles(

@@ -18,17 +18,17 @@ enum PrismSurfaceLevel {
   inset,
 }
 
-/// Prism 连续超椭圆圆角规范。
+/// Prism 连续超椭圆圆角规范（严格遵循外 26 − 内距 10 = 内 16 同心比例）。
 abstract final class PrismRadius {
-  static const double heroCard = 34;
-  static const double card = 30;
+  static const double heroCard = 28;
+  static const double card = 26;
   static const double sheet = 28;
-  static const double listGroup = 26;
-  static const double block = 20;
-  static const double md = 16;
+  static const double listGroup = 24;
+  static const double block = 16;
+  static const double md = 14;
   static const double badge = 14;
   static const double sm = 10;
-  static const double xs = 6;
+  static const double xs = 8;
   static const double full = 1000;
 }
 
@@ -43,9 +43,9 @@ abstract final class PrismSpacing {
   static const double xxl = 32;
 
   static const double pageHorizontal = 16;
-  static const double cardPadding = 20;
+  static const double cardPadding = 18;
   static const double blockPadding = 14;
-  static const double cardGap = 14;
+  static const double cardGap = 12;
 }
 
 /// Prism 连续超椭圆形状构造工具。

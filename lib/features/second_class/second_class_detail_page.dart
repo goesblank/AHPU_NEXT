@@ -824,14 +824,22 @@ class _SecondClassRecordsPage extends StatefulWidget {
 
 class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
   final TextEditingController _searchCtrl = TextEditingController();
+  late int _activeTab;
   bool _loading = true;
+  bool _loadingMore = false;
+  bool _hasMore = false;
+  int _page = 0;
+  int? _mySignInCount;
   List<SecondClassActivityRecord> _records = <SecondClassActivityRecord>[];
   String? _error;
+
+  static const List<String> _tabLabels = <String>['报名名单', '签到记录', '成绩公示'];
 
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    _activeTab = widget.tab.clamp(0, 2);
+    unawaited(_load(reset: true));
   }
 
   @override
@@ -840,133 +848,412 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
     super.dispose();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _load({required bool reset}) async {
+    if (reset) {
+      setState(() {
+        _loading = true;
+        _loadingMore = false;
+        _page = 0;
+        _error = null;
+      });
+    } else {
+      if (_loadingMore || !_hasMore) return;
+      setState(() => _loadingMore = true);
+    }
+    final int targetTab = _activeTab;
+    final int targetPage = reset ? 0 : _page + 1;
     try {
-      final List<SecondClassActivityRecord> list = await widget.controller
-          .fetchActivityRecords(
+      final SecondClassRecordsPage res = await widget.controller
+          .fetchActivityRecordsPage(
             acid: widget.activity.id,
             orgCode: widget.activity.orgCode,
-            tab: widget.tab,
-            query: _searchCtrl.text,
+            tab: targetTab,
+            page: targetPage,
+            query: targetTab == 1 ? '' : _searchCtrl.text,
           );
-      if (!mounted) return;
+      if (!mounted || targetTab != _activeTab) return;
       setState(() {
-        _records = list;
+        _records = reset
+            ? res.records
+            : <SecondClassActivityRecord>[..._records, ...res.records];
+        _page = targetPage;
+        _hasMore = res.hasMore;
+        if (res.mySignInCount != null) {
+          _mySignInCount = res.mySignInCount;
+        }
         _loading = false;
+        _loadingMore = false;
       });
-    } catch (e) {
-      if (!mounted) return;
+    } catch (_) {
+      if (!mounted || targetTab != _activeTab) return;
       setState(() {
         _loading = false;
-        _error = '加载${widget.title}失败，请稍后重试';
+        _loadingMore = false;
+        if (reset) {
+          _error = '加载${_tabLabels[targetTab]}失败，请稍后重试';
+        }
       });
     }
+  }
+
+  void _switchTab(int next) {
+    if (next == _activeTab) return;
+    setState(() {
+      _activeTab = next;
+      _records = <SecondClassActivityRecord>[];
+      _hasMore = false;
+      _error = null;
+    });
+    unawaited(_load(reset: true));
   }
 
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
+    final String activeTitle = _tabLabels[_activeTab];
+    final String summaryLeftLabel = switch (_activeTab) {
+      0 => '活动总报名',
+      1 => '本人累计签到',
+      _ => '学时公示',
+    };
+    final String summaryLeftValue = switch (_activeTab) {
+      0 => '${widget.activity.enrolCount} 人',
+      1 => '${_mySignInCount ?? 0} 次',
+      _ => '${_records.length} 条',
+    };
+    final String summaryRightLabel = _activeTab == 0 ? '已加载记录' : '当前已加载';
+    final String summaryRightValue = _activeTab == 0 && widget.activity.enrolCount > 0
+        ? '${_records.length} / ${widget.activity.enrolCount}'
+        : '${_records.length} 条';
+
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.title),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              '课程记录',
+              style: PrismTypography.title3.copyWith(color: p.textPrimary),
+            ),
+            Text(
+              widget.activity.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: PrismTypography.caption2.copyWith(color: p.textSecondary),
+            ),
+          ],
+        ),
         actions: <Widget>[
-          IconButton(
-            onPressed: _loading ? null : _load,
-            icon: const Icon(Icons.refresh_rounded),
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: PrismFloatingIconButton(
+              icon: Icons.refresh_rounded,
+              tooltip: '刷新$activeTitle',
+              size: 38,
+              iconSize: 18,
+              loading: _loading,
+              onTap: () => _load(reset: true),
+            ),
           ),
         ],
       ),
       body: Column(
         children: <Widget>[
-          if (widget.tab != 1)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              child: TextField(
-                controller: _searchCtrl,
-                textInputAction: TextInputAction.search,
-                onSubmitted: (_) => _load(),
-                decoration: InputDecoration(
-                  hintText: '搜索姓名或学号',
-                  prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                  suffixIcon: IconButton(
-                    onPressed: _load,
-                    icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-                  ),
-                  filled: true,
-                  fillColor: p.surfaceCard,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(PrismRadius.md),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
-              ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+            child: PrismMorphingSegmentedControl<int>(
+              height: 38,
+              selected: _activeTab,
+              unselectedColor: p.surfaceCard,
+              onChanged: _switchTab,
+              items: const <PrismSegmentItem<int>>[
+                PrismSegmentItem<int>(value: 0, label: '报名名单'),
+                PrismSegmentItem<int>(value: 1, label: '签到记录'),
+                PrismSegmentItem<int>(value: 2, label: '成绩公示'),
+              ],
             ),
+          ),
           Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null
-                ? Center(child: Text(_error!))
-                : _records.isEmpty
-                ? Center(
-                    child: Text(
-                      '暂无${widget.title}',
-                      style: PrismTypography.footnote.copyWith(
-                        color: p.textSecondary,
-                      ),
-                    ),
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                    itemCount: _records.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 8),
-                    itemBuilder: (_, int i) {
-                      final SecondClassActivityRecord r = _records[i];
-                      return PrismCard(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 12,
-                        ),
-                        child: Row(
+            child: RefreshIndicator(
+              color: p.accent,
+              onRefresh: () => _load(reset: true),
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+                children: <Widget>[
+                  // 顶部双列微凹汇总卡 + 可选搜索框
+                  PrismCard(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      children: <Widget>[
+                        Row(
                           children: <Widget>[
                             Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  Text(
-                                    r.title,
-                                    style: PrismTypography.subheadline.copyWith(
-                                      color: p.textPrimary,
-                                    ),
-                                  ),
-                                  if (r.subtitle.isNotEmpty)
+                              child: PrismBlock(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
                                     Text(
-                                      r.subtitle,
-                                      style: PrismTypography.caption1.copyWith(
+                                      summaryLeftLabel,
+                                      style: PrismTypography.caption2.copyWith(
                                         color: p.textSecondary,
                                       ),
                                     ),
-                                ],
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      summaryLeftValue,
+                                      style: PrismTypography.metric(
+                                        18,
+                                        color: p.accent,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
-                            if (r.badge.isNotEmpty)
-                              PrismStatusChip(
-                                label: r.badge,
-                                backgroundColor: r.badge.contains('同意')
-                                    ? p.successContainer
-                                    : p.accentContainer,
-                                foregroundColor: r.badge.contains('同意')
-                                    ? p.onSuccessContainer
-                                    : p.onAccentContainer,
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: PrismBlock(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Text(
+                                      summaryRightLabel,
+                                      style: PrismTypography.caption2.copyWith(
+                                        color: p.textSecondary,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      summaryRightValue,
+                                      style: PrismTypography.metric(
+                                        18,
+                                        color: p.textPrimary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
+                            ),
                           ],
                         ),
-                      );
-                    },
+                        if (_activeTab != 1) ...<Widget>[
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: _searchCtrl,
+                            textInputAction: TextInputAction.search,
+                            onSubmitted: (_) => _load(reset: true),
+                            decoration: InputDecoration(
+                              hintText: '搜索姓名或学号',
+                              prefixIcon: const Icon(
+                                Icons.search_rounded,
+                                size: 20,
+                              ),
+                              suffixIcon: IconButton(
+                                onPressed: () => _load(reset: true),
+                                icon: const Icon(
+                                  Icons.arrow_forward_rounded,
+                                  size: 18,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
+                  const SizedBox(height: 12),
+
+                  if (_loading)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 48),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  else if (_error != null)
+                    PrismCard(
+                      child: Column(
+                        children: <Widget>[
+                          Text(
+                            _error!,
+                            style: PrismTypography.footnote.copyWith(
+                              color: p.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          OutlinedButton(
+                            onPressed: () => _load(reset: true),
+                            child: const Text('重新加载'),
+                          ),
+                        ],
+                      ),
+                    )
+                  else if (_records.isEmpty)
+                    PrismCard(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 28),
+                        child: Center(
+                          child: Text(
+                            '暂无$activeTitle',
+                            style: PrismTypography.footnote.copyWith(
+                              color: p.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    )
+                  else ...<Widget>[
+                    // FlClash 风格单一大圆角分组白卡（告别浮空大胶囊堆叠）
+                    PrismListGroup(
+                      children: _records.map((SecondClassActivityRecord r) {
+                        final String initial = r.title.isNotEmpty
+                            ? r.title.substring(0, 1)
+                            : '记';
+                        final bool isPositive =
+                            r.badge.contains('同意') ||
+                            r.badge.contains('已签到') ||
+                            r.badge.contains('学时');
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              Container(
+                                width: 38,
+                                height: 38,
+                                decoration: BoxDecoration(
+                                  color: p.accentContainer,
+                                  shape: BoxShape.circle,
+                                ),
+                                alignment: Alignment.center,
+                                child: Text(
+                                  initial,
+                                  style: PrismTypography.subheadline.copyWith(
+                                    color: p.onAccentContainer,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Row(
+                                      children: <Widget>[
+                                        Flexible(
+                                          child: Text(
+                                            r.title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: PrismTypography.subheadline
+                                                .copyWith(
+                                                  color: p.textPrimary,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                          ),
+                                        ),
+                                        if (r
+                                            .studentIdMasked
+                                            .isNotEmpty) ...<Widget>[
+                                          const SizedBox(width: 6),
+                                          Text(
+                                            r.studentIdMasked,
+                                            style: PrismTypography.caption2
+                                                .copyWith(
+                                                  color: p.textTertiary,
+                                                ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                    if (r.subtitle.isNotEmpty) ...<Widget>[
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        r.subtitle,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: PrismTypography.caption1
+                                            .copyWith(color: p.textSecondary),
+                                      ),
+                                    ],
+                                    if (r.extraMeta.isNotEmpty) ...<Widget>[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        r.extraMeta,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: PrismTypography.caption2
+                                            .copyWith(color: p.textTertiary),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              if (r.badge.isNotEmpty) ...<Widget>[
+                                const SizedBox(width: 8),
+                                PrismStatusChip(
+                                  label: r.badge,
+                                  backgroundColor: isPositive
+                                      ? p.successContainer
+                                      : p.accentContainer,
+                                  foregroundColor: isPositive
+                                      ? p.onSuccessContainer
+                                      : p.onAccentContainer,
+                                ),
+                              ],
+                            ],
+                          ),
+                        );
+                      }).toList(growable: false),
+                    ),
+                    if (_hasMore) ...<Widget>[
+                      const SizedBox(height: 14),
+                      Center(
+                        child: OutlinedButton.icon(
+                          onPressed: _loadingMore
+                              ? null
+                              : () => _load(reset: false),
+                          icon: _loadingMore
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.expand_more_rounded, size: 18),
+                          label: Text(
+                            _loadingMore
+                                ? '正在加载下一页…'
+                                : '加载更多记录（已加载 ${_records.length} 条）',
+                          ),
+                        ),
+                      ),
+                    ] else if (_records.length >= 20) ...<Widget>[
+                      const SizedBox(height: 12),
+                      Center(
+                        child: Text(
+                          '已加载全部 ${_records.length} 条$activeTitle',
+                          style: PrismTypography.caption2.copyWith(
+                            color: p.textTertiary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ],
+              ),
+            ),
           ),
         ],
       ),

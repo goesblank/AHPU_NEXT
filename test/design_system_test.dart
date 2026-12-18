@@ -154,5 +154,23 @@ void main() {
       expect(controller.config.seedPreset, PrismSeedPreset.amberGlow);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('PrismCard hosts ListTile without Material ancestor errors', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: PrismTheme.build(brightness: Brightness.light),
+          home: const Scaffold(
+            body: PrismCard(
+              child: ListTile(title: Text('测试列表项')),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('测试列表项'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

@@ -744,87 +744,231 @@ class SecondClassController extends ChangeNotifier {
     return status == 1 ? '已同意该审批' : '已退回该审批';
   }
 
-  /// 查询课程记录（`tab`: `0` 报名名单[支持关键字]、`1` 签到记录、`2` 成绩公示）。
-  Future<List<SecondClassActivityRecord>> fetchActivityRecords({
+  /// 脱敏展示学号（保留前 4 位与后 3 位）。
+  static String maskStudentId(String raw) {
+    final String s = raw.trim();
+    if (s.length <= 6) return s;
+    return '${s.substring(0, 4)}****${s.substring(s.length - 3)}';
+  }
+
+  /// 纯函数解析活动报名记录（`POST /acinfoService/getActivityEnrol`）。
+  static SecondClassRecordsPage parseEnrolRecords(
+    Object? raw, {
+    int pageSize = 20,
+  }) {
+    if (raw is! List) return const SecondClassRecordsPage();
+    final List<SecondClassActivityRecord> items = raw
+        .whereType<Map<dynamic, dynamic>>()
+        .map((Map<dynamic, dynamic> m) {
+          final String name =
+              '${m['VALUE'] ?? m['value'] ?? m['XM'] ?? m['xm'] ?? m['NAME'] ?? ''}'
+                  .trim();
+          final String descRaw =
+              '${m['INLINEDESC'] ?? m['BJ'] ?? m['bj'] ?? m['XY'] ?? m['BMSJ'] ?? ''}'
+                  .trim();
+          final String desc = descRaw == 'null' ? '' : descRaw;
+          final String sid =
+              '${m['XH'] ?? m['xh'] ?? m['USERID'] ?? m['CYR'] ?? ''}'.trim();
+          final String badge =
+              '${m['SPZT'] ?? m['spzt'] ?? m['SPZTMC'] ?? m['spztmc'] ?? '已报名'}'
+                  .trim();
+          return SecondClassActivityRecord(
+            title: name.isEmpty ? '学生' : name,
+            subtitle: desc,
+            studentIdMasked: sid == 'null' ? '' : maskStudentId(sid),
+            badge: badge == 'null' ? '已报名' : badge,
+          );
+        })
+        .where((SecondClassActivityRecord r) => r.title.isNotEmpty)
+        .toList(growable: false);
+    return SecondClassRecordsPage(
+      records: items,
+      hasMore: items.length >= pageSize,
+    );
+  }
+
+  /// 纯函数解析活动签到记录（`POST /acinfoService/getPersonQdJl`）。
+  ///
+  /// 服务端真实返回：`{"qdcs":1,"qddata":[{"CYRXM":"姓名","CYSJ":"签到时间","QTSJ":"签退时间","CYR":"学号","REMARK":null}]}`。
+  static SecondClassRecordsPage parseSignInRecords(
+    Object? raw, {
+    int pageSize = 20,
+  }) {
+    int? myCount;
+    Object? list = raw;
+    if (raw is Map) {
+      myCount = int.tryParse('${raw['qdcs'] ?? raw['QDCS'] ?? ''}');
+      list = raw['qddata'] ?? raw['QDDATA'];
+    }
+    if (list is! List) {
+      return SecondClassRecordsPage(mySignInCount: myCount);
+    }
+    final List<SecondClassActivityRecord> items = list
+        .whereType<Map<dynamic, dynamic>>()
+        .map((Map<dynamic, dynamic> m) {
+          final String name =
+              '${m['CYRXM'] ?? m['cyrxm'] ?? m['XM'] ?? m['xm'] ?? m['VALUE'] ?? ''}'
+                  .trim();
+          final String signIn =
+              '${m['CYSJ'] ?? m['cysj'] ?? m['QDSJ'] ?? m['qdsj'] ?? m['TIME'] ?? ''}'
+                  .replaceAll('null', '')
+                  .trim();
+          final String signOut = '${m['QTSJ'] ?? m['qtsj'] ?? ''}'
+              .replaceAll('null', '')
+              .trim();
+          final String sid = '${m['CYR'] ?? m['cyr'] ?? m['XH'] ?? ''}'
+              .replaceAll('null', '')
+              .trim();
+          final String remark = '${m['REMARK'] ?? m['remark'] ?? ''}'
+              .replaceAll('null', '')
+              .trim();
+          final String mode = '${m['QDFS'] ?? m['qdfs'] ?? ''}'
+              .replaceAll('null', '')
+              .trim();
+
+          String timeSummary = '';
+          if (signIn.isNotEmpty && signOut.isNotEmpty && signOut != signIn) {
+            final String shortOut = signOut.length > 11
+                ? signOut.substring(11)
+                : signOut;
+            timeSummary = '签到 $signIn · 签退 $shortOut';
+          } else if (signIn.isNotEmpty) {
+            timeSummary = '签到 $signIn';
+          } else if (signOut.isNotEmpty) {
+            timeSummary = '签退 $signOut';
+          }
+
+          return SecondClassActivityRecord(
+            title: name.isEmpty ? '签到成员' : name,
+            subtitle: timeSummary,
+            studentIdMasked: maskStudentId(sid),
+            extraMeta: remark,
+            badge: mode.isEmpty ? '已签到' : mode,
+          );
+        })
+        .where(
+          (SecondClassActivityRecord r) =>
+              r.title.isNotEmpty || r.subtitle.isNotEmpty,
+        )
+        .toList(growable: false);
+    return SecondClassRecordsPage(
+      records: items,
+      hasMore: items.length >= pageSize,
+      mySignInCount: myCount,
+    );
+  }
+
+  /// 纯函数解析活动成绩公示（`POST /acinfoService/getAcCj`）。
+  static SecondClassRecordsPage parseGradeRecords(
+    Object? raw, {
+    int pageSize = 20,
+  }) {
+    if (raw is! List) return const SecondClassRecordsPage();
+    final List<SecondClassActivityRecord> items = raw
+        .whereType<Map<dynamic, dynamic>>()
+        .map((Map<dynamic, dynamic> m) {
+          final String name =
+              '${m['XM'] ?? m['xm'] ?? m['VALUE'] ?? '公示项'}'.trim();
+          final String award =
+              '${m['JX'] ?? m['jx'] ?? m['NAME'] ?? ''}'
+                  .replaceAll('null', '')
+                  .trim();
+          final double baseXs = double.tryParse('${m['XS'] ?? m['xs'] ?? ''}') ?? 0;
+          final double devXs =
+              double.tryParse('${m['FZXS'] ?? m['fzxs'] ?? ''}') ?? 0;
+          final String allXs = '${m['ALLXS'] ?? ''}'.replaceAll('null', '').trim();
+          String fmtNum(double v) =>
+              v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
+          String badge;
+          if (baseXs > 0 && devXs > 0) {
+            badge = '基础 ${fmtNum(baseXs)} + 发展 ${fmtNum(devXs)}';
+          } else if (baseXs > 0) {
+            badge = '${fmtNum(baseXs)} 学时';
+          } else if (devXs > 0) {
+            badge = '发展 ${fmtNum(devXs)} 学时';
+          } else if (allXs.isNotEmpty) {
+            badge = '$allXs 学时';
+          } else {
+            badge = '已公示';
+          }
+          return SecondClassActivityRecord(
+            title: name.isEmpty ? '公示项' : name,
+            subtitle: award,
+            badge: badge,
+          );
+        })
+        .toList(growable: false);
+    return SecondClassRecordsPage(
+      records: items,
+      hasMore: items.length >= pageSize,
+    );
+  }
+
+  /// 分页查询课程记录（`tab`: `0` 报名名单、`1` 签到记录、`2` 成绩公示；`page` 从 `0` 开始）。
+  Future<SecondClassRecordsPage> fetchActivityRecordsPage({
     required String acid,
     required String orgCode,
     required int tab,
+    int page = 0,
     String query = '',
   }) async {
+    const int pageSize = 20;
     if (tab == 0) {
       final Object? raw = await _send(
         path: '/acinfoService/getActivityEnrol',
         method: 'POST',
         data: <String, dynamic>{
           'hdbh': acid,
-          'pageIndex': '0',
-          'rows': '50',
+          'pageIndex': '$page',
+          'rows': '$pageSize',
           'xmxh': query.trim(),
         },
         userIdParam: 'userId',
       );
-      if (raw is! List) return const <SecondClassActivityRecord>[];
-      return raw
-          .whereType<Map<dynamic, dynamic>>()
-          .map(
-            (Map<dynamic, dynamic> m) => SecondClassActivityRecord(
-              // 真实返回结构：{"SPZT":"同意","VALUE":"姓名","INLINEDESC":null}
-              title:
-                  '${m['VALUE'] ?? m['value'] ?? m['XM'] ?? m['xm'] ?? m['NAME'] ?? '学生'}'
-                      .trim(),
-              subtitle:
-                  '${m['INLINEDESC'] ?? m['BJ'] ?? m['bj'] ?? m['XY'] ?? m['BMSJ'] ?? ''}'
-                      .replaceAll('null', '')
-                      .trim(),
-              badge:
-                  '${m['SPZT'] ?? m['spzt'] ?? m['SPZTMC'] ?? m['spztmc'] ?? '已报名'}'
-                      .trim(),
-            ),
-          )
-          .toList(growable: false);
+      return parseEnrolRecords(raw, pageSize: pageSize);
     }
     if (tab == 1) {
       final Object? raw = await _send(
         path: '/acinfoService/getPersonQdJl',
         method: 'POST',
-        data: <String, dynamic>{'hdbh': acid, 'page': '1', 'zzbh': orgCode},
+        data: <String, dynamic>{
+          'hdbh': acid,
+          'page': '${page + 1}',
+          'zzbh': orgCode,
+        },
         userIdParam: 'userId',
       );
-      final Object? list = raw is Map ? raw['qddata'] : raw;
-      if (list is! List) return const <SecondClassActivityRecord>[];
-      return list
-          .whereType<Map<dynamic, dynamic>>()
-          .map(
-            (Map<dynamic, dynamic> m) => SecondClassActivityRecord(
-              title: '${m['XM'] ?? m['xm'] ?? m['VALUE'] ?? '签到记录'}'.trim(),
-              subtitle: '${m['QDSJ'] ?? m['qdsj'] ?? m['TIME'] ?? ''}'.trim(),
-              badge: '${m['QDFS'] ?? m['qdfs'] ?? '已签到'}'.trim(),
-            ),
-          )
-          .toList(growable: false);
+      return parseSignInRecords(raw, pageSize: pageSize);
     }
     final Object? raw = await _send(
       path: '/acinfoService/getAcCj',
       method: 'POST',
       data: <String, dynamic>{
         'hdbh': acid,
-        'pageIndex': '0',
-        'rows': '50',
+        'pageIndex': '$page',
+        'rows': '$pageSize',
         'xmxh': query.trim(),
       },
       userIdParam: 'userId',
     );
-    if (raw is! List) return const <SecondClassActivityRecord>[];
-    return raw
-        .whereType<Map<dynamic, dynamic>>()
-        .map(
-          (Map<dynamic, dynamic> m) => SecondClassActivityRecord(
-            title: '${m['XM'] ?? m['xm'] ?? m['VALUE'] ?? '公示项'}'.trim(),
-            subtitle: '${m['JX'] ?? m['jx'] ?? m['NAME'] ?? ''}'.trim(),
-            badge: '${m['XS'] ?? m['xs'] ?? m['ALLXS'] ?? ''} 学时'.trim(),
-          ),
-        )
-        .toList(growable: false);
+    return parseGradeRecords(raw, pageSize: pageSize);
+  }
+
+  /// 查询课程记录首页（兼容旧调用方）。
+  Future<List<SecondClassActivityRecord>> fetchActivityRecords({
+    required String acid,
+    required String orgCode,
+    required int tab,
+    String query = '',
+  }) async {
+    final SecondClassRecordsPage page = await fetchActivityRecordsPage(
+      acid: acid,
+      orgCode: orgCode,
+      tab: tab,
+      page: 0,
+      query: query,
+    );
+    return page.records;
   }
 
   /// 查询活动评价与评价标签。

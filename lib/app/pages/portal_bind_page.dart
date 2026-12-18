@@ -388,8 +388,9 @@ class _PortalBindPageState extends State<PortalBindPage> {
         children: <Widget>[
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-            child: PrismSegmentedControl<int>(
+            child: PrismMorphingSegmentedControl<int>(
               selected: _modeIndex,
+              unselectedColor: p.surfaceCard,
               onChanged: (int v) {
                 setState(() {
                   _modeIndex = v;
@@ -466,8 +467,15 @@ class _PortalBindPageState extends State<PortalBindPage> {
                         Expanded(
                           child: OutlinedButton.icon(
                             onPressed: _showExportPasskeySheet,
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size.fromHeight(44),
+                            ),
                             icon: const Icon(Icons.qr_code_2_rounded, size: 18),
-                            label: const Text('导出通行密钥'),
+                            label: const Text(
+                              '导出密钥',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -475,12 +483,17 @@ class _PortalBindPageState extends State<PortalBindPage> {
                           child: OutlinedButton(
                             onPressed: _unbind,
                             style: OutlinedButton.styleFrom(
+                              minimumSize: const Size.fromHeight(44),
                               foregroundColor: p.danger,
                               side: BorderSide(
                                 color: p.danger.withValues(alpha: 0.4),
                               ),
                             ),
-                            child: const Text('解除绑定'),
+                            child: const Text(
+                              '解除绑定',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ),
                       ],
@@ -508,31 +521,35 @@ class _PortalBindPageState extends State<PortalBindPage> {
                     ),
                   ),
                   const SizedBox(height: PrismSpacing.md),
+                  Text(
+                    '学号 / 工号',
+                    style: PrismTypography.caption1.copyWith(
+                      color: p.textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
                   TextField(
                     controller: _sidCtrl,
                     keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                      labelText: '学号 / 工号',
-                      filled: true,
-                      fillColor: p.surfaceBlock,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(PrismRadius.md),
-                        borderSide: BorderSide.none,
-                      ),
+                    decoration: const InputDecoration(
+                      hintText: '请输入学号或工号',
                     ),
                   ),
                   const SizedBox(height: PrismSpacing.sm),
+                  Text(
+                    '统一身份认证密码',
+                    style: PrismTypography.caption1.copyWith(
+                      color: p.textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
                   TextField(
                     controller: _pwdCtrl,
                     obscureText: _obscure,
                     decoration: InputDecoration(
-                      labelText: '统一身份认证密码',
-                      filled: true,
-                      fillColor: p.surfaceBlock,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(PrismRadius.md),
-                        borderSide: BorderSide.none,
-                      ),
+                      hintText: '请输入门户密码',
                       suffixIcon: IconButton(
                         onPressed: () => setState(() => _obscure = !_obscure),
                         icon: Icon(
@@ -547,7 +564,7 @@ class _PortalBindPageState extends State<PortalBindPage> {
                   ValueListenableBuilder<CampusNetMode>(
                     valueListenable: CampusNetDetector.instance.mode,
                     builder: (BuildContext context, CampusNetMode mode, _) {
-                      return PrismSegmentedControl<CampusNetMode>(
+                      return PrismMorphingSegmentedControl<CampusNetMode>(
                         height: 36,
                         selected: mode,
                         onChanged: (CampusNetMode next) =>
@@ -618,29 +635,13 @@ class _PortalBindPageState extends State<PortalBindPage> {
                         : const Text('验证并保存'),
                   ),
                   const SizedBox(height: PrismSpacing.sm),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: _submitting
-                              ? null
-                              : () {
-                                  setState(() => _modeIndex = 1);
-                                  _ensureWebController();
-                                },
-                          icon: const Icon(Icons.public_rounded, size: 18),
-                          label: const Text('网页认证'),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: _submitting ? null : _showImportPasskeySheet,
-                          icon: const Icon(Icons.key_rounded, size: 18),
-                          label: const Text('导入密钥'),
-                        ),
-                      ),
-                    ],
+                  OutlinedButton.icon(
+                    onPressed: _submitting ? null : _showImportPasskeySheet,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(44),
+                    ),
+                    icon: const Icon(Icons.key_rounded, size: 18),
+                    label: const Text('导入通行密钥'),
                   ),
                   const SizedBox(height: 4),
                   TextButton(

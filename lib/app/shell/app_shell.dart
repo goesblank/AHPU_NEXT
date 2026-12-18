@@ -206,105 +206,123 @@ class _PrismFloatingDockState extends State<_PrismFloatingDock>
     final PrismPalette p = PrismPalette.of(context);
     final int count = widget.destinations.length;
 
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 6, 24, 12),
-        child: Center(
-          heightFactor: 1.0,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 360),
-            child: PrismHollowShadow(
-              radius: PrismRadius.full,
-              layers: PrismShadows.floatingDock(p),
-              child: Container(
-                height: 62,
-                padding: const EdgeInsets.all(6),
-                decoration: ShapeDecoration(
-                  color: p.floatingDock.withValues(alpha: p.isDark ? 0.94 : 0.96),
-                  shape: PrismShape.pill(
-                    side: BorderSide(color: p.hairline, width: 1.0),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          stops: const <double>[0.0, 0.45, 1.0],
+          colors: <Color>[
+            p.surfacePage.withValues(alpha: 0.0),
+            p.surfacePage.withValues(alpha: 0.88),
+            p.surfacePage,
+          ],
+        ),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+          child: Center(
+            heightFactor: 1.0,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: PrismHollowShadow(
+                radius: PrismRadius.full,
+                layers: PrismShadows.floatingDock(p),
+                child: Container(
+                  height: 64,
+                  padding: const EdgeInsets.all(5),
+                  decoration: ShapeDecoration(
+                    color: p.floatingDock.withValues(
+                      alpha: p.isDark ? 0.96 : 0.98,
+                    ),
+                    shape: PrismShape.pill(
+                      side: p.isDark
+                          ? BorderSide(color: p.hairline, width: 0.8)
+                          : BorderSide.none,
+                    ),
                   ),
-                ),
-                child: LayoutBuilder(
-                  builder: (BuildContext context, BoxConstraints constraints) {
-                    final double itemW = constraints.maxWidth / count;
-                    return Stack(
-                      children: <Widget>[
-                        AnimatedBuilder(
-                          animation: _pos,
-                          builder: (BuildContext context, Widget? _) {
-                            final double left = (_pos.value * itemW).clamp(
-                              0.0,
-                              math.max(0.0, constraints.maxWidth - itemW),
-                            );
-                            return Positioned(
-                              left: left,
-                              top: 0,
-                              bottom: 0,
-                              width: itemW,
-                              child: DecoratedBox(
-                                decoration: ShapeDecoration(
-                                  color: p.accentContainer,
-                                  shape: PrismShape.pill(),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                        Row(
-                          children: <Widget>[
-                            for (int i = 0; i < count; i++)
-                              Expanded(
-                                child: GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: () => widget.onSelect(i),
-                                  child: AnimatedBuilder(
-                                    animation: _pos,
-                                    builder: (BuildContext context, Widget? _) {
-                                      final double dist =
-                                          (_pos.value - i).abs().clamp(0.0, 1.0);
-                                      final bool active = dist < 0.5;
-                                      final Color fg = Color.lerp(
-                                        p.onAccentContainer,
-                                        p.textSecondary,
-                                        dist,
-                                      )!;
-                                      final ShellTabDestination d =
-                                          widget.destinations[i];
-                                      return Column(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: <Widget>[
-                                          Icon(
-                                            active ? d.activeIcon : d.icon,
-                                            size: 21,
-                                            color: fg,
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            d.label,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: PrismTypography.caption2
-                                                .copyWith(
-                                                  color: fg,
-                                                  fontWeight: active
-                                                      ? FontWeight.w700
-                                                      : FontWeight.w500,
-                                                ),
-                                          ),
-                                        ],
-                                      );
-                                    },
+                  child: LayoutBuilder(
+                    builder: (BuildContext context, BoxConstraints constraints) {
+                      final double itemW = constraints.maxWidth / count;
+                      return Stack(
+                        children: <Widget>[
+                          AnimatedBuilder(
+                            animation: _pos,
+                            builder: (BuildContext context, Widget? _) {
+                              final double left = (_pos.value * itemW).clamp(
+                                0.0,
+                                math.max(0.0, constraints.maxWidth - itemW),
+                              );
+                              return Positioned(
+                                left: left,
+                                top: 0,
+                                bottom: 0,
+                                width: itemW,
+                                child: DecoratedBox(
+                                  decoration: ShapeDecoration(
+                                    color: p.dockIndicator,
+                                    shape: PrismShape.pill(),
                                   ),
                                 ),
-                              ),
-                          ],
-                        ),
-                      ],
-                    );
-                  },
+                              );
+                            },
+                          ),
+                          Row(
+                            children: <Widget>[
+                              for (int i = 0; i < count; i++)
+                                Expanded(
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () => widget.onSelect(i),
+                                    child: AnimatedBuilder(
+                                      animation: _pos,
+                                      builder: (BuildContext context, Widget? _) {
+                                        final double dist =
+                                            (_pos.value - i).abs().clamp(0.0, 1.0);
+                                        final bool active = dist < 0.5;
+                                        final Color fg = Color.lerp(
+                                          p.accent,
+                                          p.textSecondary,
+                                          dist,
+                                        )!;
+                                        final ShellTabDestination d =
+                                            widget.destinations[i];
+                                        return Column(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: <Widget>[
+                                            Icon(
+                                              active ? d.activeIcon : d.icon,
+                                              size: 22,
+                                              color: fg,
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              d.label,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: PrismTypography.caption2
+                                                  .copyWith(
+                                                    color: fg,
+                                                    fontWeight: active
+                                                        ? FontWeight.w700
+                                                        : FontWeight.w500,
+                                                  ),
+                                            ),
+                                          ],
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      );
+                    },
+                  ),
                 ),
               ),
             ),

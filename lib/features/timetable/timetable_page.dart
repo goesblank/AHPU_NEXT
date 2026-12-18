@@ -15,12 +15,54 @@ class TimetablePage extends StatefulWidget {
 
   final TimetableController controller;
 
+  /// 精简周课表格子内的教室名（移除冗长括号校区后缀，如 `X512(国际工程师学院)` → `X512`），
+  /// 完整教室名称仍保留在点击课程后的详情弹窗中。
+  static String compactRoomLabel(String raw) {
+    String s = raw.trim();
+    if (s.isEmpty) return '';
+    s = s.replaceAll(
+      RegExp(r'[\(（][^\)）]*(?:国际|校区|本部|学院|教学楼)[^\)）]*[\)）]'),
+      '',
+    );
+    s = s.replaceAll(RegExp(r'^@+'), '').trim();
+    return s.isEmpty ? raw.trim() : s;
+  }
+
+  /// 计算第 `node`（1..12）节在课表网格中的纵向顶部偏移（第 5 节后与第 9 节后留出午休/晚间呼吸带）。
+  static double nodeTopOffset(
+    int node,
+    double rowHeight, {
+    double breakGap = 10.0,
+  }) {
+    final int clamped = node.clamp(1, 12);
+    double extra = 0;
+    if (clamped >= 6) extra += breakGap;
+    if (clamped >= 10) extra += breakGap;
+    return (clamped - 1) * rowHeight + extra;
+  }
+
+  /// 计算 `startNode..endNode` 跨越的准确像素高度（跨午休/晚间自动含过渡间隙）。
+  static double nodeSpanHeight(
+    int startNode,
+    int endNode,
+    double rowHeight, {
+    double breakGap = 10.0,
+  }) {
+    final int s = startNode.clamp(1, 12);
+    final int e = endNode.clamp(s, 12);
+    final double top = nodeTopOffset(s, rowHeight, breakGap: breakGap);
+    final double bottom =
+        nodeTopOffset(e, rowHeight, breakGap: breakGap) + rowHeight;
+    return bottom - top;
+  }
+
   @override
   State<TimetablePage> createState() => _TimetablePageState();
 }
 
 class _TimetablePageState extends State<TimetablePage> {
-  static const double _axisWidth = 44.0;
+  static const double _axisWidth = 42.0;
+  static const double _sectionBreakGap = 10.0;
   static const List<String> _dayHeaders = <String>[
     '一',
     '二',
@@ -692,73 +734,176 @@ class _TimetablePageState extends State<TimetablePage> {
 
     return Scaffold(
       appBar: AppBar(
-        titleSpacing: 0,
-        title: GestureDetector(
-          onTap: () => _showWeekPicker(sem, widget.controller.snapshot),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Text(
-                    '第 $_selectedWeek 周',
-                    style: PrismTypography.title3.copyWith(
-                      color: p.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(width: 2),
-                  Icon(
-                    Icons.arrow_drop_down_rounded,
-                    size: 20,
-                    color: p.textSecondary,
-                  ),
-                  if (_selectedWeek != currentWeek)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 4),
-                      child: GestureDetector(
-                        onTap: () => _jumpToWeek(currentWeek, sem.maxWeeks),
-                        child: PrismStatusChip(
-                          label: '回本周',
-                          backgroundColor: p.accentContainer,
-                          foregroundColor: p.onAccentContainer,
+        automaticallyImplyLeading: false,
+        titleSpacing: 12,
+        title: Row(
+          children: <Widget>[
+            PrismFloatingIconButton(
+              icon: Icons.arrow_back_rounded,
+              tooltip: '返回',
+              size: 38,
+              iconSize: 19,
+              onTap: () => Navigator.of(context).maybePop(),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _showWeekPicker(sem, widget.controller.snapshot),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Flexible(
+                          child: Text(
+                            '第 $_selectedWeek 周',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: PrismTypography.title3.copyWith(
+                              color: p.textPrimary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                         ),
-                      ),
+                        Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          size: 18,
+                          color: p.textSecondary,
+                        ),
+                      ],
                     ),
-                ],
+                    Row(
+                      children: <Widget>[
+                        Flexible(
+                          child: Text(
+                            widget.controller.snapshot?.termCode ??
+                                sem.termCode,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: PrismTypography.caption2.copyWith(
+                              color: p.textTertiary,
+                            ),
+                          ),
+                        ),
+                        if (_selectedWeek != currentWeek) ...<Widget>[
+                          const SizedBox(width: 6),
+                          GestureDetector(
+                            onTap: () => _jumpToWeek(currentWeek, sem.maxWeeks),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 1.5,
+                              ),
+                              decoration: ShapeDecoration(
+                                color: p.accentContainer,
+                                shape: PrismShape.pill(),
+                              ),
+                              child: Text(
+                                '回本周',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                  color: p.onAccentContainer,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
               ),
-              Text(
-                widget.controller.snapshot?.termCode ?? sem.termCode,
-                style: PrismTypography.caption2.copyWith(
-                  color: p.textSecondary,
+            ),
+          ],
+        ),
+        actions: <Widget>[
+          ListenableBuilder(
+            listenable: widget.controller,
+            builder: (BuildContext context, _) {
+              return PrismPairedPillActions(
+                firstIcon: Icons.add_rounded,
+                firstTooltip: '手动加课',
+                onFirstTap: () => _showCourseFormSheet(),
+                secondIcon: Icons.refresh_rounded,
+                secondTooltip: '同步教务课表',
+                secondLoading: widget.controller.loading,
+                onSecondTap: () => widget.controller.sync(),
+              );
+            },
+          ),
+          const SizedBox(width: 8),
+          PopupMenuButton<String>(
+            tooltip: '更多课表操作',
+            onSelected: (String action) {
+              switch (action) {
+                case 'term':
+                  _showTermPicker();
+                case 'exams':
+                  context.push('/apps/exams');
+                case 'settings':
+                  _openSettingsPage();
+              }
+            },
+            itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+              const PopupMenuItem<String>(
+                value: 'term',
+                child: Row(
+                  children: <Widget>[
+                    Icon(Icons.swap_horiz_rounded, size: 18),
+                    SizedBox(width: 10),
+                    Text('切换教务学期'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem<String>(
+                value: 'exams',
+                child: Row(
+                  children: <Widget>[
+                    Icon(Icons.assignment_turned_in_outlined, size: 18),
+                    SizedBox(width: 10),
+                    Text('考试安排'),
+                  ],
+                ),
+              ),
+              const PopupMenuDivider(),
+              const PopupMenuItem<String>(
+                value: 'settings',
+                child: Row(
+                  children: <Widget>[
+                    Icon(Icons.tune_rounded, size: 18),
+                    SizedBox(width: 10),
+                    Text('课表设置与小组件'),
+                  ],
                 ),
               ),
             ],
+            child: PrismHollowShadow(
+              radius: PrismRadius.full,
+              layers: PrismShadows.floatingButton(p),
+              child: Container(
+                width: 40,
+                height: 40,
+                decoration: ShapeDecoration(
+                  color: p.surfaceCard,
+                  shape: PrismShape.pill(
+                    side: p.isDark
+                        ? BorderSide(color: p.hairline)
+                        : BorderSide.none,
+                  ),
+                ),
+                child: Icon(
+                  Icons.more_horiz_rounded,
+                  size: 20,
+                  color: p.textPrimary,
+                ),
+              ),
+            ),
           ),
-        ),
-        actions: <Widget>[
-          IconButton(
-            tooltip: '切换学期',
-            onPressed: _showTermPicker,
-            icon: const Icon(Icons.swap_horiz_rounded),
-          ),
-          IconButton(
-            tooltip: '手动加课',
-            onPressed: () => _showCourseFormSheet(),
-            icon: const Icon(Icons.add_rounded),
-          ),
-          IconButton(
-            tooltip: '同步教务课表',
-            onPressed: widget.controller.loading
-                ? null
-                : () => widget.controller.sync(),
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-          IconButton(
-            tooltip: '课表设置',
-            onPressed: _openSettingsPage,
-            icon: const Icon(Icons.settings_outlined),
-          ),
+          const SizedBox(width: 12),
         ],
       ),
       body: ListenableBuilder(
@@ -855,15 +1000,16 @@ class _TimetablePageState extends State<TimetablePage> {
       children: <Widget>[
         // 星期与日期表头（支持整天调课角标 + 二课日程表头圆点）
         Container(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          decoration: BoxDecoration(
+          margin: const EdgeInsets.fromLTRB(8, 4, 8, 6),
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+          decoration: ShapeDecoration(
             color: p.surfaceCard,
-            border: Border(bottom: BorderSide(color: p.divider)),
+            shape: PrismShape.rounded(18),
           ),
           child: Row(
             children: <Widget>[
               SizedBox(
-                width: _axisWidth,
+                width: _axisWidth - 4,
                 child: Text(
                   '${weekDates.first.month}月',
                   textAlign: TextAlign.center,
@@ -892,11 +1038,12 @@ class _TimetablePageState extends State<TimetablePage> {
                             ? () => _showPinnedEventsSheet(dt, dayPins)
                             : null,
                         child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          margin: const EdgeInsets.symmetric(horizontal: 2),
+                          padding: const EdgeInsets.symmetric(vertical: 4),
                           decoration: isToday
-                              ? BoxDecoration(
-                                  color: p.accentContainer,
-                                  borderRadius: BorderRadius.circular(10),
+                              ? ShapeDecoration(
+                                  color: p.accent,
+                                  shape: PrismShape.rounded(12),
                                 )
                               : null,
                           child: Column(
@@ -905,19 +1052,23 @@ class _TimetablePageState extends State<TimetablePage> {
                                 _dayHeaders[d],
                                 style: PrismTypography.caption1.copyWith(
                                   color: isToday
-                                      ? p.onAccentContainer
+                                      ? p.onAccent
                                       : p.textPrimary,
                                   fontWeight: isToday
                                       ? FontWeight.w700
                                       : FontWeight.w500,
                                 ),
                               ),
+                              const SizedBox(height: 1),
                               Text(
                                 '${dt.day}',
                                 style: PrismTypography.caption2.copyWith(
                                   color: isToday
-                                      ? p.onAccentContainer
+                                      ? p.onAccent.withValues(alpha: 0.9)
                                       : p.textTertiary,
+                                  fontWeight: isToday
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
                                 ),
                               ),
                               if (swapHint != null)
@@ -925,7 +1076,7 @@ class _TimetablePageState extends State<TimetablePage> {
                                   '调',
                                   style: TextStyle(
                                     fontSize: 8.5,
-                                    color: p.warning,
+                                    color: isToday ? p.onAccent : p.warning,
                                     fontWeight: FontWeight.w700,
                                   ),
                                 )
@@ -935,7 +1086,9 @@ class _TimetablePageState extends State<TimetablePage> {
                                   width: 5,
                                   height: 5,
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFFEA580C),
+                                    color: isToday
+                                        ? p.onAccent
+                                        : const Color(0xFFEA580C),
                                     borderRadius: BorderRadius.circular(99),
                                   ),
                                 ),
@@ -949,27 +1102,51 @@ class _TimetablePageState extends State<TimetablePage> {
             ],
           ),
         ),
-        // 12 节次垂直滚动课表主体
+        // 12 节次垂直滚动课表主体（不透明 Tonal 课程块彻底杜绝横线穿透，含早/午/晚节奏分隔）
         Expanded(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.only(bottom: 32),
+            padding: EdgeInsets.fromLTRB(
+              0,
+              2,
+              6,
+              MediaQuery.paddingOf(context).bottom + 36,
+            ),
             child: LayoutBuilder(
               builder: (BuildContext context, BoxConstraints constraints) {
                 final double colWidth =
                     (constraints.maxWidth - _axisWidth) / dayCount;
-                final double totalHeight = rowHeight * 12;
+                final double totalHeight =
+                    TimetablePage.nodeTopOffset(
+                      12,
+                      rowHeight,
+                      breakGap: _sectionBreakGap,
+                    ) +
+                    rowHeight;
 
                 final List<Widget> cells = <Widget>[];
                 if (snap != null) {
-                  // 非本周淡色课程底层
+                  // 非本周淡色课程底层（不透明浅底，避免横线穿透）
                   if (showNonCur) {
                     for (final CourseItem c in snap.courses) {
                       for (final CourseSlot s in c.slots) {
                         if (s.dayOfWeek > dayCount || s.occursInWeek(weekNum)) {
                           continue;
                         }
-                        final double top = (s.startNode - 1) * rowHeight + 2;
-                        final double height = s.span * rowHeight - 4;
+                        final double top =
+                            TimetablePage.nodeTopOffset(
+                              s.startNode,
+                              rowHeight,
+                              breakGap: _sectionBreakGap,
+                            ) +
+                            2;
+                        final double height =
+                            TimetablePage.nodeSpanHeight(
+                              s.startNode,
+                              s.endNode,
+                              rowHeight,
+                              breakGap: _sectionBreakGap,
+                            ) -
+                            4;
                         final double left =
                             _axisWidth + (s.dayOfWeek - 1) * colWidth + 2;
                         cells.add(
@@ -983,22 +1160,19 @@ class _TimetablePageState extends State<TimetablePage> {
                                 ScheduledClass(course: c, slot: s),
                               ),
                               child: Container(
-                                padding: const EdgeInsets.all(4),
+                                padding: const EdgeInsets.all(5),
                                 decoration: ShapeDecoration(
-                                  color: p.surfaceBlock.withValues(alpha: 0.7),
-                                  shape: PrismShape.rounded(
-                                    PrismRadius.xs,
-                                    side: BorderSide(color: p.divider),
-                                  ),
+                                  color: p.surfaceBlock,
+                                  shape: PrismShape.rounded(PrismRadius.sm),
                                 ),
                                 child: Text(
                                   '[非本周]\n${c.name}',
-                                  maxLines: 3,
+                                  maxLines: s.span >= 2 ? 4 : 2,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     color: p.textTertiary,
                                     fontSize: 9.5 * fontScale,
-                                    height: 1.2,
+                                    height: 1.22,
                                   ),
                                 ),
                               ),
@@ -1009,7 +1183,7 @@ class _TimetablePageState extends State<TimetablePage> {
                     }
                   }
 
-                  // 本周正常排课卡片（自动应用整天调课映射）
+                  // 本周正常排课卡片（不透明柔和 Tonal 实色底 + 动态行数释放，彻底告别横线穿透与下半截空白）
                   for (int d = 1; d <= dayCount; d++) {
                     final DateTime dt = weekDates[d - 1];
                     final List<ScheduledClass> classes =
@@ -1018,10 +1192,41 @@ class _TimetablePageState extends State<TimetablePage> {
                         : widget.controller.classesForDate(dt);
                     for (final ScheduledClass sc in classes) {
                       final Color tint = _colorForCourse(sc.course.name);
+                      final Color solidBg = Color.lerp(
+                        p.surfaceCard,
+                        tint,
+                        p.isDark ? 0.28 : 0.14,
+                      )!;
+                      final Color cardBg = opacity < 0.99
+                          ? solidBg.withValues(alpha: opacity)
+                          : solidBg;
+                      final Color titleColor = p.isDark
+                          ? Color.lerp(tint, Colors.white, 0.78)!
+                          : Color.lerp(tint, const Color(0xFF0F172A), 0.46)!;
+                      final Color metaColor = titleColor.withValues(
+                        alpha: p.isDark ? 0.80 : 0.78,
+                      );
+                      final String shortRoom =
+                          TimetablePage.compactRoomLabel(sc.slot.room);
                       final double top =
-                          (sc.slot.startNode - 1) * rowHeight + 2;
-                      final double height = sc.slot.span * rowHeight - 4;
+                          TimetablePage.nodeTopOffset(
+                            sc.slot.startNode,
+                            rowHeight,
+                            breakGap: _sectionBreakGap,
+                          ) +
+                          2;
+                      final double height =
+                          TimetablePage.nodeSpanHeight(
+                            sc.slot.startNode,
+                            sc.slot.endNode,
+                            rowHeight,
+                            breakGap: _sectionBreakGap,
+                          ) -
+                          4;
                       final double left = _axisWidth + (d - 1) * colWidth + 2;
+                      final int titleLines = sc.slot.span >= 3
+                          ? 6
+                          : (sc.slot.span == 2 ? 4 : 2);
                       cells.add(
                         Positioned(
                           top: top,
@@ -1029,50 +1234,40 @@ class _TimetablePageState extends State<TimetablePage> {
                           width: colWidth - 4,
                           height: height,
                           child: PrismPressSurface(
-                            radius: PrismRadius.xs,
+                            radius: PrismRadius.sm,
                             onTap: () => _showCourseDetail(sc),
                             child: Container(
-                              padding: const EdgeInsets.all(4.5),
+                              padding: const EdgeInsets.fromLTRB(5.5, 5, 5, 5),
                               decoration: ShapeDecoration(
-                                color: tint.withValues(
-                                  alpha: (p.isDark ? 0.30 : 0.16) * opacity,
-                                ),
-                                shape: PrismShape.rounded(
-                                  PrismRadius.xs,
-                                  side: BorderSide(
-                                    color: tint.withValues(
-                                      alpha: (p.isDark ? 0.52 : 0.38) * opacity,
-                                    ),
-                                  ),
-                                ),
+                                color: cardBg,
+                                shape: PrismShape.rounded(PrismRadius.sm),
                               ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: <Widget>[
-                                  Text(
-                                    sc.course.name,
-                                    maxLines: sc.slot.span >= 3 ? 4 : 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: p.isDark ? Colors.white : tint,
-                                      fontSize: 10.5 * fontScale,
-                                      fontWeight: FontWeight.w700,
-                                      height: 1.18,
+                                  Expanded(
+                                    child: Text(
+                                      sc.course.name,
+                                      maxLines: titleLines,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: titleColor,
+                                        fontSize: 10.5 * fontScale,
+                                        fontWeight: FontWeight.w700,
+                                        height: 1.22,
+                                      ),
                                     ),
                                   ),
-                                  if (sc.slot.room.isNotEmpty) ...<Widget>[
+                                  if (shortRoom.isNotEmpty) ...<Widget>[
                                     const SizedBox(height: 2),
                                     Text(
-                                      '@${sc.slot.room}',
+                                      shortRoom,
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        color: p.isDark
-                                            ? Colors.white.withValues(
-                                                alpha: 0.85,
-                                              )
-                                            : tint.withValues(alpha: 0.90),
+                                        color: metaColor,
                                         fontSize: 9.5 * fontScale,
+                                        fontWeight: FontWeight.w600,
                                         height: 1.15,
                                       ),
                                     ),
@@ -1085,12 +1280,8 @@ class _TimetablePageState extends State<TimetablePage> {
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        color: p.isDark
-                                            ? Colors.white.withValues(
-                                                alpha: 0.68,
-                                              )
-                                            : tint.withValues(alpha: 0.72),
-                                        fontSize: 9 * fontScale,
+                                        color: metaColor.withValues(alpha: 0.78),
+                                        fontSize: 8.8 * fontScale,
                                       ),
                                     ),
                                   ],
@@ -1103,7 +1294,7 @@ class _TimetablePageState extends State<TimetablePage> {
                     }
                   }
 
-                  // 本周考试卡片叠显（醒目红色「考试」徽标）
+                  // 本周考试卡片叠显（不透明高对比绯红圆角卡 + 考试徽标，无横线穿透）
                   for (final ExamItem exam in snap.exams) {
                     for (int d = 0; d < dayCount; d++) {
                       final DateTime dt = weekDates[d];
@@ -1113,11 +1304,27 @@ class _TimetablePageState extends State<TimetablePage> {
                         continue;
                       }
                       final span = _examNodeSpan(exam.timeRange);
-                      final int count = (span.endNode - span.startNode + 1)
-                          .clamp(2, 4);
-                      final double top = (span.startNode - 1) * rowHeight + 2;
-                      final double height = count * rowHeight - 4;
+                      final int endNode = (span.endNode < span.startNode + 1)
+                          ? (span.startNode + 1).clamp(1, 12)
+                          : span.endNode;
+                      final double top =
+                          TimetablePage.nodeTopOffset(
+                            span.startNode,
+                            rowHeight,
+                            breakGap: _sectionBreakGap,
+                          ) +
+                          2;
+                      final double height =
+                          TimetablePage.nodeSpanHeight(
+                            span.startNode,
+                            endNode,
+                            rowHeight,
+                            breakGap: _sectionBreakGap,
+                          ) -
+                          4;
                       final double left = _axisWidth + d * colWidth + 2;
+                      final String shortRoom =
+                          TimetablePage.compactRoomLabel(exam.room);
                       cells.add(
                         Positioned(
                           top: top,
@@ -1125,55 +1332,29 @@ class _TimetablePageState extends State<TimetablePage> {
                           width: colWidth - 4,
                           height: height,
                           child: PrismPressSurface(
-                            radius: PrismRadius.xs,
+                            radius: PrismRadius.sm,
                             onTap: () => _showExamDetail(exam),
                             child: Container(
-                              padding: const EdgeInsets.all(5),
+                              padding: const EdgeInsets.all(6),
                               decoration: ShapeDecoration(
-                                color: p.danger.withValues(
-                                  alpha: p.isDark ? 0.85 : 0.90,
-                                ),
-                                shape: PrismShape.rounded(PrismRadius.xs),
+                                color: p.isDark
+                                    ? const Color(0xFF9F1239)
+                                    : const Color(0xFFE11D48),
+                                shape: PrismShape.rounded(PrismRadius.sm),
                               ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: <Widget>[
-                                  Text(
-                                    exam.courseName,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 10.5 * fontScale,
-                                      fontWeight: FontWeight.w700,
-                                      height: 1.15,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '${exam.timeRange}${exam.room.isNotEmpty ? '\n@${exam.room}' : ''}',
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: Colors.white.withValues(
-                                        alpha: 0.9,
-                                      ),
-                                      fontSize: 9 * fontScale,
-                                    ),
-                                  ),
-                                  const Spacer(),
                                   Container(
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 5,
                                       vertical: 1,
                                     ),
-                                    decoration: BoxDecoration(
-                                      border: Border.all(
-                                        color: Colors.white.withValues(
-                                          alpha: 0.8,
-                                        ),
+                                    decoration: ShapeDecoration(
+                                      color: Colors.white.withValues(
+                                        alpha: 0.22,
                                       ),
-                                      borderRadius: BorderRadius.circular(99),
+                                      shape: PrismShape.pill(),
                                     ),
                                     child: const Text(
                                       '考试',
@@ -1182,6 +1363,32 @@ class _TimetablePageState extends State<TimetablePage> {
                                         fontSize: 8.5,
                                         fontWeight: FontWeight.w700,
                                       ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Expanded(
+                                    child: Text(
+                                      exam.courseName,
+                                      maxLines: 3,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 10.5 * fontScale,
+                                        fontWeight: FontWeight.w700,
+                                        height: 1.18,
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${exam.timeRange}${shortRoom.isNotEmpty ? '\n$shortRoom' : ''}',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: Colors.white.withValues(
+                                        alpha: 0.90,
+                                      ),
+                                      fontSize: 8.8 * fontScale,
+                                      height: 1.15,
                                     ),
                                   ),
                                 ],
@@ -1198,59 +1405,115 @@ class _TimetablePageState extends State<TimetablePage> {
                   height: totalHeight,
                   child: Stack(
                     children: <Widget>[
+                      // 1) 底层极轻水平辅助线与节次时间轴（严格位于所有课程卡片之下）
                       for (int r = 0; r < 12; r++)
                         Positioned(
-                          top: r * rowHeight,
+                          top: TimetablePage.nodeTopOffset(
+                            r + 1,
+                            rowHeight,
+                            breakGap: _sectionBreakGap,
+                          ),
                           left: 0,
                           right: 0,
                           height: rowHeight,
-                          child: Container(
-                            decoration: BoxDecoration(
-                              border: Border(
-                                bottom: BorderSide(
-                                  color: p.divider.withValues(alpha: 0.55),
+                          child: Row(
+                            children: <Widget>[
+                              SizedBox(
+                                width: _axisWidth,
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: <Widget>[
+                                    Text(
+                                      '${r + 1}',
+                                      style: PrismTypography.caption1.copyWith(
+                                        color: p.textPrimary,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    if (cfg.showPeriodTime) ...<Widget>[
+                                      Text(
+                                        AhpuCalendar.standardPeriods[r].start,
+                                        style: TextStyle(
+                                          fontSize: 8.2,
+                                          color: p.textTertiary,
+                                        ),
+                                      ),
+                                      Text(
+                                        AhpuCalendar.standardPeriods[r].end,
+                                        style: TextStyle(
+                                          fontSize: 8.2,
+                                          color: p.textTertiary.withValues(
+                                            alpha: 0.78,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
                                 ),
                               ),
-                            ),
-                            child: Row(
-                              children: <Widget>[
-                                SizedBox(
-                                  width: _axisWidth,
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: <Widget>[
-                                      Text(
-                                        '${r + 1}',
-                                        style: PrismTypography.caption1
-                                            .copyWith(
-                                              color: p.textPrimary,
-                                              fontWeight: FontWeight.w600,
-                                            ),
+                              Expanded(
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    border: Border(
+                                      bottom: BorderSide(
+                                        color: p.divider.withValues(
+                                          alpha: p.isDark ? 0.36 : 0.48,
+                                        ),
+                                        width: 0.6,
                                       ),
-                                      if (cfg.showPeriodTime) ...<Widget>[
-                                        Text(
-                                          AhpuCalendar.standardPeriods[r].start,
-                                          style: TextStyle(
-                                            fontSize: 8.5,
-                                            color: p.textTertiary,
-                                          ),
-                                        ),
-                                        Text(
-                                          AhpuCalendar.standardPeriods[r].end,
-                                          style: TextStyle(
-                                            fontSize: 8.5,
-                                            color: p.textTertiary,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
+                                    ),
                                   ),
                                 ),
-                                const Expanded(child: SizedBox.shrink()),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
                         ),
+                      // 2) 上午/下午/晚上时段柔和节奏分隔带
+                      for (final ({int afterNode, String label}) brk
+                          in const <({int afterNode, String label})>[
+                            (afterNode: 5, label: '午'),
+                            (afterNode: 9, label: '晚'),
+                          ])
+                        Positioned(
+                          top:
+                              TimetablePage.nodeTopOffset(
+                                brk.afterNode,
+                                rowHeight,
+                                breakGap: _sectionBreakGap,
+                              ) +
+                              rowHeight,
+                          left: 0,
+                          right: 0,
+                          height: _sectionBreakGap,
+                          child: Row(
+                            children: <Widget>[
+                              SizedBox(
+                                width: _axisWidth,
+                                child: Center(
+                                  child: Text(
+                                    brk.label,
+                                    style: TextStyle(
+                                      fontSize: 8,
+                                      fontWeight: FontWeight.w600,
+                                      color: p.textTertiary.withValues(
+                                        alpha: 0.65,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: Center(
+                                  child: Container(
+                                    height: 1,
+                                    color: p.divider.withValues(alpha: 0.55),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      // 3) 上层不透明课程与考试卡片
                       ...cells,
                     ],
                   ),
