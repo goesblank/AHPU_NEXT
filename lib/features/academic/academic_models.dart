@@ -122,6 +122,8 @@ class AcademicSnapshot {
     required this.termStats,
     required this.scores,
     required this.fetchedAt,
+    this.gradeSyncWarning,
+    this.hasGradeDetails = false,
   });
 
   final String overallGpa;
@@ -135,6 +137,50 @@ class AcademicSnapshot {
   final List<TermAcademicStats> termStats;
   final List<ScoreRecord> scores;
   final DateTime fetchedAt;
+
+  /// 非空表示培养方案虽已获取，但成绩明细同步受限或未解析到记录。
+  final String? gradeSyncWarning;
+
+  /// 是否已成功获取到课程成绩明细（用于区分“真无成绩”与“明细同步失败”）。
+  final bool hasGradeDetails;
+
+  bool get isGradeSyncIncomplete =>
+      gradeSyncWarning != null && gradeSyncWarning!.isNotEmpty;
+
+  bool get showsPendingCourses => !hasGradeDetails && isGradeSyncIncomplete;
+
+  AcademicSnapshot copyWith({
+    String? overallGpa,
+    String? weightedAvg,
+    String? arithmeticAvg,
+    String? requiredCredits,
+    String? earnedCredits,
+    String? gradedCredits,
+    int? courseCount,
+    int? passedCount,
+    List<TermAcademicStats>? termStats,
+    List<ScoreRecord>? scores,
+    DateTime? fetchedAt,
+    String? gradeSyncWarning,
+    bool clearGradeSyncWarning = false,
+    bool? hasGradeDetails,
+  }) => AcademicSnapshot(
+    overallGpa: overallGpa ?? this.overallGpa,
+    weightedAvg: weightedAvg ?? this.weightedAvg,
+    arithmeticAvg: arithmeticAvg ?? this.arithmeticAvg,
+    requiredCredits: requiredCredits ?? this.requiredCredits,
+    earnedCredits: earnedCredits ?? this.earnedCredits,
+    gradedCredits: gradedCredits ?? this.gradedCredits,
+    courseCount: courseCount ?? this.courseCount,
+    passedCount: passedCount ?? this.passedCount,
+    termStats: termStats ?? this.termStats,
+    scores: scores ?? this.scores,
+    fetchedAt: fetchedAt ?? this.fetchedAt,
+    gradeSyncWarning: clearGradeSyncWarning
+        ? null
+        : (gradeSyncWarning ?? this.gradeSyncWarning),
+    hasGradeDetails: hasGradeDetails ?? this.hasGradeDetails,
+  );
 
   double get creditProgress {
     final double req = double.tryParse(requiredCredits) ?? 0;
@@ -194,30 +240,42 @@ class AcademicSnapshot {
       for (final ScoreRecord s in scores) s.toJson(),
     ],
     'fetchedAt': fetchedAt.toIso8601String(),
+    if (gradeSyncWarning != null && gradeSyncWarning!.isNotEmpty)
+      'gradeSyncWarning': gradeSyncWarning,
+    'hasGradeDetails': hasGradeDetails,
   };
 
-  factory AcademicSnapshot.fromJson(Map<String, dynamic> json) =>
-      AcademicSnapshot(
-        overallGpa: '${json['overallGpa'] ?? ''}',
-        weightedAvg: '${json['weightedAvg'] ?? ''}',
-        arithmeticAvg: '${json['arithmeticAvg'] ?? ''}',
-        requiredCredits: '${json['requiredCredits'] ?? ''}',
-        earnedCredits: '${json['earnedCredits'] ?? ''}',
-        gradedCredits: '${json['gradedCredits'] ?? ''}',
-        courseCount: (json['courseCount'] as num?)?.toInt() ?? 0,
-        passedCount: (json['passedCount'] as num?)?.toInt() ?? 0,
-        termStats: <TermAcademicStats>[
-          for (final Object? item in (json['termStats'] as List<dynamic>? ?? const <dynamic>[]))
-            if (item is Map)
-              TermAcademicStats.fromJson(Map<String, dynamic>.from(item)),
-        ],
-        scores: <ScoreRecord>[
-          for (final Object? item in (json['scores'] as List<dynamic>? ?? const <dynamic>[]))
-            if (item is Map)
-              ScoreRecord.fromJson(Map<String, dynamic>.from(item)),
-        ],
-        fetchedAt: DateTime.parse('${json['fetchedAt']}'),
-      );
+  factory AcademicSnapshot.fromJson(Map<String, dynamic> json) {
+    final List<ScoreRecord> parsedScores = <ScoreRecord>[
+      for (final Object? item
+          in (json['scores'] as List<dynamic>? ?? const <dynamic>[]))
+        if (item is Map) ScoreRecord.fromJson(Map<String, dynamic>.from(item)),
+    ];
+    final String? rawWarning = json['gradeSyncWarning']?.toString().trim();
+    return AcademicSnapshot(
+      overallGpa: '${json['overallGpa'] ?? ''}',
+      weightedAvg: '${json['weightedAvg'] ?? ''}',
+      arithmeticAvg: '${json['arithmeticAvg'] ?? ''}',
+      requiredCredits: '${json['requiredCredits'] ?? ''}',
+      earnedCredits: '${json['earnedCredits'] ?? ''}',
+      gradedCredits: '${json['gradedCredits'] ?? ''}',
+      courseCount: (json['courseCount'] as num?)?.toInt() ?? 0,
+      passedCount: (json['passedCount'] as num?)?.toInt() ?? 0,
+      termStats: <TermAcademicStats>[
+        for (final Object? item
+            in (json['termStats'] as List<dynamic>? ?? const <dynamic>[]))
+          if (item is Map)
+            TermAcademicStats.fromJson(Map<String, dynamic>.from(item)),
+      ],
+      scores: parsedScores,
+      fetchedAt: DateTime.parse('${json['fetchedAt']}'),
+      gradeSyncWarning: (rawWarning == null || rawWarning.isEmpty)
+          ? null
+          : rawWarning,
+      hasGradeDetails:
+          (json['hasGradeDetails'] as bool?) ?? parsedScores.isNotEmpty,
+    );
+  }
 }
 
 /// 将百分制或五级制成绩换算为数值用于均分统计。
@@ -260,10 +318,13 @@ bool isScorePassed({
   return true;
 }
 
-/// 规范化树维学年学期文本（如 `"2025-2026 1"` -> `"2025-2026-1"`）。
+/// 规范化树维学年学期文本（如 `"2025-2026 1"` / `"2026-2027学年 第1学期"` -> `"2026-2027-1"`）。
 String normalizeEamsTerm(String raw) {
   final String trimmed = raw.trim();
-  final RegExpMatch? m = RegExp(r'^(\d{4}-\d{4})\s+(\d+)$').firstMatch(trimmed);
+  if (trimmed.isEmpty) return '';
+  final RegExpMatch? m = RegExp(
+    r'(\d{4}-\d{4})\s*(?:[-/]|学年|第|\s|\()+\s*(\d+)',
+  ).firstMatch(trimmed);
   if (m != null) return '${m.group(1)}-${m.group(2)}';
   return trimmed;
 }

@@ -65,16 +65,13 @@ class _AcademicPageState extends State<AcademicPage> {
                 PrismSpacing.xxl,
               ),
               children: <Widget>[
-                if (widget.controller.error != null) ...<Widget>[
-                  PrismCard(
-                    color: p.warningContainer,
-                    elevated: false,
-                    child: Text(
-                      widget.controller.error!,
-                      style: PrismTypography.footnote.copyWith(
-                        color: p.onWarningContainer,
-                      ),
-                    ),
+                if (widget.controller.error != null ||
+                    snap?.gradeSyncWarning != null) ...<Widget>[
+                  _GradeSyncWarningBanner(
+                    message:
+                        snap?.gradeSyncWarning ?? widget.controller.error!,
+                    loading: widget.controller.loading,
+                    onRetry: widget.controller.refresh,
                   ),
                   const SizedBox(height: PrismSpacing.cardGap),
                 ],
@@ -151,8 +148,10 @@ class _AcademicPageState extends State<AcademicPage> {
                             ),
                             Expanded(
                               child: _BigMetric(
-                                value:
-                                    '${termStats?.courseCount ?? snap.courseCount} 门',
+                                value: (termStats == null &&
+                                        snap.showsPendingCourses)
+                                    ? '待同步'
+                                    : '${termStats?.courseCount ?? snap.courseCount} 门',
                                 label: termStats == null ? '已修门数' : '学期门数',
                               ),
                             ),
@@ -288,6 +287,16 @@ class _ScoresPageState extends State<ScoresPage> {
                 PrismSpacing.xxl,
               ),
               children: <Widget>[
+                if (widget.controller.error != null ||
+                    snap?.gradeSyncWarning != null) ...<Widget>[
+                  _GradeSyncWarningBanner(
+                    message:
+                        snap?.gradeSyncWarning ?? widget.controller.error!,
+                    loading: widget.controller.loading,
+                    onRetry: widget.controller.refresh,
+                  ),
+                  const SizedBox(height: PrismSpacing.cardGap),
+                ],
                 if (snap == null)
                   PrismCard(
                     child: Center(
@@ -363,7 +372,7 @@ class _ScoresPageState extends State<ScoresPage> {
                             Padding(
                               padding: const EdgeInsets.all(20),
                               child: Text(
-                                '该学期暂无已发布成绩',
+                                snap.gradeSyncWarning ?? '该学期暂无已发布成绩',
                                 style: PrismTypography.footnote.copyWith(
                                   color: p.textSecondary,
                                 ),
@@ -396,6 +405,48 @@ class _ScoresPageState extends State<ScoresPage> {
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _GradeSyncWarningBanner extends StatelessWidget {
+  const _GradeSyncWarningBanner({
+    required this.message,
+    required this.loading,
+    required this.onRetry,
+  });
+
+  final String message;
+  final bool loading;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    return PrismCard(
+      color: p.warningContainer,
+      elevated: false,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            message,
+            style: PrismTypography.footnote.copyWith(
+              color: p.onWarningContainer,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerRight,
+            child: PrismStatusChip(
+              label: loading ? '正在同步…' : '重试同步成绩',
+              backgroundColor: p.accent,
+              foregroundColor: p.onAccent,
+              onTap: loading ? null : onRetry,
+            ),
+          ),
+        ],
       ),
     );
   }

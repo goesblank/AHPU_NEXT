@@ -355,6 +355,9 @@ class _StudyTabState extends State<StudyTab> {
                                       child: _MetricColumn(
                                         value: snap == null
                                             ? '--'
+                                            : (activeTerm == null &&
+                                                  snap.showsPendingCourses)
+                                            ? '待同步'
                                             : '${activeTerm?.courseCount ?? snap.courseCount} 门',
                                         label: '已修门数',
                                       ),
@@ -417,6 +420,47 @@ class _StudyTabState extends State<StudyTab> {
                                     minHeight: 6,
                                     backgroundColor: p.surfaceBlock,
                                     color: p.accent,
+                                  ),
+                                ),
+                              ],
+                              if (snap != null &&
+                                  snap.isGradeSyncIncomplete) ...<Widget>[
+                                const SizedBox(height: PrismSpacing.sm),
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: ShapeDecoration(
+                                    color: p.warningContainer,
+                                    shape: PrismShape.rounded(PrismRadius.md),
+                                  ),
+                                  child: Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    alignment: WrapAlignment.spaceBetween,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: <Widget>[
+                                      Text(
+                                        snap.gradeSyncWarning!,
+                                        style: PrismTypography.caption1
+                                            .copyWith(
+                                              color: p.onWarningContainer,
+                                            ),
+                                      ),
+                                      PrismStatusChip(
+                                        label: isLoading
+                                            ? '同步中…'
+                                            : '重试同步成绩',
+                                        backgroundColor: p.accent,
+                                        foregroundColor: p.onAccent,
+                                        onTap: isLoading
+                                            ? null
+                                            : () => unawaited(
+                                                widget.academicController
+                                                    .refresh(),
+                                              ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ],
@@ -486,11 +530,36 @@ class _StudyTabState extends State<StudyTab> {
                               ),
                               const SizedBox(height: PrismSpacing.sm),
                               if (latestScores.isEmpty)
-                                Text(
-                                  '按学期查看课程成绩、绩点与平时/期末明细',
-                                  style: PrismTypography.footnote.copyWith(
-                                    color: p.textSecondary,
-                                  ),
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Text(
+                                      snap?.gradeSyncWarning ??
+                                          '按学期查看课程成绩、绩点与平时/期末明细',
+                                      style: PrismTypography.footnote.copyWith(
+                                        color: snap?.isGradeSyncIncomplete == true
+                                            ? p.warning
+                                            : p.textSecondary,
+                                      ),
+                                    ),
+                                    if (snap?.isGradeSyncIncomplete ==
+                                        true) ...<Widget>[
+                                      const SizedBox(height: 8),
+                                      PrismStatusChip(
+                                        label: widget.academicController.loading
+                                            ? '同步中…'
+                                            : '重试同步成绩',
+                                        backgroundColor: p.accent,
+                                        foregroundColor: p.onAccent,
+                                        onTap: widget.academicController.loading
+                                            ? null
+                                            : () => unawaited(
+                                                widget.academicController
+                                                    .refresh(),
+                                              ),
+                                      ),
+                                    ],
+                                  ],
                                 )
                               else ...<Widget>[
                                 PrismBlock(

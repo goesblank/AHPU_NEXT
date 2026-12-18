@@ -15,6 +15,7 @@ class AcademicController extends ChangeNotifier {
   AcademicController({
     AhpuAuthEngine? auth,
     HotCache? cache,
+    this.rateLimitRetryDelay = const Duration(milliseconds: 1600),
   }) : _auth = auth ?? AhpuAuthEngine.instance,
        _cache = cache ?? HotCache.instance;
 
@@ -23,8 +24,12 @@ class AcademicController extends ChangeNotifier {
 
   static const String _planPath = '/ahpu/myPlanCompl.action';
   static const String _gradeEntryPath = '/ahpu/teach/grade/course/person.action';
-  static const String _gradeHistoryPath =
+  static const String _gradeHistoryMajorPath =
       '/ahpu/teach/grade/course/person!historyCourseGrade.action?projectType=MAJOR';
+  static const String _gradeHistoryAllPath =
+      '/ahpu/teach/grade/course/person!historyCourseGrade.action';
+  static const String _gradeSearchPath =
+      '/ahpu/teach/grade/course/person!search.action';
 
   static const JwxtContract _planContract = JwxtContract(
     moduleId: 'academic',
@@ -38,6 +43,7 @@ class AcademicController extends ChangeNotifier {
 
   final AhpuAuthEngine _auth;
   final HotCache _cache;
+  final Duration rateLimitRetryDelay;
 
   AcademicSnapshot? _snapshot;
   bool _loading = false;
@@ -57,7 +63,7 @@ class AcademicController extends ChangeNotifier {
     }
   }
 
-  /// 同步培养方案学分进度与全学期官方绩点/成绩明细。
+  /// 同步培养方案学分进度与全学期官方绩点/成绩明细（支持多级接口兜底与缓存保护）。
   Future<void> refresh() async {
     if (_loading) return;
     _loading = true;
@@ -83,40 +89,179 @@ class AcademicController extends ChangeNotifier {
       );
       final String planHtml = '${planRes.data ?? ''}';
 
-      String gradeHtml = '';
-      for (int attempt = 0; attempt < 3; attempt++) {
-        final Response<dynamic> gradeRes = await _auth.execute(
-          _gradeContract,
-          () => RequestOptions(
-            path: '$base$_gradeHistoryPath',
-            method: 'GET',
-            headers: const <String, dynamic>{
-              'Accept': 'text/html,application/xhtml+xml,*/*',
-              'X-Requested-With': 'XMLHttpRequest',
+      bool anyRateLimited = false;
+      bool anyStageFailed = false;
+      String? fallbackTerm;
+      AcademicSnapshot? bestParsed;
+
+      Future<bool> tryGradeStage(
+        String stage,
+        String path, {
+        bool isAjax = true,
+      }) async {
+        final _GradeFetchAttempt attempt = await _fetchGradeHtmlWithRetry(
+          base: base,
+          path: path,
+          stage: stage,
+          isAjax: isAjax,
+        );
+        if (attempt.rateLimited) anyRateLimited = true;
+        if (attempt.failed) anyStageFailed = true;
+        if (attempt.html.isEmpty || attempt.rateLimited) return false;
+
+        final AcademicSnapshot candidate = parseAcademicBundle(
+          planHtml: planHtml,
+          gradeHistoryHtml: attempt.html,
+          fallbackTerm: fallbackTerm,
+        );
+        if (candidate.scores.isNotEmpty) {
+          bestParsed = candidate;
+          _log.info(
+            'academic.grade_stage.hit',
+            fields: <String, Object?>{
+              'stage': stage,
+              'scores': candidate.scores.length,
+              'terms': candidate.termStats.length,
             },
-          ),
+          );
+          return true;
+        }
+        // 记录诊断表头信息便于定位新表型
+        final List<String> sampleHeaders = _sampleTableHeaders(attempt.html);
+        _log.info(
+          'academic.grade_stage.empty',
+          fields: <String, Object?>{
+            'stage': stage,
+            'status': attempt.statusCode,
+            'htmlLen': attempt.html.length,
+            'headers': sampleHeaders.join('|'),
+          },
         );
-        ServiceContract.requireOk(
-          gradeRes,
-          service: _gradeContract.id,
-          endpoint: _gradeHistoryPath,
-        );
-        gradeHtml = '${gradeRes.data ?? ''}';
-        if (!isRateLimitedHtml(gradeHtml) || attempt == 2) break;
-        await Future<void>.delayed(const Duration(milliseconds: 1500));
+        if (bestParsed == null ||
+            candidate.termStats.length > bestParsed!.termStats.length) {
+          bestParsed = candidate;
+        }
+        return false;
       }
 
-      final AcademicSnapshot parsed = parseAcademicBundle(
-        planHtml: planHtml,
-        gradeHistoryHtml: isRateLimitedHtml(gradeHtml) ? '' : gradeHtml,
+      // ① 优先尝试主修历年成绩（教务队列会自动保证与 myPlanCompl.action 间隔 ≥ 1.15s）
+      bool foundScores = await tryGradeStage(
+        'history_major',
+        _gradeHistoryMajorPath,
       );
-      _snapshot = parsed;
-      await _cache.put('academic', 'snapshot', parsed.toJson());
+
+      // ② 若未拿到明细，先访问 person.action 预热会话并提取当前默认 semesterId / 学期名
+      String? semesterId;
+      if (!foundScores) {
+        final _GradeFetchAttempt entryRes = await _fetchGradeHtmlWithRetry(
+          base: base,
+          path: _gradeEntryPath,
+          stage: 'entry_warmup',
+          isAjax: false,
+        );
+        if (entryRes.rateLimited) anyRateLimited = true;
+        if (entryRes.failed) anyStageFailed = true;
+        if (entryRes.html.isNotEmpty && !entryRes.rateLimited) {
+          final ({String? semesterId, String? termLabel}) hint =
+              extractSemesterHint(entryRes.html);
+          semesterId = hint.semesterId;
+          fallbackTerm = hint.termLabel;
+          _log.info(
+            'academic.grade_warmup',
+            fields: <String, Object?>{
+              'hasSemesterId': semesterId != null,
+              'termLabel': fallbackTerm ?? '',
+            },
+          );
+        }
+
+        // ③ 尝试不带 projectType 参数的历年成绩接口（兼容未分大类/双专业账号）
+        foundScores = await tryGradeStage(
+          'history_all',
+          _gradeHistoryAllPath,
+        );
+      }
+
+      // ④ 兜底尝试当期单学期查询接口 person!search.action?semesterId=<id>
+      if (!foundScores && semesterId != null && semesterId.isNotEmpty) {
+        foundScores = await tryGradeStage(
+          'term_search',
+          '$_gradeSearchPath?semesterId=$semesterId',
+        );
+      }
+
+      final AcademicSnapshot rawParsed =
+          bestParsed ??
+          parseAcademicBundle(
+            planHtml: planHtml,
+            gradeHistoryHtml: '',
+            fallbackTerm: fallbackTerm,
+          );
+
+      final double earnedNum = double.tryParse(rawParsed.earnedCredits) ?? 0;
+      final bool hasOfficialGpa =
+          rawParsed.overallGpa.isNotEmpty && rawParsed.overallGpa != '--';
+      final bool expectsGrades =
+          earnedNum > 0 ||
+          hasOfficialGpa ||
+          rawParsed.termStats.isNotEmpty ||
+          anyRateLimited ||
+          anyStageFailed;
+
+      AcademicSnapshot finalSnap;
+      if (rawParsed.scores.isEmpty && expectsGrades) {
+        final String warning = anyRateLimited
+            ? '教务成绩页触发访问频率限制，请稍后点击「重试同步成绩」'
+            : '已获取学分与绩点概况，但课程成绩明细暂未同步成功，请点击「重试同步成绩」';
+        final AcademicSnapshot? prev = _snapshot;
+        if (prev != null && prev.scores.isNotEmpty) {
+          // 绝不用空表覆盖已缓存的历史成绩明细，仅更新培养方案学分与警示文案
+          finalSnap = prev.copyWith(
+            overallGpa: rawParsed.overallGpa.isNotEmpty &&
+                    rawParsed.overallGpa != '--'
+                ? rawParsed.overallGpa
+                : prev.overallGpa,
+            requiredCredits: rawParsed.requiredCredits.isNotEmpty
+                ? rawParsed.requiredCredits
+                : prev.requiredCredits,
+            earnedCredits: rawParsed.earnedCredits.isNotEmpty
+                ? rawParsed.earnedCredits
+                : prev.earnedCredits,
+            fetchedAt: rawParsed.fetchedAt,
+            gradeSyncWarning: warning,
+            hasGradeDetails: true,
+          );
+        } else {
+          finalSnap = rawParsed.copyWith(
+            gradeSyncWarning: warning,
+            hasGradeDetails: false,
+          );
+        }
+        _error = warning;
+        _log.warning(
+          'academic.grades_incomplete',
+          fields: <String, Object?>{
+            'rateLimited': anyRateLimited,
+            'stageFailed': anyStageFailed,
+            'earnedCredits': rawParsed.earnedCredits,
+            'preservedScores': finalSnap.scores.length,
+          },
+        );
+      } else {
+        finalSnap = rawParsed.copyWith(
+          clearGradeSyncWarning: true,
+          hasGradeDetails: rawParsed.scores.isNotEmpty,
+        );
+      }
+
+      _snapshot = finalSnap;
+      await _cache.put('academic', 'snapshot', finalSnap.toJson());
       _log.info(
         'academic.refreshed',
         fields: <String, Object?>{
-          'terms': parsed.termStats.length,
-          'scores': parsed.scores.length,
+          'terms': finalSnap.termStats.length,
+          'scores': finalSnap.scores.length,
+          'hasWarning': finalSnap.isGradeSyncIncomplete,
         },
       );
     } on CampusException catch (e, st) {
@@ -144,14 +289,167 @@ class AcademicController extends ChangeNotifier {
     }
   }
 
+  Future<_GradeFetchAttempt> _fetchGradeHtmlWithRetry({
+    required String base,
+    required String path,
+    required String stage,
+    required bool isAjax,
+  }) async {
+    int? lastStatus;
+    String lastHtml = '';
+    bool lastRateLimited = false;
+    for (int attempt = 0; attempt < 2; attempt++) {
+      try {
+        final Response<dynamic> res = await _auth.execute(
+          _gradeContract,
+          () => RequestOptions(
+            path: '$base$path',
+            method: 'GET',
+            headers: <String, dynamic>{
+              'Accept': 'text/html,application/xhtml+xml,*/*',
+              if (isAjax) 'X-Requested-With': 'XMLHttpRequest',
+            },
+          ),
+        );
+        lastStatus = res.statusCode;
+        ServiceContract.requireOk(
+          res,
+          service: _gradeContract.id,
+          endpoint: path,
+        );
+        lastHtml = '${res.data ?? ''}';
+        lastRateLimited = isRateLimitedHtml(lastHtml);
+        if (!lastRateLimited) {
+          return _GradeFetchAttempt(
+            html: lastHtml,
+            statusCode: lastStatus,
+            rateLimited: false,
+            failed: false,
+          );
+        }
+        _log.warning(
+          'academic.grade_rate_limited',
+          fields: <String, Object?>{
+            'stage': stage,
+            'attempt': attempt,
+            'status': lastStatus,
+          },
+        );
+        if (attempt == 0 && rateLimitRetryDelay > Duration.zero) {
+          await Future<void>.delayed(rateLimitRetryDelay);
+        }
+      } on CampusCredentialError {
+        rethrow;
+      } catch (error, stackTrace) {
+        _log.warning(
+          'academic.grade_stage_failed',
+          fields: <String, Object?>{'stage': stage, 'attempt': attempt},
+          error: error,
+          stackTrace: stackTrace,
+        );
+        return _GradeFetchAttempt(
+          html: '',
+          statusCode: lastStatus,
+          rateLimited: false,
+          failed: true,
+        );
+      }
+    }
+    return _GradeFetchAttempt(
+      html: lastHtml,
+      statusCode: lastStatus,
+      rateLimited: lastRateLimited,
+      failed: lastRateLimited,
+    );
+  }
+
+  static List<String> _sampleTableHeaders(String html) {
+    final List<String> out = <String>[];
+    for (final List<List<String>> rows in extractAllRawTables(html)) {
+      if (rows.isEmpty) continue;
+      final String joined = rows.first.take(8).join(',');
+      if (joined.isNotEmpty) out.add(joined);
+      if (out.length >= 3) break;
+    }
+    return out;
+  }
+
+  /// 从教务成绩入口页 `person.action` 提取默认 `semesterId` 与学期文本。
+  static ({String? semesterId, String? termLabel}) extractSemesterHint(
+    String html,
+  ) {
+    if (html.isEmpty) return (semesterId: null, termLabel: null);
+    String? semesterId;
+    String? termLabel;
+
+    final List<RegExp> selectedOptionPatterns = <RegExp>[
+      RegExp(
+        r'''<option[^>]*selected[^>]*value=["'](\d+)["'][^>]*>([^<]*)</option>''',
+        caseSensitive: false,
+      ),
+      RegExp(
+        r'''<option[^>]*value=["'](\d+)["'][^>]*selected[^>]*>([^<]*)</option>''',
+        caseSensitive: false,
+      ),
+    ];
+    for (final RegExp re in selectedOptionPatterns) {
+      final RegExpMatch? m = re.firstMatch(html);
+      if (m != null) {
+        semesterId = m.group(1)?.trim();
+        final String rawLabel = stripHtmlText(m.group(2) ?? '');
+        if (rawLabel.isNotEmpty) termLabel = normalizeEamsTerm(rawLabel);
+        break;
+      }
+    }
+
+    semesterId ??=
+        RegExp(
+          r'''(?:name=["']semester(?:\.id|Id)["'][^>]*value=["'](\d+)["']|semesterId\s*[:=]\s*["']?(\d+)["']?)''',
+          caseSensitive: false,
+        ).firstMatch(html)?.group(1) ??
+        RegExp(
+          r'''semesterId\s*[:=]\s*["']?(\d+)["']?''',
+          caseSensitive: false,
+        ).firstMatch(html)?.group(1);
+
+    if (semesterId == null) {
+      final RegExpMatch? opt = RegExp(
+        r'''<option[^>]*value=["'](\d+)["'][^>]*>([^<]*\d{4}-\d{4}[^<]*)</option>''',
+        caseSensitive: false,
+      ).firstMatch(html);
+      if (opt != null) {
+        semesterId = opt.group(1)?.trim();
+        termLabel ??= normalizeEamsTerm(stripHtmlText(opt.group(2) ?? ''));
+      }
+    }
+
+    if (termLabel == null || termLabel.isEmpty) {
+      final RegExpMatch? termMatch = RegExp(
+        r'(\d{4}-\d{4}\s*(?:[-/]|学年|第|\s)+\s*\d+)',
+      ).firstMatch(html);
+      if (termMatch != null) {
+        termLabel = normalizeEamsTerm(termMatch.group(1)!);
+      }
+    }
+
+    return (
+      semesterId: (semesterId == null || semesterId.isEmpty)
+          ? null
+          : semesterId,
+      termLabel: (termLabel == null || termLabel.isEmpty) ? null : termLabel,
+    );
+  }
+
   static bool isRateLimitedHtml(String html) =>
       (html.contains('请不要过快点击') || html.contains('操作过于频繁')) &&
       !html.contains('课程名称');
 
-  /// 纯函数解析并合并培养方案页面与全学期历年成绩页面。
+  /// 纯函数解析并合并培养方案页面与全学期/单学期成绩页面。
   static AcademicSnapshot parseAcademicBundle({
     required String planHtml,
     required String gradeHistoryHtml,
+    String? fallbackTerm,
+    String? gradeSyncWarning,
     DateTime? fetchedAt,
   }) {
     final Map<String, String> info = parseHtmlInfoTable(planHtml);
@@ -232,20 +530,15 @@ class AcademicController extends ChangeNotifier {
           continue;
         }
 
-        // 2) 课程成绩明细表
-        final int termCol = headers.indexWhere((String h) => h.contains('学年学期'));
-        final int nameCol = headers.indexWhere((String h) => h.contains('课程名称'));
-        final int creditCol = headers.indexWhere(
-          (String h) => h == '学分' || h.contains('学分'),
-        );
-        if (termCol >= 0 && nameCol >= 0 && creditCol >= 0) {
-          final int codeCol = headers.indexWhere(
-            (String h) => h.contains('课程代码') || h.contains('课程序号'),
-          );
-          final int finalCol = _firstCol(headers, const <String>[
-            '最终',
-            '总评成绩',
-            '期末成绩',
+        // 2) 课程成绩明细表（兼容全学期表与缺少「学年学期」列的单学期查询表）
+        final int termCol = _firstCol(headers, const <String>['学年学期', '学期']);
+        final int nameCol = _firstCol(headers, const <String>['课程名称', '课程']);
+        final int creditCol = _firstCol(headers, const <String>['学分']);
+        final int finalCol = _firstScoreCol(headers);
+        if (nameCol >= 0 && (creditCol >= 0 || finalCol >= 0)) {
+          final int codeCol = _firstCol(headers, const <String>[
+            '课程代码',
+            '课程序号',
           ]);
           final int usualCol = headers.indexWhere((String h) => h.contains('平时成绩'));
           final int examCol = headers.indexWhere((String h) => h.contains('期末成绩'));
@@ -253,30 +546,45 @@ class AcademicController extends ChangeNotifier {
             (String h) => h == '绩点' || h.endsWith('绩点'),
           );
           final int catCol = headers.indexWhere((String h) => h.contains('课程类别'));
+          final String resolvedFallbackTerm = normalizeEamsTerm(
+            (fallbackTerm != null && fallbackTerm.trim().isNotEmpty)
+                ? fallbackTerm
+                : (officialByTerm.length == 1 ? officialByTerm.keys.first : ''),
+          );
 
           for (int i = 1; i < rows.length; i++) {
             final List<String> cells = rows[i];
-            if (nameCol >= cells.length || cells[nameCol].trim().isEmpty) {
+            if (nameCol >= cells.length) continue;
+            final String courseName = cells[nameCol].trim();
+            if (courseName.isEmpty || _isSummaryRowName(courseName)) {
               continue;
             }
+            final String rawTerm =
+                (termCol >= 0 && termCol < cells.length) ? cells[termCol] : '';
             final String term = normalizeEamsTerm(
-              termCol < cells.length ? cells[termCol] : '',
+              rawTerm.trim().isNotEmpty ? rawTerm : resolvedFallbackTerm,
             );
             final String scoreText =
-                finalCol >= 0 && finalCol < cells.length ? cells[finalCol].trim() : '';
+                finalCol >= 0 && finalCol < cells.length
+                ? cells[finalCol].trim()
+                : '';
             final String gpText =
                 gpCol >= 0 && gpCol < cells.length ? cells[gpCol].trim() : '';
+            final String creditText =
+                creditCol >= 0 && creditCol < cells.length
+                ? cells[creditCol].trim()
+                : '';
             final double? numScore = parseScoreNumber(scoreText);
             final double? numGp = double.tryParse(gpText);
             scores.add(
               ScoreRecord(
                 term: term,
-                courseName: cells[nameCol].trim(),
+                courseName: courseName,
                 courseCode: codeCol >= 0 && codeCol < cells.length
                     ? cells[codeCol].trim()
                     : '',
                 score: scoreText,
-                credit: creditCol < cells.length ? cells[creditCol].trim() : '',
+                credit: creditText,
                 gradePoint: gpText,
                 usualScore: usualCol >= 0 && usualCol < cells.length
                     ? cells[usualCol].trim()
@@ -351,16 +659,65 @@ class AcademicController extends ChangeNotifier {
       termStats: List<TermAcademicStats>.unmodifiable(termStats),
       scores: List<ScoreRecord>.unmodifiable(scores),
       fetchedAt: fetchedAt ?? DateTime.now(),
+      gradeSyncWarning: gradeSyncWarning,
+      hasGradeDetails: scores.isNotEmpty,
     );
   }
 
   static int _firstCol(List<String> headers, List<String> candidates) {
     for (final String c in candidates) {
-      final int idx = headers.indexWhere((String h) => h == c || h.contains(c));
-      if (idx >= 0) return idx;
+      final int exact = headers.indexWhere((String h) => h == c);
+      if (exact >= 0) return exact;
+    }
+    for (final String c in candidates) {
+      final int partial = headers.indexWhere((String h) => h.contains(c));
+      if (partial >= 0) return partial;
     }
     return -1;
   }
+
+  static int _firstScoreCol(List<String> headers) {
+    const List<String> preferred = <String>[
+      '最终',
+      '最终成绩',
+      '总评成绩',
+      '总评',
+      '综合成绩',
+      '期末成绩',
+    ];
+    final int idx = _firstCol(headers, preferred);
+    if (idx >= 0) return idx;
+    return headers.indexWhere(
+      (String h) =>
+          h.contains('成绩') &&
+          !h.contains('平时') &&
+          !h.contains('实验') &&
+          !h.contains('期中'),
+    );
+  }
+
+  static bool _isSummaryRowName(String name) =>
+      name == '课程名称' ||
+      name == '合计' ||
+      name == '总计' ||
+      name == '小计' ||
+      name.contains('在校汇总') ||
+      name.startsWith('总计') ||
+      name.startsWith('合计');
+}
+
+class _GradeFetchAttempt {
+  const _GradeFetchAttempt({
+    required this.html,
+    required this.statusCode,
+    required this.rateLimited,
+    required this.failed,
+  });
+
+  final String html;
+  final int? statusCode;
+  final bool rateLimited;
+  final bool failed;
 }
 
 class _StatsAcc {

@@ -1,10 +1,48 @@
+import 'dart:typed_data';
+
+import 'package:ahpu_next/core/auth/ahpu_auth_engine.dart';
+import 'package:ahpu_next/core/config/campus_config.dart';
+import 'package:ahpu_next/core/net/campus_net.dart';
+import 'package:ahpu_next/core/net/http_pool.dart';
+import 'package:ahpu_next/core/storage/hot_cache.dart';
+import 'package:ahpu_next/core/storage/secure_vault.dart';
 import 'package:ahpu_next/features/academic/academic_controller.dart';
 import 'package:ahpu_next/features/academic/academic_models.dart';
 import 'package:ahpu_next/features/electricity/electricity_controller.dart';
 import 'package:ahpu_next/features/electricity/electricity_models.dart';
 import 'package:ahpu_next/features/timetable/eams_parser.dart';
 import 'package:ahpu_next/features/timetable/timetable_models.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _AcademicStubAdapter implements HttpClientAdapter {
+  _AcademicStubAdapter(this.handler);
+
+  final Future<ResponseBody> Function(RequestOptions options) handler;
+
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) => handler(options);
+}
+
+ResponseBody _htmlResp(
+  String body, {
+  int status = 200,
+  Map<String, List<String>> headers = const <String, List<String>>{},
+}) => ResponseBody.fromString(
+  body,
+  status,
+  headers: <String, List<String>>{
+    'content-type': <String>['text/html; charset=utf-8'],
+    ...headers,
+  },
+);
 
 void main() {
   group('EamsParser teacher-name fix & timetable parsing', () {
@@ -204,6 +242,165 @@ void main() {
       expect(snap.termStats.first.gpa, '4.00');
       expect(snap.scores.single.courseName, '美育实践');
       expect(snap.scores.single.passed, isTrue);
+      expect(snap.hasGradeDetails, isTrue);
+      expect(snap.gradeSyncWarning, isNull);
+    });
+
+    test('parses single-semester freshman table without 学年学期 column & ignores summary rows', () {
+      const String planHtml = '''
+      <table>
+        <tr><td>要求学分/实修学分：</td><td>165 / 47.5</td></tr>
+        <tr><td>平均学分绩点：</td><td>4</td></tr>
+      </table>
+      ''';
+      const String singleTermHtml = '''
+      <table>
+        <tr><th>课程代码</th><th>课程名称</th><th>学分</th><th>总评</th><th>绩点</th></tr>
+        <tr><td>10001</td><td>高等数学A1</td><td>5.0</td><td>92</td><td>4.2</td></tr>
+        <tr><td>10002</td><td>思想道德与法治</td><td>3.0</td><td>优秀</td><td>4.5</td></tr>
+        <tr><td></td><td>合计</td><td>8.0</td><td>--</td><td>--</td></tr>
+      </table>
+      ''';
+      final AcademicSnapshot snap = AcademicController.parseAcademicBundle(
+        planHtml: planHtml,
+        gradeHistoryHtml: singleTermHtml,
+        fallbackTerm: '2026-2027学年 第1学期',
+      );
+      expect(snap.overallGpa, '4');
+      expect(snap.earnedCredits, '47.5');
+      expect(snap.courseCount, 2);
+      expect(snap.scores.map((ScoreRecord s) => s.term).toSet(), <String>{
+        '2026-2027-1',
+      });
+      expect(snap.scores.first.score, '92');
+      expect(snap.scores.last.score, '优秀');
+      expect(snap.termStats.single.term, '2026-2027-1');
+    });
+
+    test('extractSemesterHint reads selected semester option from person.action', () {
+      const String entryHtml = '''
+      <select name="semesterId">
+        <option value="420">2025-2026 2</option>
+        <option value="421" selected="selected">2026-2027学年 第1学期</option>
+      </select>
+      ''';
+      final hint = AcademicController.extractSemesterHint(entryHtml);
+      expect(hint.semesterId, '421');
+      expect(hint.termLabel, '2026-2027-1');
+    });
+
+    test('refresh falls back to person!search.action and never overwrites cached scores on rate limit',
+        () async {
+      bool simulateRateLimit = false;
+      final List<String> requestedPaths = <String>[];
+
+      const String planHtml = '''
+      <table>
+        <tr><td>要求学分/实修学分：</td><td>165 / 47.5</td></tr>
+        <tr><td>平均学分绩点：</td><td>4</td></tr>
+      </table>
+      ''';
+      const String entryHtml = '''
+      <select name="semesterId">
+        <option value="421" selected="selected">2026-2027 1</option>
+      </select>
+      ''';
+      const String searchHtml = '''
+      <table>
+        <tr><th>课程代码</th><th>课程名称</th><th>学分</th><th>最终成绩</th><th>绩点</th></tr>
+        <tr><td>M101</td><td>线性代数</td><td>3.0</td><td>90</td><td>4.0</td></tr>
+      </table>
+      ''';
+
+      final CampusNetDetector detector = CampusNetDetector(
+        cache: HotCache.inMemory(),
+        probe: () async => true,
+      );
+      final _AcademicStubAdapter adapter = _AcademicStubAdapter((RequestOptions opt) async {
+        final Uri uri = opt.uri;
+        requestedPaths.add('${uri.path}${uri.hasQuery ? '?${uri.query}' : ''}');
+        if (uri.path.contains('/authserver/checkNeedCaptcha.htl')) {
+          return _htmlResp('false');
+        }
+        if (uri.path.contains('/authserver/login')) {
+          if (opt.method == 'POST') {
+            return _htmlResp(
+              '',
+              status: 302,
+              headers: <String, List<String>>{
+                'location': <String>[
+                  'http://${CampusHosts.jwxt}/ahpu/login.action?ticket=ST-AC',
+                ],
+                'set-cookie': <String>['CASTGC=TGT-AC; Path=/authserver'],
+              },
+            );
+          }
+          return _htmlResp(
+            '<form id="pwdFromId"><input name="execution" value="e1"/><input id="pwdEncryptSalt" value="1234567890abcdef"/></form>',
+          );
+        }
+        if (uri.path.endsWith('/ahpu/login.action')) {
+          return _htmlResp('<html>EAMS</html>');
+        }
+        if (uri.path.endsWith('/ahpu/myPlanCompl.action')) {
+          return _htmlResp(planHtml);
+        }
+        if (simulateRateLimit) {
+          return _htmlResp('<div>请不要过快点击</div>');
+        }
+        if (uri.path.endsWith('/ahpu/teach/grade/course/person.action')) {
+          return _htmlResp(entryHtml);
+        }
+        if (uri.path.endsWith('/ahpu/teach/grade/course/person!historyCourseGrade.action')) {
+          return _htmlResp('<table><tr><th>学年学期</th><th>课程名称</th><th>学分</th></tr></table>');
+        }
+        if (uri.path.endsWith('/ahpu/teach/grade/course/person!search.action') &&
+            uri.queryParameters['semesterId'] == '421') {
+          return _htmlResp(searchHtml);
+        }
+        return _htmlResp('not found', status: 404);
+      });
+
+      final HotCache cache = HotCache.inMemory();
+      final AhpuAuthEngine auth = AhpuAuthEngine(
+        pool: HttpPool.forTesting(detector: detector, campusAdapter: adapter),
+        vault: SecureVault.inMemory(),
+        jwxtMinInterval: Duration.zero,
+      );
+      await auth.bindCredentials(
+        studentId: '202512340001',
+        password: 'secret',
+        verifyOnline: false,
+      );
+      final AcademicController controller = AcademicController(
+        auth: auth,
+        cache: cache,
+        rateLimitRetryDelay: Duration.zero,
+      );
+
+      // 首次拉取：historyCourseGrade 空表 -> 自动预热 person.action -> 回退 person!search.action?semesterId=421 成功
+      await controller.refresh();
+      expect(controller.snapshot, isNotNull);
+      expect(controller.snapshot!.scores, hasLength(1));
+      expect(controller.snapshot!.scores.single.courseName, '线性代数');
+      expect(controller.snapshot!.scores.single.term, '2026-2027-1');
+      expect(controller.snapshot!.gradeSyncWarning, isNull);
+      expect(controller.snapshot!.hasGradeDetails, isTrue);
+      expect(
+        requestedPaths,
+        contains('/ahpu/teach/grade/course/person.action'),
+      );
+      expect(
+        requestedPaths,
+        contains('/ahpu/teach/grade/course/person!search.action?semesterId=421'),
+      );
+
+      // 二次拉取命中限流：必须保留旧缓存成绩不归零，并置位 gradeSyncWarning
+      simulateRateLimit = true;
+      await controller.refresh();
+      expect(controller.snapshot!.scores, hasLength(1));
+      expect(controller.snapshot!.gradeSyncWarning, isNotNull);
+      expect(controller.error, isNotNull);
     });
   });
 }

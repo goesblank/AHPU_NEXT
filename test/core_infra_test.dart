@@ -382,5 +382,173 @@ void main() {
       expect('${retried.data}', '{"ok":true}');
       expect(casPostCount, 1); // 复用 CASTGC 票根，无需二次账密 POST
     });
+
+    test('bindCredentials broadcasts credential only after CAS verification succeeds',
+        () async {
+      final List<String?> observedChanges = <String?>[];
+      bool sawCredentialDuringCasPost = false;
+
+      final CampusNetDetector detector = CampusNetDetector(
+        cache: HotCache.inMemory(),
+        probe: () async => true,
+      );
+      late AhpuAuthEngine auth;
+      final _StubAdapter adapter = _StubAdapter((RequestOptions opt) async {
+        final Uri uri = opt.uri;
+        if (uri.path.contains('/authserver/checkNeedCaptcha.htl')) {
+          return _textBody('false');
+        }
+        if (uri.path.contains('/authserver/login')) {
+          if (opt.method == 'POST') {
+            sawCredentialDuringCasPost = auth.credential.value != null;
+            return _textBody(
+              '',
+              statusCode: 302,
+              headers: <String, List<String>>{
+                'location': <String>['https://${CampusHosts.ehall}/login?ticket=ST-1'],
+                'set-cookie': <String>['CASTGC=TGT-BOUND; Path=/authserver'],
+              },
+            );
+          }
+          return _textBody(
+            '<form id="pwdFromId">'
+            '<input name="execution" value="e1s1"/>'
+            '<input id="pwdEncryptSalt" value="1234567890abcdef"/>'
+            '</form>',
+          );
+        }
+        return _textBody('ok');
+      });
+
+      final HttpPool pool = HttpPool.forTesting(
+        detector: detector,
+        campusAdapter: adapter,
+      );
+      auth = AhpuAuthEngine(
+        pool: pool,
+        vault: SecureVault.inMemory(),
+        jwxtMinInterval: Duration.zero,
+      );
+      auth.credential.addListener(() {
+        observedChanges.add(auth.credential.value?.studentId);
+      });
+
+      await auth.bindCredentials(
+        studentId: '202512340001',
+        password: 'secret',
+        verifyOnline: true,
+      );
+
+      expect(sawCredentialDuringCasPost, isFalse);
+      expect(observedChanges, <String?>['202512340001']);
+      expect(auth.status.value, AuthStatus.bound);
+    });
+
+    test('concurrent cold-start services serialize CAS form login and throttle JWXT',
+        () async {
+      int casFormGets = 0;
+      int casPosts = 0;
+      final List<DateTime> jwxtTimestamps = <DateTime>[];
+
+      final CampusNetDetector detector = CampusNetDetector(
+        cache: HotCache.inMemory(),
+        probe: () async => true,
+      );
+      final _StubAdapter adapter = _StubAdapter((RequestOptions opt) async {
+        final Uri uri = opt.uri;
+        if (uri.path.contains('/authserver/checkNeedCaptcha.htl')) {
+          return _textBody('false');
+        }
+        if (uri.path.contains('/authserver/login')) {
+          final String service = uri.queryParameters['service'] ?? '';
+          if (opt.method == 'POST') {
+            casPosts++;
+            await Future<void>.delayed(const Duration(milliseconds: 25));
+            return _textBody(
+              '',
+              statusCode: 302,
+              headers: <String, List<String>>{
+                'location': <String>['$service?ticket=ST-FIRST'],
+                'set-cookie': <String>['CASTGC=TGT-GLOBAL; Path=/authserver'],
+              },
+            );
+          }
+          final String cookie = '${opt.headers['cookie'] ?? ''}';
+          if (cookie.contains('CASTGC=TGT-GLOBAL')) {
+            return _textBody(
+              '',
+              statusCode: 302,
+              headers: <String, List<String>>{
+                'location': <String>['$service?ticket=ST-SSO'],
+              },
+            );
+          }
+          casFormGets++;
+          return _textBody(
+            '<form id="pwdFromId">'
+            '<input name="execution" value="e1s1"/>'
+            '<input id="pwdEncryptSalt" value="1234567890abcdef"/>'
+            '</form>',
+          );
+        }
+        if (uri.path.endsWith('/ahpu/login.action') ||
+            uri.path.endsWith('/login')) {
+          return _textBody('<html><body>OK</body></html>');
+        }
+        if (uri.path.contains('/ahpu/step')) {
+          jwxtTimestamps.add(DateTime.now());
+          return _textBody('ok:${uri.path}');
+        }
+        return _textBody('ok');
+      });
+
+      final HttpPool pool = HttpPool.forTesting(
+        detector: detector,
+        campusAdapter: adapter,
+      );
+      final AhpuAuthEngine auth = AhpuAuthEngine(
+        pool: pool,
+        vault: SecureVault.inMemory(),
+        jwxtMinInterval: const Duration(milliseconds: 80),
+      );
+      await auth.bindCredentials(
+        studentId: '202512340001',
+        password: 'secret',
+        verifyOnline: false,
+      );
+
+      // 两个不同子系统同时冷启动：全局 CAS 表单锁只允许 1 次表单 GET + 1 次 POST
+      await Future.wait<Response<dynamic>>(<Future<Response<dynamic>>>[
+        auth.execute(
+          const EhallContract(),
+          () => RequestOptions(
+            path: 'https://${CampusHosts.ehall}/home',
+            method: 'GET',
+          ),
+        ),
+        auth.execute(
+          const JwxtContract(moduleId: 'a'),
+          () => RequestOptions(
+            path: 'http://${CampusHosts.jwxt}/ahpu/step1.action',
+            method: 'GET',
+          ),
+        ),
+        auth.execute(
+          const JwxtContract(moduleId: 'b'),
+          () => RequestOptions(
+            path: 'http://${CampusHosts.jwxt}/ahpu/step2.action',
+            method: 'GET',
+          ),
+        ),
+      ]);
+
+      expect(casFormGets, 1);
+      expect(casPosts, 1);
+      expect(jwxtTimestamps, hasLength(2));
+      expect(
+        jwxtTimestamps[1].difference(jwxtTimestamps[0]).inMilliseconds,
+        greaterThanOrEqualTo(65),
+      );
+    });
   });
 }

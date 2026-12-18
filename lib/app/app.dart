@@ -73,7 +73,7 @@ class _AhpuNextAppState extends State<AhpuNextApp> {
   late final LibraryController _libraryController;
   late final GoRouter _router;
   Timer? _widgetSyncTimer;
-  Timer? _postBindAcademicTimer;
+  int _initialSyncGen = 0;
   String? _lastBoundStudentId;
 
   @override
@@ -152,29 +152,47 @@ class _AhpuNextAppState extends State<AhpuNextApp> {
       _triggerStaggeredInitialSync(forceAcademic: true);
     } else if (sid == null) {
       _lastBoundStudentId = null;
-      _postBindAcademicTimer?.cancel();
+      _initialSyncGen++;
     }
   }
 
-  /// 绑定成功或冷启动已绑定且无缓存时，错峰静默预同步二课、课表与学业概览（规避教务防抖限流）。
+  /// 绑定成功或冷启动已绑定且无缓存时，按有序后台队列预同步二课、课表与学业概览（规避并发撞 CAS 与教务限流）。
   void _triggerStaggeredInitialSync({required bool forceAcademic}) {
     if (!widget.autoRefreshWeather) return;
+    final int gen = ++_initialSyncGen;
+    unawaited(_runInitialSyncQueue(gen: gen, forceAcademic: forceAcademic));
+  }
+
+  Future<void> _runInitialSyncQueue({
+    required int gen,
+    required bool forceAcademic,
+  }) async {
+    bool isStale() =>
+        !mounted ||
+        gen != _initialSyncGen ||
+        _authEngine.credential.value == null;
+
+    if (isStale()) return;
+
+    // 第一批：二课（非教务域名）与课表（教务）错开学业概览并发
+    final List<Future<void>> firstWave = <Future<void>>[];
     if (_secondClassController.overview == null) {
-      unawaited(_secondClassController.refreshOverview());
-    }
-    final bool needTimetable = _timetableController.snapshot == null;
-    if (needTimetable) {
-      unawaited(_timetableController.sync());
-    }
-    if (forceAcademic || _academicController.snapshot == null) {
-      _postBindAcademicTimer?.cancel();
-      _postBindAcademicTimer = Timer(
-        Duration(milliseconds: needTimetable ? 1650 : 250),
-        () {
-          if (!mounted || _authEngine.credential.value == null) return;
-          unawaited(_academicController.refresh());
-        },
+      firstWave.add(
+        _secondClassController.refreshOverview().catchError((Object _) {}),
       );
+    }
+    if (_timetableController.snapshot == null) {
+      firstWave.add(_timetableController.sync().catchError((Object _) {}));
+    }
+    if (firstWave.isNotEmpty) {
+      await Future.wait<void>(firstWave);
+    }
+
+    if (isStale()) return;
+
+    // 第二批：待课表同步完成后再拉取学业与成绩，避免教务入口并发冲突
+    if (forceAcademic || _academicController.snapshot == null) {
+      await _academicController.refresh().catchError((Object _) {});
     }
   }
 
@@ -199,7 +217,7 @@ class _AhpuNextAppState extends State<AhpuNextApp> {
   @override
   void dispose() {
     _widgetSyncTimer?.cancel();
-    _postBindAcademicTimer?.cancel();
+    _initialSyncGen++;
     _authEngine.credential.removeListener(_onCredentialChanged);
     _timetableController.removeListener(_scheduleWidgetSync);
     _weatherController.removeListener(_scheduleWidgetSync);

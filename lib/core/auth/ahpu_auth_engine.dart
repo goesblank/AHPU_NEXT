@@ -84,6 +84,7 @@ class AhpuAuthEngine {
   AhpuAuthEngine({
     HttpPool? pool,
     SecureVault? vault,
+    this.jwxtMinInterval = const Duration(milliseconds: 1150),
   }) : pool = pool ?? HttpPool.instance,
        vault = vault ?? SecureVault.instance;
 
@@ -98,6 +99,9 @@ class AhpuAuthEngine {
   final HttpPool pool;
   final SecureVault vault;
 
+  /// 教务系统（`ahpu.jwxt`）串行请求最小间隔，避免并发撞上树维 EAMS 1 秒防抖限流。
+  final Duration jwxtMinInterval;
+
   final ValueNotifier<AuthStatus> status = ValueNotifier<AuthStatus>(
     AuthStatus.unbound,
   );
@@ -108,7 +112,9 @@ class AhpuAuthEngine {
   final Map<String, Future<Object?>> _establishInflight =
       <String, Future<Object?>>{};
   Future<void>? _webVpnInflight;
-  Future<void>? _casWarmInflight;
+  Future<void>? _casSubmitInflight;
+  Future<void> _jwxtQueue = Future<void>.value();
+  DateTime? _lastJwxtRequestAt;
 
   /// 当前是否已绑定统一身份认证账号。
   bool get isBound => credential.value != null;
@@ -158,8 +164,6 @@ class AhpuAuthEngine {
     if (sid.isEmpty || password.isEmpty) {
       throw const CampusCredentialError('请输入完整的学号与统一身份认证密码');
     }
-    final PortalCredential prev = credential.value ??
-        PortalCredential(studentId: sid, password: password);
     final bool hadPrev = credential.value != null;
     final PortalCredential next = PortalCredential(
       studentId: sid,
@@ -167,7 +171,6 @@ class AhpuAuthEngine {
       displayName: displayName,
     );
 
-    credential.value = next;
     status.value = AuthStatus.authenticating;
     _serviceSessions.clear();
 
@@ -185,16 +188,13 @@ class AhpuAuthEngine {
           'name': ?next.displayName,
         }),
       );
+      // 验证与落盘全部完成后再广播 credential，避免绑定瞬间触发业务并发冲毁 Cookie
+      _serviceSessions.clear();
+      credential.value = next;
       status.value = AuthStatus.bound;
       _log.info('auth.bound', fields: <String, Object?>{'verified': verifyOnline});
     } catch (error) {
-      if (hadPrev) {
-        credential.value = prev;
-        status.value = AuthStatus.bound;
-      } else {
-        credential.value = null;
-        status.value = AuthStatus.unbound;
-      }
+      status.value = hadPrev ? AuthStatus.bound : AuthStatus.unbound;
       rethrow;
     }
   }
@@ -314,8 +314,6 @@ class AhpuAuthEngine {
       );
     }
 
-    credential.value = next;
-    status.value = AuthStatus.bound;
     await vault.write(
       _credKey,
       jsonEncode(<String, Object?>{
@@ -325,6 +323,9 @@ class AhpuAuthEngine {
         if (next.displayName != null) 'name': next.displayName,
       }),
     );
+    _serviceSessions.clear();
+    credential.value = next;
+    status.value = AuthStatus.bound;
     _log.info(
       'auth.web_session_synced',
       fields: <String, Object?>{
@@ -413,7 +414,8 @@ class AhpuAuthEngine {
     _serviceSessions.clear();
     _establishInflight.clear();
     _webVpnInflight = null;
-    _casWarmInflight = null;
+    _casSubmitInflight = null;
+    _lastJwxtRequestAt = null;
     await vault.delete(_credKey);
     await pool.clearAllCookies();
     try {
@@ -533,7 +535,9 @@ class AhpuAuthEngine {
       final RequestOptions req = buildRequest();
       contract.applyAuth(req, session);
       try {
-        final Response<dynamic> res = await pool.sendCampus(req);
+        final Response<dynamic> res = contract.id == 'ahpu.jwxt'
+            ? await _runWithJwxtThrottle(() => pool.sendCampus(req))
+            : await pool.sendCampus(req);
         if (contract.isExpired(res)) {
           _log.info(
             'service.expired_retry',
@@ -597,6 +601,31 @@ class AhpuAuthEngine {
     );
   }
 
+  /// 教务 `ahpu.jwxt` 串行节流队列：确保任意两次教务真实请求之间至少间隔 [jwxtMinInterval]。
+  Future<T> _runWithJwxtThrottle<T>(Future<T> Function() action) {
+    final Completer<T> completer = Completer<T>();
+    _jwxtQueue = _jwxtQueue.then((_) async {
+      try {
+        if (jwxtMinInterval > Duration.zero && _lastJwxtRequestAt != null) {
+          final Duration elapsed = DateTime.now().difference(
+            _lastJwxtRequestAt!,
+          );
+          if (elapsed < jwxtMinInterval) {
+            await Future<void>.delayed(jwxtMinInterval - elapsed);
+          }
+        }
+        _lastJwxtRequestAt = DateTime.now();
+        final T result = await action();
+        _lastJwxtRequestAt = DateTime.now();
+        completer.complete(result);
+      } catch (error, stackTrace) {
+        _lastJwxtRequestAt = DateTime.now();
+        completer.completeError(error, stackTrace);
+      }
+    });
+    return completer.future;
+  }
+
   /// 确保指定子系统已建立有效会话（并发调用共享同一单飞 Future）。
   Future<TSession> ensureService<TSession>(
     ServiceContract<TSession> contract, {
@@ -643,8 +672,8 @@ class AhpuAuthEngine {
     }
 
     // 多模块同时冷启动时，先单飞建立 CAS 票根 CASTGC，后续各服务直接 SSO 免密放行
-    if (_casWarmInflight != null) {
-      await _casWarmInflight;
+    if (_casSubmitInflight != null) {
+      await _casSubmitInflight;
     }
     try {
       final Uri landingUri = await _casAcquireLanding(
@@ -708,34 +737,67 @@ class AhpuAuthEngine {
 
   Future<Uri> _casAcquireLanding(
     String serviceUrl,
-    PortalCredential cred,
-  ) async {
+    PortalCredential cred, {
+    bool allowRetryAfterWait = true,
+  }) async {
     final String loginUrl = buildCasLoginUrl(_authBase, serviceUrl);
     try {
-      final (Response<dynamic> openRes, Uri openLanded) =
-          await _followAuthOnlyRedirects(
-            await pool.sendCampus(
-              RequestOptions(
-                path: loginUrl,
-                method: 'GET',
-                headers: const <String, dynamic>{
-                  'Accept': 'text/html,application/xhtml+xml',
-                },
-              ),
-              followRedirects: false,
-            ),
-          );
-
-      // 已有有效 CASTGC 票根，服务端直接 302 派发业务 ST 票据
-      if (!openLanded.path.contains(_loginPath)) {
-        _log.debug(
-          'cas.sso_reused',
-          fields: <String, Object?>{
-            'landingHost': openLanded.host,
-            'landingPath': openLanded.path,
-          },
+      // 若已有全局 CAS 表单提交在途，先等待其拿到 CASTGC 再走 SSO 302 免密放行
+      final Future<void>? activeSubmit = _casSubmitInflight;
+      if (activeSubmit != null) {
+        await activeSubmit;
+        return _casAcquireLanding(
+          serviceUrl,
+          cred,
+          allowRetryAfterWait: false,
         );
-        return openLanded;
+      }
+
+      // 已有 CASTGC 票根时直接尝试快速 SSO 换票（可并发，不触发登录页表单冲突）
+      final List<Cookie> existingCookies = await pool.cookieJar.loadForRequest(
+        Uri.parse(loginUrl),
+      );
+      final bool hasTgc = existingCookies.any(
+        (Cookie c) =>
+            c.name.toUpperCase() == 'CASTGC' && c.value.trim().isNotEmpty,
+      );
+
+      Response<dynamic>? prefetchedFormRes;
+      if (hasTgc) {
+        final (Response<dynamic> openRes, Uri openLanded) =
+            await _followAuthOnlyRedirects(
+              await pool.sendCampus(
+                RequestOptions(
+                  path: loginUrl,
+                  method: 'GET',
+                  headers: const <String, dynamic>{
+                    'Accept': 'text/html,application/xhtml+xml',
+                  },
+                ),
+                followRedirects: false,
+              ),
+            );
+
+        // 已有有效 CASTGC 票根，服务端直接 302 派发业务 ST 票据
+        if (!openLanded.path.contains(_loginPath)) {
+          _log.debug(
+            'cas.sso_reused',
+            fields: <String, Object?>{
+              'landingHost': openLanded.host,
+              'landingPath': openLanded.path,
+            },
+          );
+          return openLanded;
+        }
+        prefetchedFormRes = openRes;
+      }
+
+      if (!allowRetryAfterWait) {
+        throw const CampusAuthError(
+          '统一身份认证会话未就绪，请稍后重试',
+          code: 'cas_sso_not_ready',
+          stage: 'cas.opening',
+        );
       }
 
       // 需要密码表单登录时：纯网页会话模式无法自动填密，直接引导网页补签
@@ -748,18 +810,23 @@ class AhpuAuthEngine {
         );
       }
 
-      // 需要密码表单登录时加单飞锁，避免并发提交多个 CAS 表单触发验证码风控
-      if (_casWarmInflight != null) {
-        await _casWarmInflight;
-        return await _casAcquireLanding(serviceUrl, cred);
+      // 需要密码表单登录时加全局单飞锁（覆盖开表单 GET 到提交 POST，杜绝并发冲毁 JSESSIONID）
+      final Future<void>? racingSubmit = _casSubmitInflight;
+      if (racingSubmit != null) {
+        await racingSubmit;
+        return _casAcquireLanding(
+          serviceUrl,
+          cred,
+          allowRetryAfterWait: false,
+        );
       }
 
       final Completer<void> gate = Completer<void>();
-      _casWarmInflight = gate.future;
+      unawaited(gate.future.catchError((Object _, StackTrace _) {}));
+      _casSubmitInflight = gate.future;
       try {
         // 关键修复：若此前 CookieJar 残留失效 CASTGC / 冲突 SESSION，清理 authserver
         // 域 Cookie 后重新拉取干净表单再提交，彻底避免双 SESSION 触发 401 打爆验证码风控。
-        Response<dynamic> formRes = openRes;
         final List<Cookie> staleCasCookies = await pool.cookieJar
             .loadForRequest(Uri.parse(loginUrl));
         final bool hadStaleTgc = staleCasCookies.any(
@@ -767,6 +834,13 @@ class AhpuAuthEngine {
         );
         if (hadStaleTgc) {
           await pool.clearHostCookies(CampusHosts.authserver);
+          prefetchedFormRes = null;
+        }
+
+        Response<dynamic> formRes;
+        if (prefetchedFormRes != null) {
+          formRes = prefetchedFormRes;
+        } else {
           final (Response<dynamic> freshRes, Uri freshLanded) =
               await _followAuthOnlyRedirects(
                 await pool.sendCampus(
@@ -781,6 +855,7 @@ class AhpuAuthEngine {
                 ),
               );
           if (!freshLanded.path.contains(_loginPath)) {
+            if (!gate.isCompleted) gate.complete();
             return freshLanded;
           }
           formRes = freshRes;
@@ -862,11 +937,15 @@ class AhpuAuthEngine {
             'landingPath': landed.path,
           },
         );
+        if (!gate.isCompleted) gate.complete();
         return landed;
+      } catch (error, stackTrace) {
+        if (!gate.isCompleted) gate.completeError(error, stackTrace);
+        rethrow;
       } finally {
         if (!gate.isCompleted) gate.complete();
-        if (identical(_casWarmInflight, gate.future)) {
-          _casWarmInflight = null;
+        if (identical(_casSubmitInflight, gate.future)) {
+          _casSubmitInflight = null;
         }
       }
     } on DioException catch (err, st) {
