@@ -56,7 +56,8 @@ class AhpuNextApp extends StatefulWidget {
   State<AhpuNextApp> createState() => _AhpuNextAppState();
 }
 
-class _AhpuNextAppState extends State<AhpuNextApp> {
+class _AhpuNextAppState extends State<AhpuNextApp>
+    with WidgetsBindingObserver {
   static const String _themeCacheKey = 'theme_config';
 
   late final HotCache _cache;
@@ -79,6 +80,7 @@ class _AhpuNextAppState extends State<AhpuNextApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _cache = widget.cache ?? HotCache.instance;
     _ownsThemeController = widget.themeController == null;
     if (widget.themeController != null) {
@@ -215,7 +217,16 @@ class _AhpuNextAppState extends State<AhpuNextApp> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && widget.autoRefreshWeather) {
+      unawaited(_weatherController.refresh());
+      _scheduleWidgetSync();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _widgetSyncTimer?.cancel();
     _initialSyncGen++;
     _authEngine.credential.removeListener(_onCredentialChanged);

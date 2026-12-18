@@ -1,0 +1,770 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../core/calendar/ahpu_calendar.dart';
+import '../../core/design/prism.dart';
+import 'timetable_controller.dart';
+import 'timetable_models.dart';
+
+const List<String> _kDayHeaders = <String>['一', '二', '三', '四', '五', '六', '日'];
+
+/// 单节课轻量详情弹窗（供首页「今日课表」单节点击与周课表页复用）。
+void showCourseQuickDetailSheet(
+  BuildContext context, {
+  required ScheduledClass scheduled,
+  bool isEndingCourse = false,
+  VoidCallback? onEdit,
+  VoidCallback? onDelete,
+  VoidCallback? onOpenTimetable,
+}) {
+  final CourseItem c = scheduled.course;
+  final CourseSlot s = scheduled.slot;
+  final int sIdx = (s.startNode - 1).clamp(
+    0,
+    AhpuCalendar.standardPeriods.length - 1,
+  );
+  final int eIdx = (s.endNode - 1).clamp(
+    0,
+    AhpuCalendar.standardPeriods.length - 1,
+  );
+  final String timeRange =
+      '${AhpuCalendar.standardPeriods[sIdx].start}–${AhpuCalendar.standardPeriods[eIdx].end}';
+
+  final String parityHint = _describeWeekParity(s.weeks);
+  final String weeksText = s.weeksLabel.isEmpty
+      ? '全学期'
+      : (parityHint.isEmpty ? s.weeksLabel : '${s.weeksLabel}（$parityHint）');
+
+  showPrismSheet<void>(
+    context: context,
+    title: c.name,
+    builder: (BuildContext ctx) {
+      final PrismPalette p = PrismPalette.of(ctx);
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            if (isEndingCourse) ...<Widget>[
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: ShapeDecoration(
+                  color: p.warningContainer,
+                  shape: PrismShape.rounded(PrismRadius.md),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.flag_rounded,
+                      size: 16,
+                      color: p.onWarningContainer,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '本节是该课程本学期最后一次上课（结课）',
+                        style: PrismTypography.caption1.copyWith(
+                          color: p.onWarningContainer,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+            PrismBlock(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  TimetableDetailRow(
+                    icon: Icons.person_outline_rounded,
+                    label: '任课教师',
+                    value: s.teacher.isEmpty ? '教务暂未公布' : s.teacher,
+                  ),
+                  const SizedBox(height: 10),
+                  TimetableDetailRow(
+                    icon: Icons.location_on_outlined,
+                    label: '上课地点',
+                    value: s.room.isEmpty ? '地点待定' : s.room,
+                  ),
+                  const SizedBox(height: 10),
+                  TimetableDetailRow(
+                    icon: Icons.schedule_rounded,
+                    label: '节次时间',
+                    value:
+                        '周${_kDayHeaders[(s.dayOfWeek - 1).clamp(0, 6)]} 第 ${s.startNode}-${s.endNode} 节（$timeRange）',
+                  ),
+                  const SizedBox(height: 10),
+                  TimetableDetailRow(
+                    icon: Icons.date_range_rounded,
+                    label: '上课周次',
+                    value: weeksText,
+                  ),
+                  if (c.code.isNotEmpty || c.credit != null) ...<Widget>[
+                    const SizedBox(height: 10),
+                    TimetableDetailRow(
+                      icon: Icons.tag_rounded,
+                      label: '课程信息',
+                      value: <String>[
+                        if (c.code.isNotEmpty) c.code,
+                        if (c.credit != null) '${c.credit} 学分',
+                      ].join(' · '),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (onEdit != null ||
+                onDelete != null ||
+                onOpenTimetable != null) ...<Widget>[
+              const SizedBox(height: PrismSpacing.md),
+              Row(
+                children: <Widget>[
+                  if (onEdit != null)
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          onEdit();
+                        },
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                        label: const Text('编辑课程'),
+                      ),
+                    ),
+                  if (onEdit != null && onDelete != null)
+                    const SizedBox(width: 10),
+                  if (onDelete != null)
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: p.danger,
+                        ),
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          onDelete();
+                        },
+                        icon: const Icon(
+                          Icons.delete_outline_rounded,
+                          size: 18,
+                        ),
+                        label: const Text('删除课程'),
+                      ),
+                    ),
+                  if (onEdit == null &&
+                      onDelete == null &&
+                      onOpenTimetable != null)
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          onOpenTimetable();
+                        },
+                        icon: const Icon(
+                          Icons.calendar_month_rounded,
+                          size: 18,
+                        ),
+                        label: const Text('查看完整周课表'),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// 考试单场详情弹窗（供周课表叠显考试卡与首页置顶考试行共用）。
+void showTimetableExamDetailSheet(BuildContext context, ExamItem exam) {
+  showPrismSheet<void>(
+    context: context,
+    title: '${exam.courseName} · 考试',
+    builder: (BuildContext ctx) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+        child: PrismBlock(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              TimetableDetailRow(
+                icon: Icons.event_rounded,
+                label: '考试日期',
+                value:
+                    '${exam.date.year}年${exam.date.month}月${exam.date.day}日 ${exam.timeRange}',
+              ),
+              const SizedBox(height: 10),
+              TimetableDetailRow(
+                icon: Icons.location_on_outlined,
+                label: '考场座位',
+                value: <String>[
+                  if (exam.room.isNotEmpty) exam.room,
+                  if (exam.seat.isNotEmpty) '${exam.seat}号座',
+                ].join(' · '),
+              ),
+              if (exam.batchName.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 10),
+                TimetableDetailRow(
+                  icon: Icons.layers_outlined,
+                  label: '考试批次',
+                  value: exam.batchName,
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// 手动添加或编辑课程弹窗（全部下拉框启用 `isExpanded` 与紧凑内边距，彻底消除 320dp 溢出）。
+void showTimetableCourseFormSheet(
+  BuildContext context, {
+  required TimetableController controller,
+  CourseItem? editing,
+  CourseSlot? editingSlot,
+  int? editingSlotIndex,
+}) {
+  final CourseSlot? firstSlot =
+      editingSlot ??
+      (editing != null && editing.slots.isNotEmpty ? editing.slots.first : null);
+  final TextEditingController nameCtrl = TextEditingController(
+    text: editing?.name ?? '',
+  );
+  final TextEditingController teacherCtrl = TextEditingController(
+    text: firstSlot?.teacher ?? '',
+  );
+  final TextEditingController roomCtrl = TextEditingController(
+    text: firstSlot?.room ?? '',
+  );
+  int day = firstSlot?.dayOfWeek ?? DateTime.now().weekday;
+  int startNode = firstSlot?.startNode ?? 1;
+  int endNode = firstSlot?.endNode ?? 2;
+  int startWeek = firstSlot != null && firstSlot.weeks.isNotEmpty
+      ? firstSlot.weeks.first
+      : 1;
+  int endWeek = firstSlot != null && firstSlot.weeks.isNotEmpty
+      ? firstSlot.weeks.last
+      : 16;
+  int weekParity = 0; // 0 全部, 1 单周, 2 双周
+
+  InputDecoration compactDropdownDecoration(String label) => InputDecoration(
+    labelText: label,
+    isDense: true,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+  );
+
+  showPrismSheet<void>(
+    context: context,
+    title: editing == null ? '手动添加课程' : '编辑课程',
+    builder: (BuildContext ctx) {
+      return StatefulBuilder(
+        builder: (BuildContext ctx, StateSetter setSheetState) {
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: '课程名称'),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: TextField(
+                        controller: teacherCtrl,
+                        decoration: const InputDecoration(labelText: '教师'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: roomCtrl,
+                        decoration: const InputDecoration(labelText: '教室'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        initialValue: day,
+                        isExpanded: true,
+                        iconSize: 18,
+                        decoration: compactDropdownDecoration('星期'),
+                        items: List<DropdownMenuItem<int>>.generate(
+                          7,
+                          (int i) => DropdownMenuItem<int>(
+                            value: i + 1,
+                            child: Text(
+                              '周${_kDayHeaders[i]}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                        onChanged: (int? v) {
+                          if (v != null) setSheetState(() => day = v);
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        initialValue: startNode,
+                        isExpanded: true,
+                        iconSize: 18,
+                        decoration: compactDropdownDecoration('起始节'),
+                        items: List<DropdownMenuItem<int>>.generate(
+                          12,
+                          (int i) => DropdownMenuItem<int>(
+                            value: i + 1,
+                            child: Text(
+                              '第${i + 1}节',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                        onChanged: (int? v) {
+                          if (v != null) {
+                            setSheetState(() {
+                              startNode = v;
+                              if (endNode < startNode) endNode = startNode;
+                            });
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        initialValue: endNode,
+                        isExpanded: true,
+                        iconSize: 18,
+                        decoration: compactDropdownDecoration('结束节'),
+                        items: List<DropdownMenuItem<int>>.generate(
+                          12,
+                          (int i) => DropdownMenuItem<int>(
+                            value: i + 1,
+                            child: Text(
+                              '第${i + 1}节',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                        onChanged: (int? v) {
+                          if (v != null && v >= startNode) {
+                            setSheetState(() => endNode = v);
+                          }
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        initialValue: startWeek,
+                        isExpanded: true,
+                        iconSize: 18,
+                        decoration: compactDropdownDecoration('起始周'),
+                        items: List<DropdownMenuItem<int>>.generate(
+                          20,
+                          (int i) => DropdownMenuItem<int>(
+                            value: i + 1,
+                            child: Text(
+                              '第${i + 1}周',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                        onChanged: (int? v) {
+                          if (v != null) {
+                            setSheetState(() {
+                              startWeek = v;
+                              if (endWeek < startWeek) endWeek = startWeek;
+                            });
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        initialValue: endWeek,
+                        isExpanded: true,
+                        iconSize: 18,
+                        decoration: compactDropdownDecoration('结束周'),
+                        items: List<DropdownMenuItem<int>>.generate(
+                          20,
+                          (int i) => DropdownMenuItem<int>(
+                            value: i + 1,
+                            child: Text(
+                              '第${i + 1}周',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                        onChanged: (int? v) {
+                          if (v != null && v >= startWeek) {
+                            setSheetState(() => endWeek = v);
+                          }
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                PrismSegmentedControl<int>(
+                  height: 36,
+                  selected: weekParity,
+                  onChanged: (int v) => setSheetState(() => weekParity = v),
+                  items: const <PrismSegmentItem<int>>[
+                    PrismSegmentItem<int>(value: 0, label: '全部周'),
+                    PrismSegmentItem<int>(value: 1, label: '仅单周'),
+                    PrismSegmentItem<int>(value: 2, label: '仅双周'),
+                  ],
+                ),
+                const SizedBox(height: PrismSpacing.md),
+                FilledButton(
+                  onPressed: () {
+                    final String title = nameCtrl.text.trim();
+                    if (title.isEmpty) return;
+                    final List<int> weeks = <int>[
+                      for (int w = startWeek; w <= endWeek; w++)
+                        if (weekParity == 0 ||
+                            (weekParity == 1 && w.isOdd) ||
+                            (weekParity == 2 && w.isEven))
+                          w,
+                    ];
+                    final CourseSlot nextSlot = CourseSlot(
+                      dayOfWeek: day,
+                      startNode: startNode,
+                      endNode: endNode,
+                      weeks: weeks,
+                      teacher: teacherCtrl.text.trim(),
+                      room: roomCtrl.text.trim(),
+                    );
+                    final CourseItem next = CourseItem(
+                      id:
+                          editing?.id ??
+                          'manual_${DateTime.now().millisecondsSinceEpoch}',
+                      name: title,
+                      code: editing?.code ?? '',
+                      credit: editing?.credit,
+                      isManual: editing?.isManual ?? true,
+                      slots: <CourseSlot>[nextSlot],
+                    );
+                    Navigator.of(ctx).pop();
+                    if (editing == null) {
+                      unawaited(controller.addManualCourse(next));
+                    } else {
+                      unawaited(
+                        controller.updateCourse(
+                          next,
+                          slotIndex: editingSlotIndex,
+                          updatedSlot: nextSlot,
+                        ),
+                      );
+                    }
+                  },
+                  child: Text(editing == null ? '保存到课表' : '保存修改'),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+    },
+  );
+}
+
+/// 删除单周或整门课程确认弹窗。
+void showTimetableDeleteScopeSheet(
+  BuildContext context, {
+  required TimetableController controller,
+  required ScheduledClass scheduled,
+  required int selectedWeek,
+}) {
+  showPrismSheet<void>(
+    context: context,
+    title: '删除「${scheduled.course.name}」',
+    builder: (BuildContext ctx) {
+      final PrismPalette p = PrismPalette.of(ctx);
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
+        child: PrismListGroup(
+          children: <Widget>[
+            PrismListTile(
+              title: '仅删除第 $selectedWeek 周的这一节',
+              subtitle: '保留其他教学周与该课其余上课时间',
+              leadingIcon: Icons.event_busy_outlined,
+              leadingTint: p.warning,
+              onTap: () {
+                Navigator.of(ctx).pop();
+                unawaited(
+                  controller.removeSlotInWeek(
+                    courseId: scheduled.course.id,
+                    targetSlot: scheduled.slot,
+                    week: selectedWeek,
+                  ),
+                );
+              },
+            ),
+            PrismListTile(
+              title: '删除整门课程（全部周次）',
+              subtitle: '彻底移除该课程的所有上课时段（可在课表管理恢复教务课程）',
+              leadingIcon: Icons.delete_forever_outlined,
+              leadingTint: p.danger,
+              onTap: () {
+                Navigator.of(ctx).pop();
+                unawaited(controller.removeCourse(scheduled.course.id));
+              },
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// 切换教学周弹窗。
+void showTimetableWeekPickerSheet(
+  BuildContext context, {
+  required AhpuSemesterCalendar sem,
+  required TimetableSnapshot? snapshot,
+  required int selectedWeek,
+  required ValueChanged<int> onWeekSelected,
+}) {
+  showPrismSheet<void>(
+    context: context,
+    title: '切换教学周（支持左右滑动）',
+    builder: (BuildContext ctx) {
+      final PrismPalette p = PrismPalette.of(ctx);
+      final int curWeek = sem.weekOf(DateTime.now()).clamp(1, sem.maxWeeks);
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: List<Widget>.generate(sem.maxWeeks, (int i) {
+            final int w = i + 1;
+            final bool selected = w == selectedWeek;
+            final bool isCur = w == curWeek;
+            int count = 0;
+            if (snapshot != null) {
+              for (int d = 1; d <= 7; d++) {
+                count += snapshot.classesOn(week: w, dayOfWeek: d).length;
+              }
+            }
+            return PrismStatusChip(
+              label: isCur
+                  ? '第$w周·本周'
+                  : (count > 0 ? '第$w周($count)' : '第$w周'),
+              backgroundColor: selected
+                  ? p.accent
+                  : (isCur ? p.accentContainer : p.surfaceBlock),
+              foregroundColor: selected
+                  ? p.onAccent
+                  : (isCur ? p.onAccentContainer : p.textPrimary),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                onWeekSelected(w);
+              },
+            );
+          }),
+        ),
+      );
+    },
+  );
+}
+
+/// 切换教务学期弹窗。
+void showTimetableTermPickerSheet(
+  BuildContext context, {
+  required TimetableController controller,
+}) {
+  final List<EamsTermOption> terms = controller.terms;
+  if (terms.isEmpty) {
+    unawaited(controller.sync());
+    return;
+  }
+  showPrismSheet<void>(
+    context: context,
+    title: '切换教务学期',
+    builder: (BuildContext ctx) {
+      final String? current = controller.snapshot?.termCode;
+      return ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        children: <Widget>[
+          PrismListGroup(
+            children: terms
+                .map(
+                  (EamsTermOption t) => PrismListTile(
+                    title: t.displayName,
+                    subtitle: t.termCode,
+                    showChevron: false,
+                    trailing: t.termCode == current
+                        ? const Icon(Icons.check_rounded, size: 18)
+                        : null,
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      unawaited(controller.sync(termCode: t.termCode));
+                    },
+                  ),
+                )
+                .toList(growable: false),
+          ),
+        ],
+      );
+    },
+  );
+}
+
+/// 某日二课钉选活动日程弹窗。
+void showTimetablePinnedEventsSheet(
+  BuildContext context, {
+  required DateTime date,
+  required List<TimetablePinnedEvent> events,
+}) {
+  showPrismSheet<void>(
+    context: context,
+    title: '${date.month}月${date.day}日 · 二课活动日程',
+    builder: (BuildContext ctx) {
+      final PrismPalette p = PrismPalette.of(ctx);
+      return ListView.separated(
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        itemCount: events.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 8),
+        itemBuilder: (_, int i) {
+          final TimetablePinnedEvent e = events[i];
+          return PrismCard(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    if (e.category.isNotEmpty) ...<Widget>[
+                      PrismStatusChip(
+                        label: e.category,
+                        backgroundColor: p.accentContainer,
+                        foregroundColor: p.onAccentContainer,
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    if (e.isLongTerm)
+                      PrismStatusChip(
+                        label: '长期活动',
+                        backgroundColor: p.surfaceBlock,
+                        foregroundColor: p.textSecondary,
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  e.title,
+                  style: PrismTypography.headline.copyWith(
+                    color: p.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${e.startTime}${e.endTime.isEmpty ? '' : ' ～ ${e.endTime}'}'
+                  '${e.location.isEmpty ? '' : '\n地点：${e.location}'}',
+                  style: PrismTypography.caption1.copyWith(
+                    color: p.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+    },
+  );
+}
+
+/// 详情弹窗通用图文行。
+class TimetableDetailRow extends StatelessWidget {
+  const TimetableDetailRow({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        SizedBox(
+          height: 22,
+          child: Center(child: Icon(icon, size: 16, color: p.accent)),
+        ),
+        const SizedBox(width: 8),
+        SizedBox(
+          width: 68,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 1.5),
+            child: Text(
+              label,
+              style: PrismTypography.footnote.copyWith(
+                color: p.textSecondary,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ),
+        Expanded(
+          child: Text(
+            value,
+            style: PrismTypography.body.copyWith(
+              color: p.textPrimary,
+              fontWeight: FontWeight.w500,
+              height: 1.4,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+String _describeWeekParity(List<int> weeks) {
+  if (weeks.length < 2) return '';
+  final bool allOdd = weeks.every((int w) => w.isOdd);
+  if (allOdd) return '单周';
+  final bool allEven = weeks.every((int w) => w.isEven);
+  if (allEven) return '双周';
+  return '';
+}

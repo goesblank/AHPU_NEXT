@@ -7,7 +7,12 @@ import '../../core/calendar/ahpu_calendar.dart';
 import '../../core/design/prism.dart';
 import 'timetable_controller.dart';
 import 'timetable_models.dart';
+import 'timetable_schedule_engine.dart';
 import 'timetable_settings_page.dart';
+import 'timetable_sheets.dart';
+
+export 'exams_page.dart';
+export 'timetable_sheets.dart';
 
 /// 12 节次安工程周课表页（左右滑动切周、考试卡片叠显、多学期切换、加课/改课、ICS 日历导出与设置）。
 class TimetablePage extends StatefulWidget {
@@ -122,574 +127,34 @@ class _TimetablePageState extends State<TimetablePage> {
     );
   }
 
-  void _showPinnedEventsSheet(DateTime date, List<TimetablePinnedEvent> events) {
-    showPrismSheet<void>(
-      context: context,
-      title: '${date.month}月${date.day}日 · 二课活动日程',
-      builder: (BuildContext ctx) {
-        final PrismPalette p = PrismPalette.of(ctx);
-        return ListView.separated(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-          itemCount: events.length,
-          separatorBuilder: (_, _) => const SizedBox(height: 8),
-          itemBuilder: (_, int i) {
-            final TimetablePinnedEvent e = events[i];
-            return PrismCard(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      if (e.category.isNotEmpty) ...<Widget>[
-                        PrismStatusChip(
-                          label: e.category,
-                          backgroundColor: p.accentContainer,
-                          foregroundColor: p.onAccentContainer,
-                        ),
-                        const SizedBox(width: 6),
-                      ],
-                      if (e.isLongTerm)
-                        PrismStatusChip(
-                          label: '长期活动',
-                          backgroundColor: p.surfaceBlock,
-                          foregroundColor: p.textSecondary,
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    e.title,
-                    style: PrismTypography.headline.copyWith(
-                      color: p.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${e.startTime}${e.endTime.isEmpty ? '' : ' ～ ${e.endTime}'}'
-                    '${e.location.isEmpty ? '' : '\n地点：${e.location}'}',
-                    style: PrismTypography.caption1.copyWith(
-                      color: p.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  void _showWeekPicker(AhpuSemesterCalendar sem, TimetableSnapshot? snap) {
-    showPrismSheet<void>(
-      context: context,
-      title: '切换教学周（支持左右滑动）',
-      builder: (BuildContext ctx) {
-        final PrismPalette p = PrismPalette.of(ctx);
-        final int curWeek = sem.weekOf(DateTime.now()).clamp(1, sem.maxWeeks);
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: List<Widget>.generate(sem.maxWeeks, (int i) {
-              final int w = i + 1;
-              final bool selected = w == _selectedWeek;
-              final bool isCur = w == curWeek;
-              int count = 0;
-              if (snap != null) {
-                for (int d = 1; d <= 7; d++) {
-                  count += snap.classesOn(week: w, dayOfWeek: d).length;
-                }
-              }
-              return PrismStatusChip(
-                label: isCur
-                    ? '第$w周·本周'
-                    : (count > 0 ? '第$w周($count)' : '第$w周'),
-                backgroundColor: selected
-                    ? p.accent
-                    : (isCur ? p.accentContainer : p.surfaceBlock),
-                foregroundColor: selected
-                    ? p.onAccent
-                    : (isCur ? p.onAccentContainer : p.textPrimary),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _jumpToWeek(w, sem.maxWeeks);
-                },
-              );
-            }),
-          ),
-        );
-      },
-    );
-  }
-
-  void _showTermPicker() {
-    final List<EamsTermOption> terms = widget.controller.terms;
-    if (terms.isEmpty) {
-      unawaited(widget.controller.sync());
-      return;
-    }
-    showPrismSheet<void>(
-      context: context,
-      title: '切换教务学期',
-      builder: (BuildContext ctx) {
-        final String? current = widget.controller.snapshot?.termCode;
-        return ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-          children: <Widget>[
-            PrismListGroup(
-              children: terms
-                  .map(
-                    (EamsTermOption t) => PrismListTile(
-                      title: t.displayName,
-                      subtitle: t.termCode,
-                      showChevron: false,
-                      trailing: t.termCode == current
-                          ? const Icon(Icons.check_rounded, size: 18)
-                          : null,
-                      onTap: () {
-                        Navigator.of(ctx).pop();
-                        unawaited(widget.controller.sync(termCode: t.termCode));
-                      },
-                    ),
-                  )
-                  .toList(growable: false),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  void _showDeleteScopeSheet(ScheduledClass sc) {
-    showPrismSheet<void>(
-      context: context,
-      title: '删除「${sc.course.name}」',
-      builder: (BuildContext ctx) {
-        final PrismPalette p = PrismPalette.of(ctx);
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
-          child: PrismListGroup(
-            children: <Widget>[
-              PrismListTile(
-                title: '仅删除第 $_selectedWeek 周的这一节',
-                subtitle: '保留其他教学周与该课其余上课时间',
-                leadingIcon: Icons.event_busy_outlined,
-                leadingTint: p.warning,
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  unawaited(
-                    widget.controller.removeSlotInWeek(
-                      courseId: sc.course.id,
-                      targetSlot: sc.slot,
-                      week: _selectedWeek,
-                    ),
-                  );
-                },
-              ),
-              PrismListTile(
-                title: '删除整门课程（全部周次）',
-                subtitle: '彻底移除该课程的所有上课时段（可在课表管理恢复教务课程）',
-                leadingIcon: Icons.delete_forever_outlined,
-                leadingTint: p.danger,
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  unawaited(widget.controller.removeCourse(sc.course.id));
-                },
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  void _showCourseDetail(ScheduledClass sc) {
+  void _showCourseDetail(ScheduledClass sc, {required int weekNum}) {
     final CourseItem c = sc.course;
     final CourseSlot s = sc.slot;
-    final int sIdx = (s.startNode - 1).clamp(
-      0,
-      AhpuCalendar.standardPeriods.length - 1,
+    final bool isEnding = TimetableScheduleEngine.isLastSessionOfCourse(
+      course: c,
+      slot: s,
+      currentWeek: weekNum,
     );
-    final int eIdx = (s.endNode - 1).clamp(
-      0,
-      AhpuCalendar.standardPeriods.length - 1,
-    );
-    final String timeRange =
-        '${AhpuCalendar.standardPeriods[sIdx].start} - ${AhpuCalendar.standardPeriods[eIdx].end}';
-
-    showPrismSheet<void>(
-      context: context,
-      title: c.name,
-      builder: (BuildContext ctx) {
-        final PrismPalette p = PrismPalette.of(ctx);
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              PrismBlock(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    _DetailRow(
-                      icon: Icons.person_outline_rounded,
-                      label: '任课教师',
-                      value: s.teacher.isEmpty ? '教务暂未公布' : s.teacher,
-                    ),
-                    const SizedBox(height: 10),
-                    _DetailRow(
-                      icon: Icons.location_on_outlined,
-                      label: '上课地点',
-                      value: s.room.isEmpty ? '地点待定' : s.room,
-                    ),
-                    const SizedBox(height: 10),
-                    _DetailRow(
-                      icon: Icons.schedule_rounded,
-                      label: '节次时间',
-                      value:
-                          '周${_dayHeaders[s.dayOfWeek - 1]} 第 ${s.startNode}-${s.endNode} 节（$timeRange）',
-                    ),
-                    const SizedBox(height: 10),
-                    _DetailRow(
-                      icon: Icons.date_range_rounded,
-                      label: '上课周次',
-                      value: s.weeksLabel.isEmpty ? '全学期' : s.weeksLabel,
-                    ),
-                    if (c.code.isNotEmpty || c.credit != null) ...<Widget>[
-                      const SizedBox(height: 10),
-                      _DetailRow(
-                        icon: Icons.tag_rounded,
-                        label: '课程信息',
-                        value: <String>[
-                          if (c.code.isNotEmpty) c.code,
-                          if (c.credit != null) '${c.credit} 学分',
-                        ].join(' · '),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(height: PrismSpacing.md),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () {
-                        Navigator.of(ctx).pop();
-                        final int slotIdx = c.slots.indexOf(s);
-                        _showCourseFormSheet(
-                          editing: c,
-                          editingSlot: s,
-                          editingSlotIndex: slotIdx >= 0 ? slotIdx : 0,
-                        );
-                      },
-                      icon: const Icon(Icons.edit_outlined, size: 18),
-                      label: const Text('编辑课程'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: p.danger,
-                      ),
-                      onPressed: () {
-                        Navigator.of(ctx).pop();
-                        _showDeleteScopeSheet(sc);
-                      },
-                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                      label: const Text('删除课程'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
+    showCourseQuickDetailSheet(
+      context,
+      scheduled: sc,
+      isEndingCourse: isEnding,
+      onEdit: () {
+        final int slotIdx = c.slots.indexOf(s);
+        showTimetableCourseFormSheet(
+          context,
+          controller: widget.controller,
+          editing: c,
+          editingSlot: s,
+          editingSlotIndex: slotIdx >= 0 ? slotIdx : 0,
         );
       },
-    );
-  }
-
-  void _showExamDetail(ExamItem exam) {
-    showPrismSheet<void>(
-      context: context,
-      title: '${exam.courseName} · 考试',
-      builder: (BuildContext ctx) {
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-          child: PrismBlock(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                _DetailRow(
-                  icon: Icons.event_rounded,
-                  label: '考试日期',
-                  value:
-                      '${exam.date.year}年${exam.date.month}月${exam.date.day}日 ${exam.timeRange}',
-                ),
-                const SizedBox(height: 10),
-                _DetailRow(
-                  icon: Icons.location_on_outlined,
-                  label: '考场座位',
-                  value: <String>[
-                    if (exam.room.isNotEmpty) exam.room,
-                    if (exam.seat.isNotEmpty) '${exam.seat}号座',
-                  ].join(' · '),
-                ),
-                if (exam.batchName.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 10),
-                  _DetailRow(
-                    icon: Icons.layers_outlined,
-                    label: '考试批次',
-                    value: exam.batchName,
-                  ),
-                ],
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  void _showCourseFormSheet({
-    CourseItem? editing,
-    CourseSlot? editingSlot,
-    int? editingSlotIndex,
-  }) {
-    final CourseSlot? firstSlot =
-        editingSlot ??
-        (editing != null && editing.slots.isNotEmpty ? editing.slots.first : null);
-    final TextEditingController nameCtrl = TextEditingController(
-      text: editing?.name ?? '',
-    );
-    final TextEditingController teacherCtrl = TextEditingController(
-      text: firstSlot?.teacher ?? '',
-    );
-    final TextEditingController roomCtrl = TextEditingController(
-      text: firstSlot?.room ?? '',
-    );
-    int day = firstSlot?.dayOfWeek ?? DateTime.now().weekday;
-    int startNode = firstSlot?.startNode ?? 1;
-    int endNode = firstSlot?.endNode ?? 2;
-    int startWeek = firstSlot != null && firstSlot.weeks.isNotEmpty
-        ? firstSlot.weeks.first
-        : 1;
-    int endWeek = firstSlot != null && firstSlot.weeks.isNotEmpty
-        ? firstSlot.weeks.last
-        : 16;
-    int weekParity = 0; // 0 全部, 1 单周, 2 双周
-
-    showPrismSheet<void>(
-      context: context,
-      title: editing == null ? '手动添加课程' : '编辑课程',
-      builder: (BuildContext ctx) {
-        return StatefulBuilder(
-          builder: (BuildContext ctx, StateSetter setSheetState) {
-            return SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  TextField(
-                    controller: nameCtrl,
-                    decoration: const InputDecoration(labelText: '课程名称'),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: TextField(
-                          controller: teacherCtrl,
-                          decoration: const InputDecoration(labelText: '教师'),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: roomCtrl,
-                          decoration: const InputDecoration(labelText: '教室'),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: DropdownButtonFormField<int>(
-                          initialValue: day,
-                          decoration: const InputDecoration(labelText: '星期'),
-                          items: List<DropdownMenuItem<int>>.generate(
-                            7,
-                            (int i) => DropdownMenuItem<int>(
-                              value: i + 1,
-                              child: Text('周${_dayHeaders[i]}'),
-                            ),
-                          ),
-                          onChanged: (int? v) {
-                            if (v != null) setSheetState(() => day = v);
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: DropdownButtonFormField<int>(
-                          initialValue: startNode,
-                          decoration: const InputDecoration(labelText: '起始节'),
-                          items: List<DropdownMenuItem<int>>.generate(
-                            12,
-                            (int i) => DropdownMenuItem<int>(
-                              value: i + 1,
-                              child: Text('第${i + 1}节'),
-                            ),
-                          ),
-                          onChanged: (int? v) {
-                            if (v != null) {
-                              setSheetState(() {
-                                startNode = v;
-                                if (endNode < startNode) endNode = startNode;
-                              });
-                            }
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: DropdownButtonFormField<int>(
-                          initialValue: endNode,
-                          decoration: const InputDecoration(labelText: '结束节'),
-                          items: List<DropdownMenuItem<int>>.generate(
-                            12,
-                            (int i) => DropdownMenuItem<int>(
-                              value: i + 1,
-                              child: Text('第${i + 1}节'),
-                            ),
-                          ),
-                          onChanged: (int? v) {
-                            if (v != null && v >= startNode) {
-                              setSheetState(() => endNode = v);
-                            }
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: DropdownButtonFormField<int>(
-                          initialValue: startWeek,
-                          decoration: const InputDecoration(labelText: '起始周'),
-                          items: List<DropdownMenuItem<int>>.generate(
-                            20,
-                            (int i) => DropdownMenuItem<int>(
-                              value: i + 1,
-                              child: Text('第${i + 1}周'),
-                            ),
-                          ),
-                          onChanged: (int? v) {
-                            if (v != null) {
-                              setSheetState(() {
-                                startWeek = v;
-                                if (endWeek < startWeek) endWeek = startWeek;
-                              });
-                            }
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: DropdownButtonFormField<int>(
-                          initialValue: endWeek,
-                          decoration: const InputDecoration(labelText: '结束周'),
-                          items: List<DropdownMenuItem<int>>.generate(
-                            20,
-                            (int i) => DropdownMenuItem<int>(
-                              value: i + 1,
-                              child: Text('第${i + 1}周'),
-                            ),
-                          ),
-                          onChanged: (int? v) {
-                            if (v != null && v >= startWeek) {
-                              setSheetState(() => endWeek = v);
-                            }
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  PrismSegmentedControl<int>(
-                    height: 36,
-                    selected: weekParity,
-                    onChanged: (int v) => setSheetState(() => weekParity = v),
-                    items: const <PrismSegmentItem<int>>[
-                      PrismSegmentItem<int>(value: 0, label: '全部周'),
-                      PrismSegmentItem<int>(value: 1, label: '仅单周'),
-                      PrismSegmentItem<int>(value: 2, label: '仅双周'),
-                    ],
-                  ),
-                  const SizedBox(height: PrismSpacing.md),
-                  FilledButton(
-                    onPressed: () {
-                      final String title = nameCtrl.text.trim();
-                      if (title.isEmpty) return;
-                      final List<int> weeks = <int>[
-                        for (int w = startWeek; w <= endWeek; w++)
-                          if (weekParity == 0 ||
-                              (weekParity == 1 && w.isOdd) ||
-                              (weekParity == 2 && w.isEven))
-                            w,
-                      ];
-                      final CourseSlot nextSlot = CourseSlot(
-                        dayOfWeek: day,
-                        startNode: startNode,
-                        endNode: endNode,
-                        weeks: weeks,
-                        teacher: teacherCtrl.text.trim(),
-                        room: roomCtrl.text.trim(),
-                      );
-                      final CourseItem next = CourseItem(
-                        id:
-                            editing?.id ??
-                            'manual_${DateTime.now().millisecondsSinceEpoch}',
-                        name: title,
-                        code: editing?.code ?? '',
-                        credit: editing?.credit,
-                        isManual: editing?.isManual ?? true,
-                        slots: <CourseSlot>[nextSlot],
-                      );
-                      Navigator.of(ctx).pop();
-                      if (editing == null) {
-                        unawaited(widget.controller.addManualCourse(next));
-                      } else {
-                        unawaited(
-                          widget.controller.updateCourse(
-                            next,
-                            slotIndex: editingSlotIndex,
-                            updatedSlot: nextSlot,
-                          ),
-                        );
-                      }
-                    },
-                    child: Text(editing == null ? '保存到课表' : '保存修改'),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
+      onDelete: () => showTimetableDeleteScopeSheet(
+        context,
+        controller: widget.controller,
+        scheduled: sc,
+        selectedWeek: _selectedWeek,
+      ),
     );
   }
 
@@ -748,7 +213,13 @@ class _TimetablePageState extends State<TimetablePage> {
             Expanded(
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: () => _showWeekPicker(sem, widget.controller.snapshot),
+                onTap: () => showTimetableWeekPickerSheet(
+                  context,
+                  sem: sem,
+                  snapshot: widget.controller.snapshot,
+                  selectedWeek: _selectedWeek,
+                  onWeekSelected: (int w) => _jumpToWeek(w, sem.maxWeeks),
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
@@ -826,7 +297,10 @@ class _TimetablePageState extends State<TimetablePage> {
               return PrismPairedPillActions(
                 firstIcon: Icons.add_rounded,
                 firstTooltip: '手动加课',
-                onFirstTap: () => _showCourseFormSheet(),
+                onFirstTap: () => showTimetableCourseFormSheet(
+                  context,
+                  controller: widget.controller,
+                ),
                 secondIcon: Icons.refresh_rounded,
                 secondTooltip: '同步教务课表',
                 secondLoading: widget.controller.loading,
@@ -840,7 +314,10 @@ class _TimetablePageState extends State<TimetablePage> {
             onSelected: (String action) {
               switch (action) {
                 case 'term':
-                  _showTermPicker();
+                  showTimetableTermPickerSheet(
+                    context,
+                    controller: widget.controller,
+                  );
                 case 'exams':
                   context.push('/apps/exams');
                 case 'settings':
@@ -1037,7 +514,11 @@ class _TimetablePageState extends State<TimetablePage> {
                           .toList(growable: false);
                       return GestureDetector(
                         onTap: dayPins.isNotEmpty
-                            ? () => _showPinnedEventsSheet(dt, dayPins)
+                            ? () => showTimetablePinnedEventsSheet(
+                                context,
+                                date: dt,
+                                events: dayPins,
+                              )
                             : null,
                         child: Container(
                           margin: const EdgeInsets.symmetric(horizontal: 2),
@@ -1165,6 +646,7 @@ class _TimetablePageState extends State<TimetablePage> {
                                 child: GestureDetector(
                                   onTap: () => _showCourseDetail(
                                     ScheduledClass(course: c, slot: s),
+                                    weekNum: weekNum,
                                   ),
                                   child: Container(
                                     padding: const EdgeInsets.all(4.5),
@@ -1242,7 +724,8 @@ class _TimetablePageState extends State<TimetablePage> {
                               height: height,
                               child: PrismPressSurface(
                                 radius: 8,
-                                onTap: () => _showCourseDetail(sc),
+                                onTap: () =>
+                                    _showCourseDetail(sc, weekNum: weekNum),
                                 child: Container(
                                   padding: const EdgeInsets.fromLTRB(
                                     4.5,
@@ -1355,7 +838,8 @@ class _TimetablePageState extends State<TimetablePage> {
                               height: height,
                               child: PrismPressSurface(
                                 radius: 8,
-                                onTap: () => _showExamDetail(exam),
+                                onTap: () =>
+                                    showTimetableExamDetailSheet(context, exam),
                                 child: Container(
                                   padding: const EdgeInsets.fromLTRB(
                                     5,
@@ -1606,304 +1090,4 @@ class _TimetableGridPainter extends CustomPainter {
       oldDelegate.rowHeight != rowHeight ||
       oldDelegate.lineColor != lineColor ||
       oldDelegate.sectionLineColor != sectionLineColor;
-}
-
-class _DetailRow extends StatelessWidget {
-  const _DetailRow({
-    required this.icon,
-    required this.label,
-    required this.value,
-  });
-
-  final IconData icon;
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    final PrismPalette p = PrismPalette.of(context);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        SizedBox(
-          height: 22,
-          child: Center(child: Icon(icon, size: 16, color: p.accent)),
-        ),
-        const SizedBox(width: 8),
-        SizedBox(
-          width: 68,
-          child: Padding(
-            padding: const EdgeInsets.only(top: 1.5),
-            child: Text(
-              label,
-              style: PrismTypography.footnote.copyWith(
-                color: p.textSecondary,
-                height: 1.35,
-              ),
-            ),
-          ),
-        ),
-        Expanded(
-          child: Text(
-            value,
-            style: PrismTypography.body.copyWith(
-              color: p.textPrimary,
-              fontWeight: FontWeight.w500,
-              height: 1.4,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// 考试安排分组页（待考 / 已结束 / 考试时间待定 + 手动添加考试）。
-class ExamsPage extends StatefulWidget {
-  const ExamsPage({super.key, required this.controller});
-
-  final TimetableController controller;
-
-  @override
-  State<ExamsPage> createState() => _ExamsPageState();
-}
-
-class _ExamsPageState extends State<ExamsPage> {
-  @override
-  void initState() {
-    super.initState();
-    if (widget.controller.snapshot == null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(widget.controller.sync());
-      });
-    }
-  }
-
-  void _showAddExamSheet() {
-    final TextEditingController nameCtrl = TextEditingController();
-    final TextEditingController timeCtrl = TextEditingController(
-      text: '09:00-11:00',
-    );
-    final TextEditingController roomCtrl = TextEditingController();
-    final TextEditingController seatCtrl = TextEditingController();
-    DateTime pickedDate = DateTime.now().add(const Duration(days: 7));
-
-    showPrismSheet<void>(
-      context: context,
-      title: '手动添加考试日程',
-      builder: (BuildContext ctx) {
-        return StatefulBuilder(
-          builder: (BuildContext ctx, StateSetter setSheetState) {
-            return SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  TextField(
-                    controller: nameCtrl,
-                    decoration: const InputDecoration(labelText: '考试科目'),
-                  ),
-                  const SizedBox(height: 10),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('考试日期'),
-                    trailing: Text(
-                      '${pickedDate.year}-${pickedDate.month.toString().padLeft(2, '0')}-${pickedDate.day.toString().padLeft(2, '0')}',
-                    ),
-                    onTap: () async {
-                      final DateTime? d = await showDatePicker(
-                        context: ctx,
-                        initialDate: pickedDate,
-                        firstDate: DateTime(2025),
-                        lastDate: DateTime(2030),
-                      );
-                      if (d != null) setSheetState(() => pickedDate = d);
-                    },
-                  ),
-                  TextField(
-                    controller: timeCtrl,
-                    decoration: const InputDecoration(
-                      labelText: '时间段（如 15:00-17:00）',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: TextField(
-                          controller: roomCtrl,
-                          decoration: const InputDecoration(labelText: '考场'),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: seatCtrl,
-                          decoration: const InputDecoration(labelText: '座号'),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: PrismSpacing.md),
-                  FilledButton(
-                    onPressed: () {
-                      final String name = nameCtrl.text.trim();
-                      if (name.isEmpty) return;
-                      Navigator.of(ctx).pop();
-                      unawaited(
-                        widget.controller.addManualExam(
-                          ExamItem(
-                            id: 'exam_${DateTime.now().millisecondsSinceEpoch}',
-                            courseName: name,
-                            date: pickedDate,
-                            timeRange: timeCtrl.text.trim(),
-                            room: roomCtrl.text.trim(),
-                            seat: seatCtrl.text.trim(),
-                            batchName: '手动添加',
-                          ),
-                        ),
-                      );
-                    },
-                    child: const Text('保存到考试安排'),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final PrismPalette p = PrismPalette.of(context);
-    final DateTime now = DateTime.now();
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('考试安排'),
-        actions: <Widget>[
-          IconButton(
-            tooltip: '手动添加考试',
-            onPressed: _showAddExamSheet,
-            icon: const Icon(Icons.add_rounded),
-          ),
-          IconButton(
-            tooltip: '刷新考试安排',
-            onPressed: widget.controller.loading
-                ? null
-                : () => widget.controller.sync(),
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-        ],
-      ),
-      body: ListenableBuilder(
-        listenable: widget.controller,
-        builder: (BuildContext context, _) {
-          final TimetableSnapshot? snap = widget.controller.snapshot;
-          final List<ExamItem> all = snap?.exams ?? const <ExamItem>[];
-          final List<ExamItem> upcoming =
-              all.where((ExamItem e) => !e.isFinishedAt(now)).toList();
-          final List<ExamItem> finished =
-              all.where((ExamItem e) => e.isFinishedAt(now)).toList();
-          final List<UnscheduledExam> unscheduled =
-              snap?.unscheduledExams ?? const <UnscheduledExam>[];
-
-          return RefreshIndicator(
-            color: p.accent,
-            onRefresh: () => widget.controller.sync(),
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(
-                PrismSpacing.pageHorizontal,
-                PrismSpacing.xs,
-                PrismSpacing.pageHorizontal,
-                PrismSpacing.xxl,
-              ),
-              children: <Widget>[
-                if (upcoming.isEmpty && finished.isEmpty && unscheduled.isEmpty)
-                  PrismCard(
-                    child: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 28),
-                        child: Text(
-                          widget.controller.loading
-                              ? '正在同步教务考试安排…'
-                              : (widget.controller.error ?? '当前学期暂无考试安排'),
-                          style: PrismTypography.footnote.copyWith(
-                            color: p.textSecondary,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                if (upcoming.isNotEmpty) ...<Widget>[
-                  PrismListGroup(
-                    header: '即将考试（${upcoming.length}）',
-                    children: upcoming
-                        .map((ExamItem e) => _ExamTile(exam: e, finished: false))
-                        .toList(growable: false),
-                  ),
-                  const SizedBox(height: PrismSpacing.lg),
-                ],
-                if (finished.isNotEmpty) ...<Widget>[
-                  PrismListGroup(
-                    header: '已结束（${finished.length}）',
-                    children: finished
-                        .map((ExamItem e) => _ExamTile(exam: e, finished: true))
-                        .toList(growable: false),
-                  ),
-                  const SizedBox(height: PrismSpacing.lg),
-                ],
-                if (unscheduled.isNotEmpty)
-                  PrismListGroup(
-                    header: '考试时间待定（${unscheduled.length}）',
-                    children: unscheduled
-                        .map(
-                          (UnscheduledExam u) => PrismListTile(
-                            title: u.courseName,
-                            subtitle:
-                                u.remark.isEmpty ? '时间地点待教务处发布' : u.remark,
-                            showChevron: false,
-                          ),
-                        )
-                        .toList(growable: false),
-                  ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _ExamTile extends StatelessWidget {
-  const _ExamTile({required this.exam, required this.finished});
-
-  final ExamItem exam;
-  final bool finished;
-
-  @override
-  Widget build(BuildContext context) {
-    final PrismPalette p = PrismPalette.of(context);
-    final String detail = <String>[
-      '${exam.date.month}月${exam.date.day}日 ${exam.timeRange}',
-      if (exam.room.isNotEmpty) exam.room,
-      if (exam.seat.isNotEmpty) '${exam.seat}号座',
-    ].join(' · ');
-    return PrismListTile(
-      title: exam.courseName,
-      subtitle: detail,
-      leadingIcon: Icons.assignment_turned_in_rounded,
-      leadingTint: finished ? p.textTertiary : p.danger,
-      showChevron: false,
-      trailing: PrismStatusChip(
-        label: finished ? '已结束' : '待考',
-        backgroundColor: finished ? p.surfaceBlock : p.dangerContainer,
-        foregroundColor: finished ? p.textSecondary : p.onDangerContainer,
-      ),
-    );
-  }
 }

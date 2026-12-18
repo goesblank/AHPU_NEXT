@@ -14,6 +14,8 @@ import '../../features/electricity/electricity_models.dart';
 import '../../features/electricity/electricity_page.dart';
 import '../../features/timetable/timetable_controller.dart';
 import '../../features/timetable/timetable_models.dart';
+import '../../features/timetable/timetable_schedule_engine.dart';
+import '../../features/timetable/timetable_sheets.dart';
 import '../../features/weather/weather_controller.dart';
 import '../../features/weather/weather_models.dart';
 import '../../features/weather/weather_sheet.dart';
@@ -63,7 +65,7 @@ class HomeTab extends StatefulWidget {
   State<HomeTab> createState() => _HomeTabState();
 }
 
-class _HomeTabState extends State<HomeTab> {
+class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
   static const List<String> _weekdays = <String>[
     '周一',
     '周二',
@@ -75,7 +77,10 @@ class _HomeTabState extends State<HomeTab> {
   ];
 
   Timer? _updateTimer;
+  Timer? _minuteTimer;
   bool _updateChecked = false;
+  bool _finishedExpanded = false;
+  DateTime _now = DateTime.now();
 
   WeatherController get weatherController => widget.weatherController;
   ElectricityController get electricityController => widget.electricityController;
@@ -87,6 +92,8 @@ class _HomeTabState extends State<HomeTab> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _startMinuteTimer();
     if (widget.enableAutoUpdateCheck && !_updateChecked) {
       _updateChecked = true;
       _updateTimer = Timer(const Duration(milliseconds: 2600), () {
@@ -95,8 +102,40 @@ class _HomeTabState extends State<HomeTab> {
     }
   }
 
+  void _startMinuteTimer() {
+    _minuteTimer?.cancel();
+    _minuteTimer = Timer.periodic(const Duration(seconds: 60), (_) {
+      if (mounted) {
+        setState(() => _now = DateTime.now());
+      }
+    });
+  }
+
+  void _stopMinuteTimer() {
+    _minuteTimer?.cancel();
+    _minuteTimer = null;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      // 回到前台立即校准时钟并重启 60 秒倒计时定时器
+      if (mounted) {
+        setState(() => _now = DateTime.now());
+      }
+      _startMinuteTimer();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      // 切到后台暂停定时器避免空转耗电
+      _stopMinuteTimer();
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _stopMinuteTimer();
     _updateTimer?.cancel();
     super.dispose();
   }
@@ -119,7 +158,7 @@ class _HomeTabState extends State<HomeTab> {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    final DateTime now = DateTime.now();
+    final DateTime now = _now;
     final AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(now);
     final String weekday = _weekdays[now.weekday - 1];
     final String weekStatus = sem.statusLabelAt(now);
@@ -432,53 +471,47 @@ class _HomeTabState extends State<HomeTab> {
                     ),
                     const SizedBox(height: PrismSpacing.cardGap),
 
-                    // 2. 今日课表卡 + 清晰天气微胶囊与出行提示
+                    // 2. 今日课表卡（统一由 TimetableScheduleEngine 驱动：三态/倒计时/考试置顶/结课/明日早八/单节详情）
                     ListenableBuilder(
                       listenable: Listenable.merge(<Listenable>[
                         timetableController,
                         weatherController,
                       ]),
                       builder: (BuildContext context, _) {
-                        final TimetableSettings ttSettings =
-                            timetableController.settings;
-                        final List<ScheduledClass> todayClasses =
-                            timetableController.classesForDate(now);
-                        final List<ScheduledClass> todayRemaining =
-                            timetableController.remainingClassesForDate(now);
-                        final DateTime tomorrow = now.add(
-                          const Duration(days: 1),
-                        );
-                        final List<ScheduledClass> tomorrowClasses =
-                            timetableController.classesForDate(tomorrow);
-                        final bool showingTomorrow =
-                            ttSettings.showTomorrowOnHome &&
-                            todayRemaining.isEmpty &&
-                            tomorrowClasses.isNotEmpty;
-                        final List<ScheduledClass> displayClasses =
-                            showingTomorrow
-                            ? tomorrowClasses
-                            : (todayRemaining.isNotEmpty
-                                  ? todayRemaining
-                                  : todayClasses);
-                        final int maxHomeItems = ttSettings.homeMaxItems;
+                        final HomeSchedulePlan plan =
+                            TimetableScheduleEngine.buildHomePlan(
+                              controller: timetableController,
+                              now: now,
+                            );
+                        final int maxHomeItems =
+                            timetableController.settings.homeMaxItems;
                         final CampusWeatherSnapshot? weatherSnap =
                             weatherController.enabled
                             ? weatherController.current
                             : null;
-                        final WeatherTravelTip? tip = weatherSnap == null
+                        final ({DateTime start, DateTime end})? nextWin =
+                            plan.nextWeatherWindow;
+                        final WeatherTravelTip? tip =
+                            (weatherSnap == null || nextWin == null)
                             ? null
                             : buildTimetableWeatherTip(
                                 weather: weatherSnap,
                                 now: now,
-                                windows: todayClasses.isNotEmpty
-                                    ? timetableController.classWindowsForDate(
-                                        now,
-                                      )
-                                    : timetableController.classWindowsForDate(
-                                        tomorrow,
-                                      ),
-                                isTomorrow: todayClasses.isEmpty,
+                                windows: <({DateTime start, DateTime end})>[
+                                  nextWin,
+                                ],
+                                isTomorrow: plan.weatherWindowIsTomorrow,
+                                nextClassWindow: nextWin,
                               );
+
+                        final String cardTitle = plan.showingTomorrow
+                            ? (plan.hadClassesOrExamsToday
+                                  ? '今日已上完 · 明日课表'
+                                  : '明日课表')
+                            : '今日课表';
+                        final String cardSubtitle = plan.showingTomorrow
+                            ? '${plan.tomorrowDate.month}月${plan.tomorrowDate.day}日 ${TimetableScheduleEngine.weekdayLabel(plan.tomorrowDate.weekday)} · 共 ${plan.tomorrowClasses.length} 节'
+                            : '$weekday · $weekStatus';
 
                         return PrismCard(
                           isolateRepaint: true,
@@ -500,14 +533,14 @@ class _HomeTabState extends State<HomeTab> {
                                           CrossAxisAlignment.start,
                                       children: <Widget>[
                                         Text(
-                                          showingTomorrow ? '明日课表' : '今日课表',
+                                          cardTitle,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: PrismTypography.headline
                                               .copyWith(color: p.textPrimary),
                                         ),
                                         Text(
-                                          '$weekday · $weekStatus',
+                                          cardSubtitle,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: PrismTypography.caption2
@@ -533,6 +566,43 @@ class _HomeTabState extends State<HomeTab> {
                                     ),
                                 ],
                               ),
+                              if (plan.showingTomorrow &&
+                                  plan.hasTomorrowEarlyEight) ...<Widget>[
+                                const SizedBox(height: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  decoration: ShapeDecoration(
+                                    color: p.warningContainer,
+                                    shape: PrismShape.pill(),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      Icon(
+                                        Icons.alarm_rounded,
+                                        size: 14,
+                                        color: p.onWarningContainer,
+                                      ),
+                                      const SizedBox(width: 5),
+                                      Flexible(
+                                        child: Text(
+                                          '明日早八 08:00 · 记得定好闹钟',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: PrismTypography.caption1
+                                              .copyWith(
+                                                color: p.onWarningContainer,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                               const SizedBox(height: PrismSpacing.sm),
                               if (timetableController.snapshot == null)
                                 PrismBlock(
@@ -553,105 +623,12 @@ class _HomeTabState extends State<HomeTab> {
                                     ],
                                   ),
                                 )
-                              else if (displayClasses.isEmpty)
-                                PrismBlock(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: <Widget>[
-                                      Text(
-                                        '今天没有课',
-                                        style: PrismTypography.subheadline
-                                            .copyWith(
-                                              color: p.textPrimary,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                      ),
-                                      const SizedBox(height: 3),
-                                      Text(
-                                        tomorrowClasses.isEmpty
-                                            ? '明天也没有课，好好休息'
-                                            : '明天共有 ${tomorrowClasses.length} 节排课 · 首节 ${tomorrowClasses.first.course.name}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: PrismTypography.caption1
-                                            .copyWith(color: p.textSecondary),
-                                      ),
-                                    ],
-                                  ),
-                                )
                               else
-                                PrismBlock(
-                                  child: Column(
-                                    children: <Widget>[
-                                      for (
-                                        int i = 0;
-                                        i < displayClasses.length &&
-                                            i < maxHomeItems;
-                                        i++
-                                      ) ...<Widget>[
-                                        Row(
-                                          children: <Widget>[
-                                            Container(
-                                              width: 3.5,
-                                              height: 28,
-                                              decoration: BoxDecoration(
-                                                color: showingTomorrow
-                                                    ? p.info
-                                                    : p.accent,
-                                                borderRadius:
-                                                    BorderRadius.circular(2),
-                                              ),
-                                            ),
-                                            const SizedBox(width: 10),
-                                            Expanded(
-                                              child: Column(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: <Widget>[
-                                                  Text(
-                                                    displayClasses[i]
-                                                        .course
-                                                        .name,
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: PrismTypography
-                                                        .subheadline
-                                                        .copyWith(
-                                                          color: p.textPrimary,
-                                                          fontWeight:
-                                                              FontWeight.w600,
-                                                        ),
-                                                  ),
-                                                  Text(
-                                                    '第${displayClasses[i].slot.startNode}-${displayClasses[i].slot.endNode}节'
-                                                    '${displayClasses[i].slot.room.isEmpty ? '' : ' · ${displayClasses[i].slot.room}'}'
-                                                    '${displayClasses[i].slot.teacher.isEmpty ? '' : ' · ${displayClasses[i].slot.teacher}'}',
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: PrismTypography
-                                                        .caption2
-                                                        .copyWith(
-                                                          color:
-                                                              p.textSecondary,
-                                                        ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        if (i < displayClasses.length - 1 &&
-                                            i < maxHomeItems - 1)
-                                          Divider(
-                                            height: 14,
-                                            color: p.divider,
-                                          ),
-                                      ],
-                                    ],
-                                  ),
+                                _buildHomeScheduleBody(
+                                  context,
+                                  p: p,
+                                  plan: plan,
+                                  maxHomeItems: maxHomeItems,
                                 ),
                               if (tip != null) ...<Widget>[
                                 const SizedBox(height: 8),
@@ -666,7 +643,7 @@ class _HomeTabState extends State<HomeTab> {
                                     Expanded(
                                       child: Text(
                                         tip.message,
-                                        maxLines: 1,
+                                        maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
                                         style: PrismTypography.caption1
                                             .copyWith(color: p.textSecondary),
@@ -1011,6 +988,438 @@ class _HomeTabState extends State<HomeTab> {
           ),
         ),
         const Positioned(top: 0, left: 0, right: 0, child: PrismTopFadeScrim()),
+      ],
+    );
+  }
+
+  Widget _buildHomeScheduleBody(
+    BuildContext context, {
+    required PrismPalette p,
+    required HomeSchedulePlan plan,
+    required int maxHomeItems,
+  }) {
+    // 场景 A：今日全部结束且切换到明日课表预览
+    if (plan.showingTomorrow) {
+      final List<ScheduledCourseState> shown = plan.tomorrowClasses
+          .take(maxHomeItems)
+          .toList(growable: false);
+      return PrismBlock(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            for (int i = 0; i < shown.length; i++) ...<Widget>[
+              _buildHomeCourseRow(
+                context,
+                p: p,
+                course: shown[i],
+                isTomorrow: true,
+              ),
+              if (i < shown.length - 1) Divider(height: 14, color: p.divider),
+            ],
+            if (plan.tomorrowClasses.length > shown.length) ...<Widget>[
+              const SizedBox(height: 8),
+              Text(
+                '明日共 ${plan.tomorrowClasses.length} 节 · 点击查看完整课表',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: PrismTypography.caption2.copyWith(color: p.textTertiary),
+              ),
+            ],
+            if (plan.todayFinished.isNotEmpty) ...<Widget>[
+              Divider(height: 16, color: p.divider),
+              _buildCollapsedFinishedSection(
+                context,
+                p: p,
+                finished: plan.todayFinished,
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    // 场景 B：今日既有考试或课程（含进行中/下一节/已结束）
+    final List<ScheduledExamState> activeExams = plan.activeTodayExams;
+    final List<ScheduledCourseState> activeCourses = plan.todayActive
+        .take(maxHomeItems)
+        .toList(growable: false);
+    final bool hasActiveRows =
+        activeExams.isNotEmpty || activeCourses.isNotEmpty;
+
+    if (hasActiveRows) {
+      final List<Widget> rows = <Widget>[];
+      for (final ScheduledExamState ex in activeExams) {
+        if (rows.isNotEmpty) rows.add(Divider(height: 14, color: p.divider));
+        rows.add(_buildHomeExamRow(context, p: p, state: ex));
+      }
+      for (final ScheduledCourseState course in activeCourses) {
+        if (rows.isNotEmpty) rows.add(Divider(height: 14, color: p.divider));
+        rows.add(
+          _buildHomeCourseRow(
+            context,
+            p: p,
+            course: course,
+            isTomorrow: false,
+          ),
+        );
+      }
+      if (plan.todayActive.length > activeCourses.length) {
+        rows.add(
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              '今日还有 ${plan.todayActive.length - activeCourses.length} 节待上 · 点击查看全部',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: PrismTypography.caption2.copyWith(color: p.textTertiary),
+            ),
+          ),
+        );
+      }
+      if (plan.todayFinished.isNotEmpty) {
+        rows.add(Divider(height: 16, color: p.divider));
+        rows.add(
+          _buildCollapsedFinishedSection(
+            context,
+            p: p,
+            finished: plan.todayFinished,
+          ),
+        );
+      }
+      return PrismBlock(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: rows,
+        ),
+      );
+    }
+
+    // 场景 C：今日无剩余课程且明日无课（周末/假期/顺延下一有课日）
+    final NextClassDayPreview? nextDay = plan.nextClassDay;
+    final String headline = plan.todayFinished.isNotEmpty
+        ? '今日课程已全部结束'
+        : (plan.isTomorrowWeekendNoClass ? '周末无课，好好休息' : '今天没有课');
+    final String detail;
+    if (plan.isTomorrowWeekendNoClass && nextDay != null) {
+      final ScheduledCourseState first = nextDay.courses.first;
+      final String earlyTag = nextDay.hasEarlyEight ? '（含早八）' : '';
+      detail =
+          '周末无课，好好休息 · 下一有课日 ${nextDay.dayTitle}$earlyTag 首节 ${first.startTimeText} ${first.item.course.name}';
+    } else if (plan.isTomorrowWeekendNoClass) {
+      detail = '周末无课，好好休息';
+    } else if (nextDay != null) {
+      final ScheduledCourseState first = nextDay.courses.first;
+      final String earlyTag = nextDay.hasEarlyEight ? ' · 含早八' : '';
+      detail =
+          '${nextDay.dayTitle}共 ${nextDay.courses.length} 节$earlyTag · 首节 ${first.startTimeText} ${first.item.course.name}';
+    } else {
+      detail = '近期暂无排课，享受自由时光';
+    }
+
+    return PrismBlock(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            headline,
+            style: PrismTypography.subheadline.copyWith(
+              color: p.textPrimary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            detail,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: PrismTypography.caption1.copyWith(color: p.textSecondary),
+          ),
+          if (plan.todayFinished.isNotEmpty) ...<Widget>[
+            Divider(height: 16, color: p.divider),
+            _buildCollapsedFinishedSection(
+              context,
+              p: p,
+              finished: plan.todayFinished,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHomeExamRow(
+    BuildContext context, {
+    required PrismPalette p,
+    required ScheduledExamState state,
+  }) {
+    final ExamItem ex = state.exam;
+    final String meta = <String>[
+      if (ex.timeRange.isNotEmpty) ex.timeRange,
+      if (ex.room.isNotEmpty) ex.room,
+      if (ex.seat.isNotEmpty) '${ex.seat}号座',
+    ].join(' · ');
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => showTimetableExamDetailSheet(context, ex),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Container(
+              width: 3.5,
+              height: 36,
+              margin: const EdgeInsets.only(top: 2),
+              decoration: BoxDecoration(
+                color: p.danger,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 1.5,
+                        ),
+                        decoration: ShapeDecoration(
+                          color: p.dangerContainer,
+                          shape: PrismShape.pill(),
+                        ),
+                        child: Text(
+                          state.isOngoing ? '考试中' : '考试',
+                          style: PrismTypography.caption2.copyWith(
+                            color: p.onDangerContainer,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          ex.courseName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PrismTypography.subheadline.copyWith(
+                            color: p.textPrimary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (meta.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 2),
+                    Text(
+                      meta,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: PrismTypography.caption2.copyWith(
+                        color: p.textSecondary,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHomeCourseRow(
+    BuildContext context, {
+    required PrismPalette p,
+    required ScheduledCourseState course,
+    required bool isTomorrow,
+    bool dimmed = false,
+  }) {
+    final CourseSlot slot = course.item.slot;
+    final bool isOngoing = !isTomorrow && course.status == CourseSessionStatus.ongoing;
+    final bool isNextUp = !isTomorrow && course.status == CourseSessionStatus.nextUp;
+    final Color barColor = dimmed
+        ? p.textTertiary.withValues(alpha: 0.45)
+        : (isTomorrow
+              ? p.info
+              : (isOngoing || isNextUp
+                    ? p.accent
+                    : p.accent.withValues(alpha: 0.55)));
+    final String? badgeText = isTomorrow ? null : course.statusBadgeText;
+    final String metaLine = <String>[
+      '第${slot.startNode}-${slot.endNode}节',
+      course.timeRangeText,
+      if (slot.room.isNotEmpty) slot.room,
+      if (slot.teacher.isNotEmpty) slot.teacher,
+    ].join(' · ');
+
+    final Widget rowContent = InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => showCourseQuickDetailSheet(
+        context,
+        scheduled: course.item,
+        isEndingCourse: course.isEndingCourse,
+        onOpenTimetable: () => context.push('/apps/timetable'),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Container(
+              width: 3.5,
+              height: badgeText != null ? 44 : 34,
+              margin: const EdgeInsets.only(top: 2),
+              decoration: BoxDecoration(
+                color: barColor,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          course.item.course.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PrismTypography.subheadline.copyWith(
+                            color: dimmed ? p.textSecondary : p.textPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      if (course.isEndingCourse) ...<Widget>[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1,
+                          ),
+                          decoration: ShapeDecoration(
+                            color: p.warningContainer,
+                            shape: PrismShape.pill(),
+                          ),
+                          child: Text(
+                            '结课',
+                            style: PrismTypography.caption2.copyWith(
+                              color: p.onWarningContainer,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  if (badgeText != null) ...<Widget>[
+                    const SizedBox(height: 3),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 1.5,
+                      ),
+                      decoration: ShapeDecoration(
+                        color: isOngoing ? p.accent : p.accentContainer,
+                        shape: PrismShape.pill(),
+                      ),
+                      child: Text(
+                        badgeText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: PrismTypography.caption2.copyWith(
+                          color: isOngoing ? p.onAccent : p.onAccentContainer,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 2),
+                  Text(
+                    metaLine,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: PrismTypography.caption2.copyWith(
+                      color: dimmed ? p.textTertiary : p.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (!dimmed) return rowContent;
+    return Opacity(opacity: 0.62, child: rowContent);
+  }
+
+  Widget _buildCollapsedFinishedSection(
+    BuildContext context, {
+    required PrismPalette p,
+    required List<ScheduledCourseState> finished,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => setState(() => _finishedExpanded = !_finishedExpanded),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Row(
+              children: <Widget>[
+                Icon(
+                  Icons.check_circle_outline_rounded,
+                  size: 14,
+                  color: p.textTertiary,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    _finishedExpanded
+                        ? '已结束 ${finished.length} 节 · 点击收起'
+                        : '已结束 ${finished.length} 节 · 点击展开',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: PrismTypography.caption1.copyWith(
+                      color: p.textTertiary,
+                    ),
+                  ),
+                ),
+                Icon(
+                  _finishedExpanded
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                  size: 18,
+                  color: p.textTertiary,
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_finishedExpanded) ...<Widget>[
+          const SizedBox(height: 8),
+          for (int i = 0; i < finished.length; i++) ...<Widget>[
+            _buildHomeCourseRow(
+              context,
+              p: p,
+              course: finished[i],
+              isTomorrow: false,
+              dimmed: true,
+            ),
+            if (i < finished.length - 1) Divider(height: 12, color: p.divider),
+          ],
+        ],
       ],
     );
   }

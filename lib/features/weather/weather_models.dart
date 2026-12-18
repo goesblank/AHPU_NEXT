@@ -370,22 +370,48 @@ WeatherTravelTip? buildTimetableWeatherTip({
   required DateTime now,
   required List<({DateTime start, DateTime end})> windows,
   required bool isTomorrow,
+  ({DateTime start, DateTime end})? nextClassWindow,
 }) {
-  if (windows.isEmpty) return null;
+  // 1) 聚焦目标课程：优先使用显式传入的下一节课窗口；否则过滤掉已结束课程并取最近一节
+  ({DateTime start, DateTime end})? target = nextClassWindow;
+  if (target == null) {
+    final List<({DateTime start, DateTime end})> activeWindows =
+        windows
+            .where((w) => isTomorrow || w.end.isAfter(now))
+            .toList(growable: false)
+          ..sort((a, b) => a.start.compareTo(b.start));
+    if (activeWindows.isEmpty) return null;
+    target = activeWindows.first;
+  }
+
+  final DateTime windowStart = target.start.subtract(
+    const Duration(minutes: 30),
+  );
+  final DateTime windowEnd = target.end.add(const Duration(minutes: 30));
+  final DateTime preClassStart = windowStart;
+  final DateTime preClassEnd = target.start.add(const Duration(minutes: 15));
+  final DateTime postClassStart = target.end.subtract(
+    const Duration(minutes: 15),
+  );
+  final DateTime postClassEnd = windowEnd;
+
+  // 2) 严格过滤早于 now 的历史逐小时节点，仅保留与 [start-30min, end+30min] 重叠的未来/当前小时
   final List<HourlyWeather> matched = <HourlyWeather>[];
   for (final HourlyWeather h in weather.hourly) {
     final DateTime hEnd = h.time.add(const Duration(hours: 1));
-    for (final w in windows) {
-      final DateTime commuteStart = w.start.subtract(
-        const Duration(minutes: 30),
-      );
-      if (h.time.isBefore(w.end) && hEnd.isAfter(commuteStart)) {
-        matched.add(h);
-        break;
-      }
+    if (!isTomorrow && !hEnd.isAfter(now)) continue;
+    if (h.time.isBefore(windowEnd) && hEnd.isAfter(windowStart)) {
+      matched.add(h);
     }
   }
+  if (matched.isEmpty) return null;
 
+  bool overlaps(HourlyWeather h, DateTime s, DateTime e) {
+    final DateTime hEnd = h.time.add(const Duration(hours: 1));
+    return h.time.isBefore(e) && hEnd.isAfter(s);
+  }
+
+  // 3) 降水检测（优先课前出门窗口，其次课后返程窗口）
   HourlyWeather? rain;
   for (final HourlyWeather h in matched) {
     if (h.precipitationProbability >= 40 ||
@@ -399,12 +425,21 @@ WeatherTravelTip? buildTimetableWeatherTip({
   }
   if (rain != null) {
     final String label = rain.info.isPrecipitation ? rain.info.label : '降水';
-    final String prefix = isTomorrow ? '明日' : '';
+    final String prefix = isTomorrow ? '明日 ' : '';
     final String prob = rain.precipitationProbability > 0
         ? '（${rain.precipitationProbability}%）'
         : '';
+    final String timingText;
+    if (overlaps(rain, preClassStart, preClassEnd) &&
+        (isTomorrow || target.start.isAfter(now))) {
+      timingText = '$prefix${_hhmm(target.start)} 上课前';
+    } else if (overlaps(rain, postClassStart, postClassEnd)) {
+      timingText = '$prefix${_hhmm(target.end)} 下课前后';
+    } else {
+      timingText = '$prefix${_hhmm(rain.time)}前后';
+    }
     return WeatherTravelTip(
-      message: '$prefix${_hhmm(rain.time)}前后预计有$label$prob，记得带伞',
+      message: '$timingText预计有$label$prob，记得带伞',
       icon: rain.info.isSevere
           ? Icons.thunderstorm_outlined
           : Icons.umbrella_outlined,
@@ -412,24 +447,31 @@ WeatherTravelTip? buildTimetableWeatherTip({
     );
   }
 
+  // 4) 大风检测
   if (matched.any((HourlyWeather h) => h.windSpeedKmh >= 38)) {
     return WeatherTravelTip(
-      message: '${isTomorrow ? '明日' : '今日'}课间风力较大，出行注意防风',
+      message: '${isTomorrow ? '明日' : '今日'}上课前后风力较大，出行注意防风',
       icon: Icons.air_rounded,
     );
   }
 
-  if (matched.isNotEmpty) {
-    final HourlyWeather coldest = matched.reduce(
-      (HourlyWeather a, HourlyWeather b) =>
-          a.temperatureC <= b.temperatureC ? a : b,
+  // 5) 明显降温（较当前降温 >= 4°C）或低温（<= 4°C）检测
+  final HourlyWeather coldest = matched.reduce(
+    (HourlyWeather a, HourlyWeather b) =>
+        a.temperatureC <= b.temperatureC ? a : b,
+  );
+  final String prefix = isTomorrow ? '明日 ' : '';
+  if (coldest.temperatureC <= 4.0) {
+    return WeatherTravelTip(
+      message: '$prefix${_hhmm(target.start)} 上课时段气温约 ${coldest.temperatureC.round()}°C，注意添衣保暖',
+      icon: Icons.thermostat_outlined,
     );
-    if (coldest.temperatureC <= 4.0) {
-      return WeatherTravelTip(
-        message: '上课时段气温约 ${coldest.temperatureC.round()}°C，注意添衣保暖',
-        icon: Icons.thermostat_outlined,
-      );
-    }
+  }
+  if (weather.currentTempC - coldest.temperatureC >= 4.0) {
+    return WeatherTravelTip(
+      message: '$prefix${_hhmm(target.start)} 上课前后将降温至 ${coldest.temperatureC.round()}°C，注意添衣',
+      icon: Icons.thermostat_outlined,
+    );
   }
   return null;
 }

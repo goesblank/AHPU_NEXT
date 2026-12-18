@@ -20,7 +20,7 @@ class WeatherController extends ChangeNotifier {
   static final ScopedLogger _log = AppLog.logger('features.weather');
 
   static const String _endpoint = 'https://api.open-meteo.com/v1/forecast';
-  static const Duration _freshTtl = Duration(minutes: 30);
+  static const Duration _freshTtl = Duration(minutes: 15);
 
   final HttpPool _pool;
   final HotCache _cache;
@@ -80,7 +80,7 @@ class WeatherController extends ChangeNotifier {
     await refresh();
   }
 
-  /// 静默刷新当前校区天气（命中 30 分钟新鲜缓存且非强制刷新时不发起网络请求）。
+  /// 静默刷新当前校区天气（命中 15 分钟新鲜缓存且非强制刷新时不发起网络请求）。
   Future<void> refresh({bool force = false}) async {
     if (!_enabled) return;
     final CampusWeatherSnapshot? existing = _snapshots[_campus];
