@@ -1429,14 +1429,14 @@ void main() {
         MaterialApp(theme: lightTheme, home: const CalendarPage()),
       );
       await tester.pumpAndSettle();
-      expect(find.text('本学期重要安排'), findsOneWidget);
+      expect(find.textContaining('开学'), findsOneWidget);
       await tester.fling(
         find.byType(PageView),
         const Offset(-280, 0),
         1000,
       );
       await tester.pumpAndSettle();
-      expect(find.text('教学场所说明'), findsOneWidget);
+      expect(find.text('上午作息'), findsOneWidget);
 
       // 公告页左右滑动切换「全部 -> 教务处」
       final BulletinController bCtrl = BulletinController(
