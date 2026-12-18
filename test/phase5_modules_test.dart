@@ -3,8 +3,13 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ahpu_next/app/pages/info_pages.dart';
+import 'package:ahpu_next/app/tabs/profile_tab.dart';
+import 'package:ahpu_next/app/widgets/update_dialog.dart';
 import 'package:ahpu_next/core/auth/ahpu_auth_engine.dart';
 import 'package:ahpu_next/core/config/campus_config.dart';
+import 'package:ahpu_next/core/design/prism.dart';
+import 'package:ahpu_next/core/logging/app_log.dart';
+import 'package:ahpu_next/core/net/campus_net.dart';
 import 'package:ahpu_next/core/net/webvpn_codec.dart';
 import 'package:ahpu_next/core/storage/hot_cache.dart';
 import 'package:ahpu_next/core/storage/secure_vault.dart';
@@ -973,6 +978,234 @@ void main() {
         await cache.get<String>('settings', 'update_last_prompted_tag'),
         'v1.3.0',
       );
+    });
+
+    test('supports background download state machine and native progress notifications', () async {
+      final Directory tmpDir = await Directory.systemTemp.createTemp(
+        'ahpu_bg_dl_test_',
+      );
+      addTearDown(() async {
+        if (await tmpDir.exists()) {
+          await tmpDir.delete(recursive: true);
+        }
+      });
+
+      final Uint8List validApkBytes = Uint8List.fromList(<int>[
+        0x50,
+        0x4B,
+        0x03,
+        0x04,
+        ...List<int>.filled(256, 0x2A),
+      ]);
+      final File seedFile = File('${tmpDir.path}/seed_bg.apk');
+      await seedFile.writeAsBytes(validApkBytes, flush: true);
+      final String expectedSha = await AppUpdateService.computeFileSha256(
+        seedFile,
+      );
+
+      final List<String> notifiedStates = <String>[];
+      String completedApkPath = '';
+
+      final Dio fakeDio = Dio()
+        ..httpClientAdapter = _FakeUpdateAdapter((RequestOptions opt) async {
+          return ResponseBody.fromBytes(validApkBytes, 200);
+        });
+
+      final AppUpdateService svc = AppUpdateService(
+        dio: fakeDio,
+        cache: HotCache.inMemory(),
+        tempDirProvider: () async => tmpDir,
+        downloadNotifier: ({
+          required String state,
+          String title = '',
+          String body = '',
+          int progress = 0,
+          int maxProgress = 100,
+          bool indeterminate = true,
+          String apkPath = '',
+        }) async {
+          notifiedStates.add(state);
+          if (state == 'completed') {
+            completedApkPath = apkPath;
+          }
+        },
+      );
+
+      final AppReleaseInfo rel = AppReleaseInfo(
+        tag: 'v0.1.3',
+        name: 'AHPU Next v0.1.3',
+        body: '- 后台下载',
+        htmlUrl: 'https://github.com/goesblank/AHPU_NEXT/releases/tag/v0.1.3',
+        apkUrl:
+            'https://github.com/goesblank/AHPU_NEXT/releases/download/v0.1.3/app-release.apk',
+        sha256: expectedSha,
+        sizeBytes: validApkBytes.length,
+        mirrors: const <String>['https://mirror.example/'],
+      );
+
+      final String? saved = await svc.startDownload(rel, inBackground: true);
+      expect(saved, isNotNull);
+      expect(
+        svc.downloadState.value.status,
+        AppUpdateDownloadStatus.readyToInstall,
+      );
+      expect(svc.downloadState.value.inBackground, isTrue);
+      expect(svc.downloadState.value.downloadedPath, saved);
+      expect(notifiedStates, contains('downloading'));
+      expect(notifiedStates, contains('completed'));
+      expect(completedApkPath, saved);
+    });
+
+    testWidgets('update sheet renders buttons without clipping at 320dp + 1.3x', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 680);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final AppUpdateService svc = AppUpdateService(cache: HotCache.inMemory());
+      const AppReleaseInfo rel = AppReleaseInfo(
+        tag: 'v0.1.3',
+        name: 'AHPU Next v0.1.3',
+        body: '- 后台下载与按钮修复',
+        htmlUrl: 'https://github.com/goesblank/AHPU_NEXT/releases/tag/v0.1.3',
+        apkUrl:
+            'https://github.com/goesblank/AHPU_NEXT/releases/download/v0.1.3/app-release.apk',
+        sha256:
+            '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+        sizeBytes: 34475896,
+      );
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 680),
+            textScaler: TextScaler.linear(1.3),
+          ),
+          child: MaterialApp(
+            theme: PrismTheme.build(brightness: Brightness.light),
+            home: Builder(
+              builder: (BuildContext ctx) => Scaffold(
+                body: Center(
+                  child: FilledButton(
+                    onPressed: () => showAppUpdateSheet(
+                      ctx,
+                      release: rel,
+                      currentVersion: '0.1.2',
+                      isNewer: true,
+                      service: svc,
+                    ),
+                    child: const Text('打开更新'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('打开更新'));
+      await tester.pumpAndSettle();
+      expect(find.text('发现新版本 v0.1.3'), findsOneWidget);
+      expect(find.text('国内加速下载并安装'), findsOneWidget);
+      expect(find.text('浏览器查看'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('诊断日志默认关闭与版本号 5 连击开关', () {
+    test('AppLog defaults to disabled and skips recording until enabled', () async {
+      await AppLog.instance.clear();
+      AppLog.instance.loadEnabledState(false);
+      addTearDown(() async {
+        AppLog.instance.loadEnabledState(false);
+        await AppLog.instance.clear();
+      });
+
+      expect(AppLog.instance.isEnabled, isFalse);
+      AppLog.logger('test.gate').info('should.drop');
+      expect(AppLog.instance.entries, isEmpty);
+
+      AppLog.instance.setDiagnosticsEnabled(true);
+      expect(AppLog.instance.isEnabled, isTrue);
+      AppLog.logger('test.gate').info('should.record');
+      expect(
+        AppLog.instance.entries.any((LogEntry e) => e.event == 'should.record'),
+        isTrue,
+      );
+    });
+
+    testWidgets('AboutPage toggles diagnostics after 5 version taps and ProfileTab reflects visibility & tomorrow preview switch', (
+      WidgetTester tester,
+    ) async {
+      AppLog.instance.loadEnabledState(false);
+      addTearDown(() => AppLog.instance.loadEnabledState(false));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: PrismTheme.build(brightness: Brightness.light),
+          home: const AboutPage(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('诊断与本地日志'), findsNothing);
+      final Finder verFinder = find.textContaining('版本 ');
+      expect(verFinder, findsOneWidget);
+
+      for (int i = 0; i < 5; i++) {
+        await tester.tap(verFinder);
+        await tester.pump(const Duration(milliseconds: 80));
+      }
+      await tester.pumpAndSettle();
+
+      expect(AppLog.instance.isEnabled, isTrue);
+      expect(find.text('诊断与本地日志'), findsOneWidget);
+
+      // 验证 ProfileTab 同步展示诊断入口与「今日已上完与明日预览」默认开启开关
+      final HotCache cache = HotCache.inMemory();
+      final AhpuAuthEngine auth = AhpuAuthEngine(vault: SecureVault.inMemory());
+      final TimetableController ttCtrl = TimetableController(
+        auth: auth,
+        cache: cache,
+      );
+      final PrismThemeController themeCtrl = PrismThemeController();
+      addTearDown(themeCtrl.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: PrismTheme.build(brightness: Brightness.light),
+          home: Scaffold(
+            body: ProfileTab(
+              themeController: themeCtrl,
+              authEngine: auth,
+              netDetector: CampusNetDetector(
+                cache: cache,
+                probe: () async => true,
+              ),
+              weatherController: WeatherController(cache: cache),
+              timetableController: ttCtrl,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('今日已上完与明日预览'), findsOneWidget);
+      expect(ttCtrl.settings.showTomorrowOnHome, isTrue);
+
+      await tester.scrollUntilVisible(
+        find.text('诊断与本地日志'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('诊断与本地日志'), findsOneWidget);
+
+      AppLog.instance.setDiagnosticsEnabled(false);
+      await tester.pumpAndSettle();
+      expect(find.text('诊断与本地日志'), findsNothing);
+      expect(tester.takeException(), isNull);
     });
   });
 }

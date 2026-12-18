@@ -489,27 +489,26 @@ class _SecondClassPageState extends State<SecondClassPage>
                   Row(
                     children: <Widget>[
                       Expanded(
-                        child: SizedBox(
-                          height: 44,
-                          child: OutlinedButton(
-                            onPressed: () {
-                              Navigator.of(ctx).pop();
-                              unawaited(
-                                widget.controller.updateWarningConfig(
-                                  const SecondClassWarningConfig(),
-                                ),
-                              );
-                            },
-                            child: const Text('恢复学校默认'),
+                        child: OutlinedButton(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            unawaited(
+                              widget.controller.updateWarningConfig(
+                                const SecondClassWarningConfig(),
+                              ),
+                            );
+                          },
+                          child: const Text(
+                            '恢复学校默认',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: SizedBox(
-                          height: 44,
-                          child: FilledButton(
-                            onPressed: () {
+                        child: FilledButton(
+                          onPressed: () {
                               final double total =
                                   double.tryParse(totalCtrl.text.trim()) ?? 160;
                               final double term =
@@ -533,14 +532,17 @@ class _SecondClassPageState extends State<SecondClassPage>
                                     categoryTargets: cats,
                                   ),
                                 ),
-                              );
-                            },
-                            child: const Text('保存标准'),
+                                );
+                              },
+                              child: const Text(
+                                '保存标准',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
                           ),
-                        ),
+                        ],
                       ),
-                    ],
-                  ),
                 ],
               ),
             );

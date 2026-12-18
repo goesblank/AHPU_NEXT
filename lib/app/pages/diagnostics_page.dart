@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -11,6 +12,7 @@ import '../../core/config/app_meta.dart';
 import '../../core/design/prism.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/net/campus_net.dart';
+import '../../core/storage/hot_cache.dart';
 
 enum _LogFilter { all, issues, network }
 
@@ -253,18 +255,56 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                                     ),
                                   )
                                 : const Icon(Icons.ios_share_rounded, size: 18),
-                            label: Text(_exporting ? '正在生成日志…' : '一键导出日志文件'),
+                            label: Text(
+                              _exporting ? '正在生成日志…' : '一键导出日志文件',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 10),
                         OutlinedButton.icon(
                           onPressed: _copyExport,
                           icon: const Icon(Icons.copy_rounded, size: 16),
-                          label: const Text('复制'),
+                          label: const Text(
+                            '复制',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ],
                     ),
                     const SizedBox(height: PrismSpacing.sm),
+                    ValueListenableBuilder<bool>(
+                      valueListenable: AppLog.instance.diagnosticsEnabled,
+                      builder: (BuildContext context, bool enabled, _) {
+                        return Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Text(
+                                '开启诊断日志采集（关于页连点版本号 5 次可切换）',
+                                style: PrismTypography.footnote.copyWith(
+                                  color: p.textPrimary,
+                                ),
+                              ),
+                            ),
+                            Switch.adaptive(
+                              value: enabled,
+                              onChanged: (bool v) {
+                                AppLog.instance.setDiagnosticsEnabled(v);
+                                unawaited(
+                                  HotCache.instance.put(
+                                    'settings',
+                                    AppLog.enabledCacheKey,
+                                    v,
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
+                        );
+                      },
+                    ),
                     Row(
                       children: <Widget>[
                         Expanded(

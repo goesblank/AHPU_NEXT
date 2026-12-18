@@ -1,14 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/auth/ahpu_auth_engine.dart';
 import '../../core/config/app_meta.dart';
 import '../../core/design/prism.dart';
+import '../../core/logging/app_log.dart';
 import '../../core/net/campus_net.dart';
+import '../../features/timetable/timetable_controller.dart';
+import '../../features/timetable/timetable_models.dart';
 import '../../features/weather/weather_controller.dart';
 import '../../features/weather/weather_models.dart';
 
-/// 「我的」Tab：统一门户 Hero 卡、外观定制、网络模式、天气开关与诊断/关于。
+/// 「我的」Tab：统一门户 Hero 卡、外观定制、网络模式、天气与明日预览开关与隐私/关于。
 class ProfileTab extends StatelessWidget {
   const ProfileTab({
     super.key,
@@ -16,18 +21,22 @@ class ProfileTab extends StatelessWidget {
     required this.authEngine,
     required this.netDetector,
     required this.weatherController,
+    this.timetableController,
   });
 
   final PrismThemeController themeController;
   final AhpuAuthEngine authEngine;
   final CampusNetDetector netDetector;
   final WeatherController weatherController;
+  final TimetableController? timetableController;
 
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
     final bool useFloatingDock = themeController.config.useFloatingDock;
     final double topInset = MediaQuery.paddingOf(context).top;
+    final TimetableController ttCtrl =
+        timetableController ?? TimetableController.instance;
 
     return Stack(
       children: <Widget>[
@@ -37,7 +46,7 @@ class ProfileTab extends StatelessWidget {
             const SliverToBoxAdapter(
               child: PrismPageHeader(
                 title: '我的',
-                subtitle: '统一身份认证、外观定制与诊断工具',
+                subtitle: '统一身份认证、外观定制与课表偏好',
               ),
             ),
             SliverPadding(
@@ -257,36 +266,66 @@ class ProfileTab extends StatelessWidget {
                           );
                         },
                       ),
+                      ListenableBuilder(
+                        listenable: ttCtrl,
+                        builder: (BuildContext context, _) {
+                          final TimetableSettings s = ttCtrl.settings;
+                          return PrismListTile(
+                            title: '今日已上完与明日预览',
+                            subtitle: s.showTomorrowOnHome
+                                ? '放学后自动预览明日课表、早八与周末无课提示'
+                                : '已关闭，放学后仅显示今日课程已结束',
+                            leadingIcon: Icons.event_repeat_rounded,
+                            minimalIcon: true,
+                            showChevron: false,
+                            trailing: Switch.adaptive(
+                              value: s.showTomorrowOnHome,
+                              onChanged: (bool v) => unawaited(
+                                ttCtrl.updateSettings(
+                                  s.copyWith(showTomorrowOnHome: v),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                     ],
                   ),
                   const SizedBox(height: PrismSpacing.lg),
 
-                  // 诊断、隐私与关于
-                  PrismListGroup(
-                    header: '隐私与支持',
-                    children: <Widget>[
-                      PrismListTile(
-                        title: '诊断与本地日志',
-                        subtitle: '脱敏保存在本机，可主动导出或清理',
-                        leadingIcon: Icons.bug_report_outlined,
-                        minimalIcon: true,
-                        onTap: () => context.push('/settings/diagnostics'),
-                      ),
-                      PrismListTile(
-                        title: '隐私说明',
-                        subtitle: '直连学校服务，零第三方服务器与遥测',
-                        leadingIcon: Icons.shield_outlined,
-                        minimalIcon: true,
-                        onTap: () => context.push('/settings/privacy'),
-                      ),
-                      PrismListTile(
-                        title: '关于 $kAppName',
-                        subtitle: '开发者 $kAppAuthor · 检查版本更新',
-                        leadingIcon: Icons.info_outline_rounded,
-                        minimalIcon: true,
-                        onTap: () => context.push('/settings/about'),
-                      ),
-                    ],
+                  // 隐私、关于与按需显隐的诊断入口
+                  ValueListenableBuilder<bool>(
+                    valueListenable: AppLog.instance.diagnosticsEnabled,
+                    builder: (BuildContext context, bool diagEnabled, _) {
+                      return PrismListGroup(
+                        header: '隐私与支持',
+                        children: <Widget>[
+                          if (diagEnabled)
+                            PrismListTile(
+                              title: '诊断与本地日志',
+                              subtitle: '脱敏保存在本机，可主动导出或清理',
+                              leadingIcon: Icons.bug_report_outlined,
+                              minimalIcon: true,
+                              onTap: () =>
+                                  context.push('/settings/diagnostics'),
+                            ),
+                          PrismListTile(
+                            title: '隐私说明',
+                            subtitle: '直连学校服务，零第三方服务器与遥测',
+                            leadingIcon: Icons.shield_outlined,
+                            minimalIcon: true,
+                            onTap: () => context.push('/settings/privacy'),
+                          ),
+                          PrismListTile(
+                            title: '关于 $kAppName',
+                            subtitle: '开发者 $kAppAuthor · 检查版本更新',
+                            leadingIcon: Icons.info_outline_rounded,
+                            minimalIcon: true,
+                            onTap: () => context.push('/settings/about'),
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 ],
               ),

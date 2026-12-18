@@ -37,6 +37,10 @@ Future<void> main() async {
     HotCache.instance.preload(),
     SecureVault.instance.warmUp(),
   ]);
+  final bool diagEnabled =
+      HotCache.instance.getSync<bool>('settings', AppLog.enabledCacheKey) ??
+      false;
+  AppLog.instance.loadEnabledState(diagEnabled);
   await Future.wait<void>(<Future<void>>[
     AhpuAuthEngine.instance.warmUp(),
     CampusNetDetector.instance.init(

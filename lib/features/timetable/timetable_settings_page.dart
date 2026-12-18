@@ -274,8 +274,8 @@ class TimetableSettingsPage extends StatelessWidget {
                     ),
                   ),
                   PrismListTile(
-                    title: '显示明天的课',
-                    subtitle: '今日课程结束后展示明日安排',
+                    title: '今日已上完与明日预览',
+                    subtitle: '今日课程结束后自动切换明日课表、早八与周末无课提示',
                     showChevron: false,
                     trailing: Switch.adaptive(
                       value: s.showTomorrowOnHome,
@@ -817,23 +817,24 @@ class _TimetableWidgetSettingsPageState
                       controller: widget.controller,
                     ),
                     const SizedBox(height: 14),
-                    SizedBox(
-                      height: 44,
-                      child: FilledButton.icon(
-                        onPressed: _pinning ? null : _pinSelected,
-                        icon: _pinning
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(
-                                Icons.add_to_home_screen_rounded,
-                                size: 18,
+                    FilledButton.icon(
+                      onPressed: _pinning ? null : _pinSelected,
+                      icon: _pinning
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
                               ),
-                        label: Text('一键添加到桌面（$sizeDisplay）'),
+                            )
+                          : const Icon(
+                              Icons.add_to_home_screen_rounded,
+                              size: 18,
+                            ),
+                      label: Text(
+                        '一键添加到桌面（$sizeDisplay）',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                   ],

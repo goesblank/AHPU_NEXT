@@ -174,6 +174,64 @@ void main() {
       expect(plan.nextClassDay!.weekdayLabel, '周一');
       expect(plan.nextClassDay!.hasEarlyEight, isTrue);
     });
+
+    test('关闭今日已上完与明日预览开关后不切明日、不提示早八或周末顺延', () {
+      const CourseSlot friSlot = CourseSlot(
+        dayOfWeek: 5,
+        startNode: 1,
+        endNode: 2,
+        weeks: <int>[2],
+        teacher: '张老师',
+        room: '5教101',
+      );
+      const CourseSlot satEarly = CourseSlot(
+        dayOfWeek: 6,
+        startNode: 1,
+        endNode: 2,
+        weeks: <int>[2],
+        teacher: '李老师',
+        room: '6教202',
+      );
+      const CourseItem todayCourse = CourseItem(
+        id: 't1',
+        name: '大学英语',
+        slots: <CourseSlot>[friSlot],
+      );
+      const CourseItem tomorrowEarly = CourseItem(
+        id: 't2',
+        name: '高等数学',
+        slots: <CourseSlot>[satEarly],
+      );
+      final DateTime fridayEvening = DateTime(2026, 9, 11, 20, 0);
+
+      final HomeSchedulePlan plan = TimetableScheduleEngine.buildPlanFromLookup(
+        now: fridayEvening,
+        showTomorrowWhenDone: false,
+        classesForDate: (DateTime d) {
+          if (d.day == 11) {
+            return const <ScheduledClass>[
+              ScheduledClass(course: todayCourse, slot: friSlot),
+            ];
+          }
+          if (d.day == 12) {
+            return const <ScheduledClass>[
+              ScheduledClass(course: tomorrowEarly, slot: satEarly),
+            ];
+          }
+          return const <ScheduledClass>[];
+        },
+        weekOfDate: (_) => 2,
+      );
+
+      expect(plan.tomorrowPreviewEnabled, isFalse);
+      expect(plan.allFinishedToday, isTrue);
+      expect(plan.showingTomorrow, isFalse);
+      expect(plan.hasTomorrowEarlyEight, isFalse);
+      expect(plan.isTomorrowWeekendNoClass, isFalse);
+      expect(plan.nextClassDay, isNull);
+      expect(plan.weatherWindowIsTomorrow, isFalse);
+      expect(plan.nextWeatherWindow, isNull);
+    });
   });
 
   group('buildTimetableWeatherTip 课前联动与历史过滤', () {

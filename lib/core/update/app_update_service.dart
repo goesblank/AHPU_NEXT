@@ -10,6 +10,7 @@ import 'package:pointycastle/digests/sha256.dart';
 
 import '../config/app_meta.dart';
 import '../logging/app_log.dart';
+import '../native/native_bridge.dart';
 import '../net/http_pool.dart';
 import '../storage/hot_cache.dart';
 
@@ -216,7 +217,98 @@ class UpdateCheckResult {
   final String? errorMessage;
 }
 
-/// 国内多源竞速更新检查 + 每次发版一次性弹窗 + 强制 SHA-256 校验直装服务。
+/// 后台下载全局状态枚举。
+enum AppUpdateDownloadStatus {
+  idle,
+  downloading,
+  verifying,
+  readyToInstall,
+  failed,
+  cancelled,
+}
+
+/// 全局应用更新下载状态（弹窗关闭或应用切至后台后持续保留）。
+@immutable
+class AppUpdateDownloadState {
+  const AppUpdateDownloadState({
+    required this.status,
+    this.release,
+    this.progress,
+    this.downloadedPath,
+    this.errorMessage,
+    this.inBackground = false,
+  });
+
+  const AppUpdateDownloadState.idle()
+    : status = AppUpdateDownloadStatus.idle,
+      release = null,
+      progress = null,
+      downloadedPath = null,
+      errorMessage = null,
+      inBackground = false;
+
+  final AppUpdateDownloadStatus status;
+  final AppReleaseInfo? release;
+  final ApkDownloadProgress? progress;
+  final String? downloadedPath;
+  final String? errorMessage;
+  final bool inBackground;
+
+  bool get isActive =>
+      status == AppUpdateDownloadStatus.downloading ||
+      status == AppUpdateDownloadStatus.verifying;
+
+  bool get isReady =>
+      status == AppUpdateDownloadStatus.readyToInstall &&
+      downloadedPath != null &&
+      downloadedPath!.isNotEmpty;
+
+  int? get percent {
+    final double? f = progress?.fraction;
+    if (f == null) return null;
+    return (f * 100).round().clamp(0, 100);
+  }
+
+  bool matchesTag(String tag) =>
+      release != null && release!.tag.trim() == tag.trim();
+
+  AppUpdateDownloadState copyWith({
+    AppUpdateDownloadStatus? status,
+    AppReleaseInfo? release,
+    ApkDownloadProgress? progress,
+    bool clearProgress = false,
+    String? downloadedPath,
+    bool clearDownloadedPath = false,
+    String? errorMessage,
+    bool clearError = false,
+    bool? inBackground,
+  }) {
+    return AppUpdateDownloadState(
+      status: status ?? this.status,
+      release: release ?? this.release,
+      progress: clearProgress ? null : (progress ?? this.progress),
+      downloadedPath: clearDownloadedPath
+          ? null
+          : (downloadedPath ?? this.downloadedPath),
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      inBackground: inBackground ?? this.inBackground,
+    );
+  }
+}
+
+/// 通知栏进度回调签名（便于单测注入拦截器）。
+typedef UpdateDownloadNotifierFn =
+    Future<void> Function({
+      required String state,
+      String title,
+      String body,
+      int progress,
+      int maxProgress,
+      bool indeterminate,
+      String apkPath,
+    });
+
+/// 国内多源竞速更新检查 + 每次发版一次性弹窗 + 后台保活下载 + 强制 SHA-256 校验直装服务。
 class AppUpdateService {
   AppUpdateService({
     Dio? dio,
@@ -224,14 +316,37 @@ class AppUpdateService {
     Future<String> Function()? versionProvider,
     Future<Directory> Function()? tempDirProvider,
     Duration? manifestTimeout,
+    UpdateDownloadNotifierFn? downloadNotifier,
   }) : _dio = dio ?? HttpPool.instance.publicDio,
        _cache = cache ?? HotCache.instance,
        _versionProvider = versionProvider ?? _defaultVersionProvider,
        _tempDirProvider = tempDirProvider ?? getTemporaryDirectory,
-       _manifestTimeout = manifestTimeout ?? const Duration(seconds: 4);
+       _manifestTimeout = manifestTimeout ?? const Duration(seconds: 4),
+       _downloadNotifier =
+           downloadNotifier ?? _defaultDownloadNotifier;
 
   static final AppUpdateService instance = AppUpdateService();
   static final ScopedLogger _log = AppLog.logger('core.update');
+
+  static Future<void> _defaultDownloadNotifier({
+    required String state,
+    String title = '',
+    String body = '',
+    int progress = 0,
+    int maxProgress = 100,
+    bool indeterminate = true,
+    String apkPath = '',
+  }) async {
+    await NativeBridge.instance.updateDownloadNotification(
+      state: state,
+      title: title,
+      body: body,
+      progress: progress,
+      maxProgress: maxProgress,
+      indeterminate: indeterminate,
+      apkPath: apkPath,
+    );
+  }
 
   static const String _promptedTagCacheKey = 'update_last_prompted_tag';
 
@@ -279,6 +394,254 @@ class AppUpdateService {
   final Future<String> Function() _versionProvider;
   final Future<Directory> Function() _tempDirProvider;
   final Duration _manifestTimeout;
+  final UpdateDownloadNotifierFn _downloadNotifier;
+
+  /// 全局响应式下载状态（弹窗收起或切到后台时持续更新，供首页/关于页/弹窗三处共享）。
+  final ValueNotifier<AppUpdateDownloadState> downloadState =
+      ValueNotifier<AppUpdateDownloadState>(
+        const AppUpdateDownloadState.idle(),
+      );
+
+  CancelToken? _activeCancelToken;
+  Future<String?>? _activeDownloadFuture;
+  DateTime _lastNotifSentAt = DateTime.fromMillisecondsSinceEpoch(0);
+  ApkDownloadPhase? _lastNotifPhase;
+
+  static String _formatSize(int bytes) {
+    if (bytes <= 0) return '';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  /// 启动或复用全局后台下载任务（关闭弹窗/切换后台不会中断，自动同步系统通知栏进度）。
+  Future<String?> startDownload(
+    AppReleaseInfo release, {
+    bool inBackground = false,
+  }) {
+    final AppUpdateDownloadState cur = downloadState.value;
+    if (cur.isActive &&
+        cur.matchesTag(release.tag) &&
+        _activeDownloadFuture != null) {
+      if (inBackground && !cur.inBackground) {
+        moveToBackground();
+      }
+      return _activeDownloadFuture!;
+    }
+    if (cur.isReady &&
+        cur.matchesTag(release.tag) &&
+        File(cur.downloadedPath!).existsSync()) {
+      return Future<String?>.value(cur.downloadedPath);
+    }
+
+    // 若之前有其他版本正在下载，先取消旧任务
+    _activeCancelToken?.cancel('superseded_by_new_download');
+    final CancelToken token = CancelToken();
+    _activeCancelToken = token;
+    _lastNotifSentAt = DateTime.fromMillisecondsSinceEpoch(0);
+    _lastNotifPhase = null;
+
+    downloadState.value = AppUpdateDownloadState(
+      status: AppUpdateDownloadStatus.downloading,
+      release: release,
+      inBackground: inBackground,
+    );
+
+    unawaited(
+      _downloadNotifier(
+        state: 'downloading',
+        title: '正在下载 $kAppName ${release.tag}',
+        body: '正在连接国内加速节点…',
+        progress: 0,
+        maxProgress: 100,
+        indeterminate: true,
+      ),
+    );
+
+    final Future<String?> task = _runManagedDownload(release, token);
+    _activeDownloadFuture = task;
+    return task;
+  }
+
+  Future<String?> _runManagedDownload(
+    AppReleaseInfo release,
+    CancelToken token,
+  ) async {
+    try {
+      final String apkPath = await downloadAndVerifyApk(
+        release,
+        cancelToken: token,
+        onProgress: (ApkDownloadProgress p) {
+          if (_activeCancelToken != token) return;
+          final AppUpdateDownloadStatus st =
+              p.phase == ApkDownloadPhase.verifying
+              ? AppUpdateDownloadStatus.verifying
+              : AppUpdateDownloadStatus.downloading;
+          downloadState.value = downloadState.value.copyWith(
+            status: st,
+            progress: p,
+            clearError: true,
+          );
+          _maybePushProgressNotification(release, p);
+        },
+      );
+      if (_activeCancelToken != token) return null;
+      downloadState.value = downloadState.value.copyWith(
+        status: AppUpdateDownloadStatus.readyToInstall,
+        downloadedPath: apkPath,
+        clearError: true,
+      );
+      unawaited(
+        _downloadNotifier(
+          state: 'completed',
+          title: '$kAppName ${release.tag} 下载完成',
+          body: '已通过 SHA-256 完整性校验，点击立即安装',
+          progress: 100,
+          maxProgress: 100,
+          indeterminate: false,
+          apkPath: apkPath,
+        ),
+      );
+      return apkPath;
+    } on DioException catch (e) {
+      if (_activeCancelToken != token) return null;
+      if (CancelToken.isCancel(e)) {
+        downloadState.value = AppUpdateDownloadState(
+          status: AppUpdateDownloadStatus.cancelled,
+          release: release,
+        );
+        unawaited(_downloadNotifier(state: 'cancelled'));
+        return null;
+      }
+      downloadState.value = downloadState.value.copyWith(
+        status: AppUpdateDownloadStatus.failed,
+        errorMessage: '下载中断，请重试或改用浏览器下载',
+        inBackground: false,
+      );
+      unawaited(
+        _downloadNotifier(
+          state: 'failed',
+          title: '$kAppName ${release.tag} 下载失败',
+          body: '网络连接中断，点击返回应用重试',
+        ),
+      );
+      return null;
+    } catch (e) {
+      if (_activeCancelToken != token) return null;
+      final String msg = e is StateError
+          ? e.message
+          : '下载或校验失败，请重试或使用浏览器下载';
+      downloadState.value = downloadState.value.copyWith(
+        status: AppUpdateDownloadStatus.failed,
+        errorMessage: msg,
+        inBackground: false,
+      );
+      unawaited(
+        _downloadNotifier(
+          state: 'failed',
+          title: '$kAppName ${release.tag} 下载失败',
+          body: msg,
+        ),
+      );
+      return null;
+    } finally {
+      if (_activeCancelToken == token) {
+        _activeDownloadFuture = null;
+      }
+    }
+  }
+
+  void _maybePushProgressNotification(
+    AppReleaseInfo release,
+    ApkDownloadProgress p,
+  ) {
+    final DateTime now = DateTime.now();
+    final bool phaseChanged = _lastNotifPhase != p.phase;
+    if (!phaseChanged &&
+        now.difference(_lastNotifSentAt) < const Duration(milliseconds: 450)) {
+      return;
+    }
+    _lastNotifSentAt = now;
+    _lastNotifPhase = p.phase;
+
+    if (p.phase == ApkDownloadPhase.verifying) {
+      unawaited(
+        _downloadNotifier(
+          state: 'verifying',
+          title: '正在校验 $kAppName ${release.tag}',
+          body: '正在进行 SHA-256 完整性校验…',
+          progress: 100,
+          maxProgress: 100,
+          indeterminate: true,
+        ),
+      );
+      return;
+    }
+
+    final int? pct = p.fraction == null
+        ? null
+        : (p.fraction! * 100).round().clamp(0, 100);
+    final String bytesText = p.receivedBytes > 0
+        ? (p.totalBytes > 0
+              ? '${_formatSize(p.receivedBytes)} / ${_formatSize(p.totalBytes)}'
+              : _formatSize(p.receivedBytes))
+        : '';
+    final String body = p.message.isNotEmpty
+        ? p.message
+        : (pct != null && bytesText.isNotEmpty
+              ? '${p.sourceLabel} · $pct% ($bytesText)'
+              : '${p.sourceLabel} 下载中…');
+    unawaited(
+      _downloadNotifier(
+        state: 'downloading',
+        title: pct != null
+            ? '正在下载 $kAppName ${release.tag} ($pct%)'
+            : '正在下载 $kAppName ${release.tag}',
+        body: body,
+        progress: pct ?? 0,
+        maxProgress: 100,
+        indeterminate: pct == null,
+      ),
+    );
+  }
+
+  /// 将正在进行的下载转入后台（弹窗关闭时保持下载与通知栏进度）。
+  void moveToBackground() {
+    final AppUpdateDownloadState cur = downloadState.value;
+    if (!cur.isActive) return;
+    if (!cur.inBackground) {
+      downloadState.value = cur.copyWith(inBackground: true);
+    }
+    final AppReleaseInfo? rel = cur.release;
+    final ApkDownloadProgress? prog = cur.progress;
+    if (rel != null && prog != null) {
+      _lastNotifSentAt = DateTime.fromMillisecondsSinceEpoch(0);
+      _maybePushProgressNotification(rel, prog);
+    }
+  }
+
+  /// 主动取消当前正在进行的下载并清除通知栏进度。
+  void cancelDownload() {
+    final CancelToken? token = _activeCancelToken;
+    _activeCancelToken = null;
+    _activeDownloadFuture = null;
+    if (token != null && !token.isCancelled) {
+      token.cancel('user_cancelled');
+    }
+    downloadState.value = AppUpdateDownloadState(
+      status: AppUpdateDownloadStatus.cancelled,
+      release: downloadState.value.release,
+    );
+    unawaited(_downloadNotifier(state: 'cancelled'));
+  }
+
+  /// 重置下载状态（例如安装已触发或用户忽略错误）。
+  void clearDownloadState() {
+    if (downloadState.value.isActive) return;
+    downloadState.value = const AppUpdateDownloadState.idle();
+    unawaited(_downloadNotifier(state: 'cancelled'));
+  }
 
   static Future<String> _defaultVersionProvider() async {
     try {

@@ -206,8 +206,14 @@ abstract final class PrismTheme {
           backgroundColor: p.accent,
           foregroundColor: p.onAccent,
           shape: PrismShape.rounded(PrismRadius.md),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-          textStyle: PrismTypography.headline,
+          minimumSize: const Size(0, 46),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          textStyle: PrismTypography.subheadline.copyWith(
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+            height: 1.25,
+          ),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -215,7 +221,14 @@ abstract final class PrismTheme {
           foregroundColor: p.textPrimary,
           side: BorderSide(color: p.divider),
           shape: PrismShape.rounded(PrismRadius.md),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+          minimumSize: const Size(0, 46),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          textStyle: PrismTypography.subheadline.copyWith(
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+            height: 1.25,
+          ),
         ),
       ),
       snackBarTheme: SnackBarThemeData(

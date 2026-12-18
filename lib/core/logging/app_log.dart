@@ -294,16 +294,43 @@ class AppLog {
 
   static const int _maxMemoryEntries = 1200;
   static const int _maxDiskBytes = 4 * 1024 * 1024;
+  static const String enabledCacheKey = 'diagnostics_enabled';
   static int _traceSeq = 0;
 
   final ListQueue<LogEntry> _entries = ListQueue<LogEntry>(_maxMemoryEntries);
   final ValueNotifier<int> revision = ValueNotifier<int>(0);
 
-  /// 控制台详细输出开关（关于页连点版本号 5 次切换）。
+  /// 诊断日志总开关（默认关闭；关于页连点版本号 5 次可开启/关闭，状态持久化至本机设置）。
+  final ValueNotifier<bool> diagnosticsEnabled = ValueNotifier<bool>(false);
+
+  /// 当前是否已开启诊断日志功能。
+  bool get isEnabled => diagnosticsEnabled.value;
+
+  /// 控制台详细输出开关（随诊断日志模式联动）。
   bool verboseConsole = false;
 
-  /// 是否在诊断日志中记录完整脱敏请求/响应正文（默认开启，方便真机排障）。
+  /// 是否在诊断日志中记录完整脱敏请求/响应正文（开启诊断日志时默认记录，方便真机排障）。
   bool captureBodies = true;
+
+  /// 启动期加载持久化开关状态（不产生额外日志）。
+  void loadEnabledState(bool enabled) {
+    diagnosticsEnabled.value = enabled;
+    verboseConsole = enabled;
+  }
+
+  /// 切换诊断日志开关（开启后立即开始记录脱敏诊断事件；关闭后停止记录并隐藏入口）。
+  void setDiagnosticsEnabled(bool enabled) {
+    if (diagnosticsEnabled.value == enabled) return;
+    diagnosticsEnabled.value = enabled;
+    verboseConsole = enabled;
+    if (enabled) {
+      record(
+        level: LogLevel.info,
+        scope: 'diagnostics.mode',
+        event: 'diagnostics.enabled',
+      );
+    }
+  }
 
   File? _logFile;
   Future<void> _writeChain = Future<void>.value();
@@ -321,7 +348,7 @@ class AppLog {
   /// 当前内存留存日志快照（按时间正序）。
   List<LogEntry> get entries => List<LogEntry>.unmodifiable(_entries);
 
-  /// 记录脱敏事件。
+  /// 记录脱敏事件（诊断日志默认关闭时零开销直接跳过）。
   void record({
     required LogLevel level,
     required String scope,
@@ -331,6 +358,7 @@ class AppLog {
     Object? error,
     StackTrace? stackTrace,
   }) {
+    if (!diagnosticsEnabled.value) return;
     final LogEntry entry = LogEntry(
       timestamp: DateTime.now(),
       level: level,
@@ -434,6 +462,7 @@ class AppLog {
         'os': Platform.operatingSystem,
         'osVersion': Platform.operatingSystemVersion,
         'memoryEntries': _entries.length,
+        'diagnosticsEnabled': diagnosticsEnabled.value,
         'captureBodies': captureBodies,
         ...meta,
       },

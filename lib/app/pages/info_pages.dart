@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:go_router/go_router.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../core/config/app_meta.dart';
 import '../../core/design/prism.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/native/native_bridge.dart';
+import '../../core/storage/hot_cache.dart';
 import '../../core/update/app_update_service.dart';
 import '../widgets/update_dialog.dart';
 
@@ -59,9 +61,10 @@ class AboutPage extends StatefulWidget {
 }
 
 class _AboutPageState extends State<AboutPage> {
-  String _rawVersion = '0.1.2';
-  String _version = '0.1.2';
+  String _rawVersion = '0.1.3';
+  String _version = '0.1.3';
   int _versionTapCount = 0;
+  Timer? _versionTapResetTimer;
   bool _checkingUpdate = false;
   String? _updateMessage;
   AppReleaseInfo? _latestRelease;
@@ -71,6 +74,12 @@ class _AboutPageState extends State<AboutPage> {
   void initState() {
     super.initState();
     _loadPackageInfo();
+  }
+
+  @override
+  void dispose() {
+    _versionTapResetTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadPackageInfo() async {
@@ -87,19 +96,44 @@ class _AboutPageState extends State<AboutPage> {
   }
 
   void _onVersionTap() {
+    _versionTapResetTimer?.cancel();
+    _versionTapResetTimer = Timer(const Duration(milliseconds: 2500), () {
+      _versionTapCount = 0;
+    });
     _versionTapCount++;
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    final bool currentlyEnabled = AppLog.instance.isEnabled;
     if (_versionTapCount >= 5) {
       _versionTapCount = 0;
-      AppLog.instance.verboseConsole = !AppLog.instance.verboseConsole;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            AppLog.instance.verboseConsole
-                ? '已开启详细诊断控制台输出'
-                : '已关闭详细诊断控制台输出',
-          ),
-        ),
+      _versionTapResetTimer?.cancel();
+      final bool next = !currentlyEnabled;
+      AppLog.instance.setDiagnosticsEnabled(next);
+      unawaited(
+        HotCache.instance.put('settings', AppLog.enabledCacheKey, next),
       );
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              next
+                  ? '已开启诊断日志功能，可在下方或「我的」中查看与导出'
+                  : '已关闭诊断日志功能',
+            ),
+          ),
+        );
+      return;
+    }
+    if (!currentlyEnabled && _versionTapCount >= 3) {
+      final int remain = 5 - _versionTapCount;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            duration: const Duration(milliseconds: 1200),
+            content: Text('再点击 $remain 次开启诊断日志功能'),
+          ),
+        );
     }
   }
 
@@ -209,11 +243,25 @@ class _AboutPageState extends State<AboutPage> {
                 ),
                 const SizedBox(height: 4),
                 GestureDetector(
+                  behavior: HitTestBehavior.opaque,
                   onTap: _onVersionTap,
-                  child: Text(
-                    '版本 $_version · $kAppChannel',
-                    style: PrismTypography.footnote.copyWith(
-                      color: p.textSecondary,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 4,
+                    ),
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: AppLog.instance.diagnosticsEnabled,
+                      builder: (BuildContext context, bool diagOn, _) {
+                        return Text(
+                          diagOn
+                              ? '版本 $_version · $kAppChannel · 诊断已开启'
+                              : '版本 $_version · $kAppChannel',
+                          style: PrismTypography.footnote.copyWith(
+                            color: diagOn ? p.accent : p.textSecondary,
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ),
@@ -274,52 +322,122 @@ class _AboutPageState extends State<AboutPage> {
             ),
           ),
           const SizedBox(height: PrismSpacing.cardGap),
-          PrismListGroup(
-            children: <Widget>[
-              PrismListTile(
-                title: _hasUpdate ? '发现新版本 ${_latestRelease?.tag ?? ''}' : '检查更新',
-                subtitle: _updateMessage ?? '国内多源竞速检查 · SHA-256 强制校验直装',
-                leadingIcon: Icons.system_update_outlined,
-                leadingTint: _hasUpdate ? p.success : p.accent,
-                minimalIcon: true,
-                trailing: _checkingUpdate
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : _hasUpdate
-                    ? PrismStatusChip(
-                        label: '去更新',
-                        backgroundColor: p.accentContainer,
-                        foregroundColor: p.onAccentContainer,
-                      )
-                    : null,
-                onTap: () {
-                  if (_hasUpdate && _latestRelease != null) {
-                    _showReleaseDialog(_latestRelease!, isNewer: true);
-                  } else {
-                    unawaited(_checkUpdates());
-                  }
+          ValueListenableBuilder<AppUpdateDownloadState>(
+            valueListenable: AppUpdateService.instance.downloadState,
+            builder: (BuildContext context, AppUpdateDownloadState dl, _) {
+              return ValueListenableBuilder<bool>(
+                valueListenable: AppLog.instance.diagnosticsEnabled,
+                builder: (BuildContext context, bool diagEnabled, _) {
+                  final AppReleaseInfo? activeRel =
+                      (dl.isActive || dl.isReady)
+                      ? dl.release
+                      : _latestRelease;
+                  final bool isDownloading = dl.isActive && dl.release != null;
+                  final bool isReady = dl.isReady && dl.release != null;
+                  final String updateTitle = isReady
+                      ? '安装包已就绪 ${dl.release!.tag}'
+                      : isDownloading
+                      ? '正在后台下载 ${dl.release!.tag}'
+                      : (_hasUpdate
+                            ? '发现新版本 ${_latestRelease?.tag ?? ''}'
+                            : '检查更新');
+                  final String updateSubtitle = isReady
+                      ? '已通过 SHA-256 校验 · 点击立即安装'
+                      : isDownloading
+                      ? (dl.percent != null
+                            ? '下载进度 ${dl.percent}% · 点击查看详情'
+                            : '正在连接下载节点 · 点击查看详情')
+                      : (_updateMessage ?? '国内多源竞速检查 · 后台下载与 SHA-256 直装');
+
+                  return PrismListGroup(
+                    children: <Widget>[
+                      PrismListTile(
+                        title: updateTitle,
+                        subtitle: updateSubtitle,
+                        leadingIcon: isReady
+                            ? Icons.install_mobile_rounded
+                            : (isDownloading
+                                  ? Icons.downloading_rounded
+                                  : Icons.system_update_outlined),
+                        leadingTint: (isReady || _hasUpdate)
+                            ? p.success
+                            : p.accent,
+                        minimalIcon: true,
+                        trailing: _checkingUpdate
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : isReady
+                            ? PrismStatusChip(
+                                label: '去安装',
+                                backgroundColor: p.successContainer,
+                                foregroundColor: p.onSuccessContainer,
+                              )
+                            : isDownloading
+                            ? PrismStatusChip(
+                                label: dl.percent != null
+                                    ? '${dl.percent}%'
+                                    : '下载中',
+                                backgroundColor: p.accentContainer,
+                                foregroundColor: p.onAccentContainer,
+                              )
+                            : _hasUpdate
+                            ? PrismStatusChip(
+                                label: '去更新',
+                                backgroundColor: p.accentContainer,
+                                foregroundColor: p.onAccentContainer,
+                              )
+                            : null,
+                        onTap: () {
+                          if ((isDownloading || isReady) && activeRel != null) {
+                            _showReleaseDialog(activeRel, isNewer: true);
+                          } else if (_hasUpdate && _latestRelease != null) {
+                            _showReleaseDialog(_latestRelease!, isNewer: true);
+                          } else {
+                            unawaited(_checkUpdates());
+                          }
+                        },
+                      ),
+                      if (_latestRelease != null &&
+                          !_hasUpdate &&
+                          !isDownloading &&
+                          !isReady)
+                        PrismListTile(
+                          title: '查看当前版本发行说明',
+                          subtitle:
+                              '${_latestRelease!.tag} · ${_latestRelease!.publishedAt}',
+                          leadingIcon: Icons.article_outlined,
+                          minimalIcon: true,
+                          onTap: () => _showReleaseDialog(
+                            _latestRelease!,
+                            isNewer: false,
+                          ),
+                        ),
+                      if (diagEnabled)
+                        PrismListTile(
+                          title: '诊断与本地日志',
+                          subtitle: '脱敏保存在本机，可主动导出或关闭',
+                          leadingIcon: Icons.bug_report_outlined,
+                          leadingTint: p.accent,
+                          minimalIcon: true,
+                          onTap: () => context.push('/settings/diagnostics'),
+                        ),
+                      PrismListTile(
+                        title: 'GitHub 开源仓库',
+                        subtitle: '$kRepoOwner/$kRepoName · 发行版与问题反馈',
+                        leadingIcon: Icons.code_rounded,
+                        minimalIcon: true,
+                        onTap: () => _openUrl('$kRepoUrl/releases'),
+                      ),
+                    ],
+                  );
                 },
-              ),
-              if (_latestRelease != null && !_hasUpdate)
-                PrismListTile(
-                  title: '查看当前版本发行说明',
-                  subtitle: '${_latestRelease!.tag} · ${_latestRelease!.publishedAt}',
-                  leadingIcon: Icons.article_outlined,
-                  minimalIcon: true,
-                  onTap: () =>
-                      _showReleaseDialog(_latestRelease!, isNewer: false),
-                ),
-              PrismListTile(
-                title: 'GitHub 开源仓库',
-                subtitle: '$kRepoOwner/$kRepoName · 发行版与问题反馈',
-                leadingIcon: Icons.code_rounded,
-                minimalIcon: true,
-                onTap: () => _openUrl('$kRepoUrl/releases'),
-              ),
-            ],
+              );
+            },
           ),
         ],
       ),

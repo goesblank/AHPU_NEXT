@@ -129,6 +129,7 @@ class HomeSchedulePlan {
     required this.hasTomorrowEarlyEight,
     required this.isTomorrowWeekendNoClass,
     required this.nextClassDay,
+    this.tomorrowPreviewEnabled = true,
   });
 
   final DateTime now;
@@ -144,6 +145,7 @@ class HomeSchedulePlan {
   final bool hasTomorrowEarlyEight;
   final bool isTomorrowWeekendNoClass;
   final NextClassDayPreview? nextClassDay;
+  final bool tomorrowPreviewEnabled;
 
   bool get hadClassesOrExamsToday =>
       todayAll.isNotEmpty || todayExams.isNotEmpty;
@@ -161,13 +163,13 @@ class HomeSchedulePlan {
     return null;
   }
 
-  /// 供课前天气联动使用的目标课程时间窗口（严格聚焦进行中/下一节或明日首节）。
+  /// 供课前天气联动使用的目标课程时间窗口（严格聚焦进行中/下一节或开启预览时的明日首节）。
   ({DateTime start, DateTime end})? get nextWeatherWindow {
     if (todayActive.isNotEmpty) {
       final ScheduledCourseState target = todayActive.first;
       return (start: target.startTime, end: target.endTime);
     }
-    if (tomorrowClasses.isNotEmpty) {
+    if (tomorrowPreviewEnabled && tomorrowClasses.isNotEmpty) {
       final ScheduledCourseState target = tomorrowClasses.first;
       return (start: target.startTime, end: target.endTime);
     }
@@ -175,7 +177,7 @@ class HomeSchedulePlan {
   }
 
   bool get weatherWindowIsTomorrow =>
-      todayActive.isEmpty && tomorrowClasses.isNotEmpty;
+      tomorrowPreviewEnabled && todayActive.isEmpty && tomorrowClasses.isNotEmpty;
 }
 
 /// 课表统一纯逻辑状态引擎（首页、周课表、天气联动、桌面小组件四端共享单一事实来源）。
@@ -418,9 +420,11 @@ abstract final class TimetableScheduleEngine {
       week: tomorrowWeek,
       now: now,
     );
-    final bool hasTomorrowEarlyEight = tomorrowClasses.any(
-      (ScheduledCourseState c) => c.item.slot.startNode == 1,
-    );
+    final bool hasTomorrowEarlyEight =
+        showTomorrowWhenDone &&
+        tomorrowClasses.any(
+          (ScheduledCourseState c) => c.item.slot.startNode == 1,
+        );
 
     final bool hasActiveExamToday = todayExams.any(
       (ScheduledExamState e) => !e.isFinished,
@@ -429,41 +433,44 @@ abstract final class TimetableScheduleEngine {
     final bool showingTomorrow =
         showTomorrowWhenDone && allFinishedToday && tomorrowClasses.isNotEmpty;
     final bool isTomorrowWeekendNoClass =
+        showTomorrowWhenDone &&
         tomorrowClasses.isEmpty &&
         (tomorrow.weekday == DateTime.saturday ||
             tomorrow.weekday == DateTime.sunday);
 
-    // 4) 若明日无课，向后扫描未来 7 天找到最近一个有课日
+    // 4) 开启明日预览且明日无课时，向后扫描未来 7 天找到最近一个有课日
     NextClassDayPreview? nextClassDay;
-    if (tomorrowClasses.isNotEmpty) {
-      nextClassDay = NextClassDayPreview(
-        date: tomorrow,
-        daysFromToday: 1,
-        weekdayLabel: weekdayLabel(tomorrow.weekday),
-        courses: tomorrowClasses,
-        hasEarlyEight: hasTomorrowEarlyEight,
-      );
-    } else {
-      for (int offset = 2; offset <= 7; offset++) {
-        final DateTime targetDate = today.add(Duration(days: offset));
-        final List<ScheduledClass> dayRaw = classesForDate(targetDate);
-        if (dayRaw.isEmpty) continue;
-        final List<ScheduledCourseState> built = _buildFutureDayCourses(
-          date: targetDate,
-          classes: dayRaw,
-          week: resolveWeek(targetDate),
-          now: now,
-        );
+    if (showTomorrowWhenDone) {
+      if (tomorrowClasses.isNotEmpty) {
         nextClassDay = NextClassDayPreview(
-          date: targetDate,
-          daysFromToday: offset,
-          weekdayLabel: weekdayLabel(targetDate.weekday),
-          courses: built,
-          hasEarlyEight: built.any(
-            (ScheduledCourseState c) => c.item.slot.startNode == 1,
-          ),
+          date: tomorrow,
+          daysFromToday: 1,
+          weekdayLabel: weekdayLabel(tomorrow.weekday),
+          courses: tomorrowClasses,
+          hasEarlyEight: hasTomorrowEarlyEight,
         );
-        break;
+      } else {
+        for (int offset = 2; offset <= 7; offset++) {
+          final DateTime targetDate = today.add(Duration(days: offset));
+          final List<ScheduledClass> dayRaw = classesForDate(targetDate);
+          if (dayRaw.isEmpty) continue;
+          final List<ScheduledCourseState> built = _buildFutureDayCourses(
+            date: targetDate,
+            classes: dayRaw,
+            week: resolveWeek(targetDate),
+            now: now,
+          );
+          nextClassDay = NextClassDayPreview(
+            date: targetDate,
+            daysFromToday: offset,
+            weekdayLabel: weekdayLabel(targetDate.weekday),
+            courses: built,
+            hasEarlyEight: built.any(
+              (ScheduledCourseState c) => c.item.slot.startNode == 1,
+            ),
+          );
+          break;
+        }
       }
     }
 
@@ -481,6 +488,7 @@ abstract final class TimetableScheduleEngine {
       hasTomorrowEarlyEight: hasTomorrowEarlyEight,
       isTomorrowWeekendNoClass: isTomorrowWeekendNoClass,
       nextClassDay: nextClassDay,
+      tomorrowPreviewEnabled: showTomorrowWhenDone,
     );
   }
 

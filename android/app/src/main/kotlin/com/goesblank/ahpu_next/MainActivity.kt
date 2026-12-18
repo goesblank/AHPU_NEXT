@@ -193,6 +193,26 @@ class MainActivity : FlutterActivity() {
                         val path = call.argument<String>("filePath").orEmpty().trim()
                         result.success(launchApkInstaller(path))
                     }
+                    "updateDownloadNotification" -> {
+                        val state = call.argument<String>("state").orEmpty().trim()
+                        val title = call.argument<String>("title").orEmpty()
+                        val body = call.argument<String>("body").orEmpty()
+                        val progress = call.argument<Int>("progress") ?: 0
+                        val maxProgress = call.argument<Int>("maxProgress") ?: 100
+                        val indeterminate = call.argument<Boolean>("indeterminate") ?: true
+                        val apkPath = call.argument<String>("apkPath").orEmpty().trim()
+                        UpdateDownloadNotifier.handle(
+                            context = applicationContext,
+                            state = state,
+                            title = title,
+                            body = body,
+                            progress = progress,
+                            maxProgress = maxProgress,
+                            indeterminate = indeterminate,
+                            apkPath = apkPath,
+                        )
+                        result.success(true)
+                    }
                     else -> result.notImplemented()
                 }
             }

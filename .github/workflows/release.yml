@@ -36,14 +36,20 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Decode release keystore (if configured)
+      - name: Decode release keystore (required for consistent signing)
         env:
           SIGNING_KEY_BASE64: ${{ secrets.SIGNING_KEY_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$SIGNING_KEY_BASE64" ]; then
-            echo "$SIGNING_KEY_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            echo "SIGNING_KEY_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          set -euo pipefail
+          if [ -z "$SIGNING_KEY_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Missing Android release signing secrets (SIGNING_KEY_BASE64/KEYSTORE_PASSWORD/KEY_ALIAS/KEY_PASSWORD). Refusing to fall back to ephemeral debug key."
+            exit 1
           fi
+          echo "$SIGNING_KEY_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "SIGNING_KEY_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
       - name: Build arm64 Release APK
         env:
@@ -62,11 +68,20 @@ jobs:
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           DEXDUMP=$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name dexdump | sort -V | tail -n 1)
           AAPT2=$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name aapt2 | sort -V | tail -n 1)
-          echo "Using dexdump=$DEXDUMP aapt2=$AAPT2"
+          APKSIGNER=$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1)
+          echo "Using dexdump=$DEXDUMP aapt2=$AAPT2 apksigner=$APKSIGNER"
+
+          CERT_INFO=$("$APKSIGNER" verify --print-certs "$APK_PATH")
+          echo "$CERT_INFO"
+          if grep -qi 'CN=Android Debug' <<<"$CERT_INFO"; then
+            echo "::error::Release APK was signed with ephemeral Android Debug key!"
+            exit 1
+          fi
 
           MANIFEST_DUMP=$("$AAPT2" dump xmltree "$APK_PATH" --file AndroidManifest.xml)
           grep -q 'com.goesblank.ahpu_next.MainActivity' <<<"$MANIFEST_DUMP"
           grep -q 'com.goesblank.ahpu_next.DefaultIcon' <<<"$MANIFEST_DUMP"
+          grep -q 'com.goesblank.ahpu_next.UpdateDownloadService' <<<"$MANIFEST_DUMP"
           grep -q 'networkSecurityConfig' <<<"$MANIFEST_DUMP"
 
           TMP_DEX=$(mktemp -d)
@@ -91,6 +106,7 @@ jobs:
           required_methods = [
               ("Lcom/goesblank/ahpu_next/MainActivity;", "<init>", "()V"),
               ("Lcom/goesblank/ahpu_next/WidgetRefreshReceiver;", "<init>", "()V"),
+              ("Lcom/goesblank/ahpu_next/UpdateDownloadService;", "<init>", "()V"),
               ("Lio/flutter/plugins/GeneratedPluginRegistrant;", "registerWith", None),
           ]
           if "Landroidx/work/impl/WorkManagerImpl;" in classes or "Landroidx/work/impl/WorkDatabase;" in classes:

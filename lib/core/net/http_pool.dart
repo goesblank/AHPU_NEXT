@@ -314,6 +314,12 @@ class DiagnosticHttpInterceptor extends Interceptor {
 
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
+    // 竞速更新检查中主动取消慢源属于正常预期，不记录 WARN 噪音
+    if (err.type == DioExceptionType.cancel &&
+        '${err.error}' == 'faster_source_won') {
+      handler.next(err);
+      return;
+    }
     final RequestOptions req = err.requestOptions;
     final int? startMs = req.extra[_startAtKey] as int?;
     final int elapsedMs = startMs == null

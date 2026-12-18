@@ -268,4 +268,35 @@ class NativeBridge {
       return false;
     }
   }
+
+  /// 更新或清除 Android 后台下载更新的前台服务进度通知与下载完成点击直装通知。
+  Future<bool> updateDownloadNotification({
+    required String state,
+    String title = '',
+    String body = '',
+    int progress = 0,
+    int maxProgress = 100,
+    bool indeterminate = true,
+    String apkPath = '',
+  }) async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'updateDownloadNotification',
+            <String, Object?>{
+              'state': state,
+              'title': title,
+              'body': body,
+              'progress': progress,
+              'maxProgress': maxProgress,
+              'indeterminate': indeterminate,
+              'apkPath': apkPath,
+            },
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
 }

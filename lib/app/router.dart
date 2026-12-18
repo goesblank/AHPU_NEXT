@@ -95,6 +95,7 @@ GoRouter buildAppRouter({
                     authEngine: authEngine,
                     netDetector: netDetector,
                     weatherController: weatherController,
+                    timetableController: timetableController,
                   ),
                 ],
               );

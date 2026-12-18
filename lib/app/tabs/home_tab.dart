@@ -7,6 +7,7 @@ import '../../core/auth/ahpu_auth_engine.dart';
 import '../../core/calendar/ahpu_calendar.dart';
 import '../../core/config/app_meta.dart';
 import '../../core/design/prism.dart';
+import '../../core/logging/app_log.dart';
 import '../../core/update/app_update_service.dart';
 import '../../features/bulletin/bulletin_controller.dart';
 import '../../features/electricity/electricity_controller.dart';
@@ -262,6 +263,136 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                 ),
                 sliver: SliverList.list(
                   children: <Widget>[
+                    // 0. 后台更新下载进度条（仅当用户转入后台下载或后台下载完成待安装时展示）
+                    ValueListenableBuilder<AppUpdateDownloadState>(
+                      valueListenable: AppUpdateService.instance.downloadState,
+                      builder:
+                          (BuildContext context, AppUpdateDownloadState dl, _) {
+                            final AppReleaseInfo? rel = dl.release;
+                            if (rel == null ||
+                                !dl.inBackground ||
+                                (!dl.isActive && !dl.isReady)) {
+                              return const SizedBox.shrink();
+                            }
+                            final bool ready = dl.isReady;
+                            final int? pct = dl.percent;
+                            final String title = ready
+                                ? '新版本 ${rel.tag} 已下载完成'
+                                : (dl.status ==
+                                          AppUpdateDownloadStatus.verifying
+                                      ? '正在校验 ${rel.tag} 安装包…'
+                                      : (pct != null
+                                            ? '正在后台下载 ${rel.tag} · $pct%'
+                                            : '正在后台下载 ${rel.tag}…'));
+                            final String sub = ready
+                                ? '已通过 SHA-256 校验 · 点击立即安装'
+                                : (dl.progress?.sourceLabel ?? '国内加速节点');
+
+                            return Padding(
+                              padding: const EdgeInsets.only(
+                                bottom: PrismSpacing.cardGap,
+                              ),
+                              child: PrismCard(
+                                padding: const EdgeInsets.fromLTRB(
+                                  14,
+                                  12,
+                                  10,
+                                  12,
+                                ),
+                                onTap: () => showAppUpdateSheet(
+                                  context,
+                                  release: rel,
+                                  currentVersion: '0.1.3',
+                                  isNewer: true,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Row(
+                                      children: <Widget>[
+                                        Icon(
+                                          ready
+                                              ? Icons.install_mobile_rounded
+                                              : Icons.downloading_rounded,
+                                          size: 18,
+                                          color: ready ? p.success : p.accent,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: <Widget>[
+                                              Text(
+                                                title,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: PrismTypography
+                                                    .subheadline
+                                                    .copyWith(
+                                                      color: p.textPrimary,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                    ),
+                                              ),
+                                              Text(
+                                                sub,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: PrismTypography.caption2
+                                                    .copyWith(
+                                                      color: p.textSecondary,
+                                                    ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        if (ready)
+                                          PrismStatusChip(
+                                            label: '安装',
+                                            backgroundColor: p.successContainer,
+                                            foregroundColor:
+                                                p.onSuccessContainer,
+                                          )
+                                        else
+                                          IconButton(
+                                            tooltip: '取消下载',
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            onPressed: AppUpdateService
+                                                .instance
+                                                .cancelDownload,
+                                            icon: Icon(
+                                              Icons.close_rounded,
+                                              size: 18,
+                                              color: p.textTertiary,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    if (!ready) ...<Widget>[
+                                      const SizedBox(height: 8),
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(4),
+                                        child: LinearProgressIndicator(
+                                          value:
+                                              dl.status ==
+                                                  AppUpdateDownloadStatus
+                                                      .verifying
+                                              ? null
+                                              : dl.progress?.fraction,
+                                          minHeight: 4,
+                                          color: p.accent,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                    ),
+
                     // 1. 首行 2 列等宽 Bento 摘要卡（左：宿舍电费；右：信息公告）
                     IntrinsicHeight(
                       child: Row(
@@ -1094,7 +1225,45 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
       );
     }
 
-    // 场景 C：今日无剩余课程且明日无课（周末/假期/顺延下一有课日）
+    // 场景 C：今日无剩余课程且未展示明日课表（关闭明日预览 / 周末无课 / 假期）
+    if (!plan.tomorrowPreviewEnabled) {
+      final String headline = plan.todayFinished.isNotEmpty
+          ? '今日课程已全部结束'
+          : '今天没有课';
+      final String detail = plan.todayFinished.isNotEmpty
+          ? '明日课表预览已关闭 · 点击查看完整课表'
+          : '享受自由时光 · 点击查看完整课表';
+      return PrismBlock(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              headline,
+              style: PrismTypography.subheadline.copyWith(
+                color: p.textPrimary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              detail,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: PrismTypography.caption1.copyWith(color: p.textSecondary),
+            ),
+            if (plan.todayFinished.isNotEmpty) ...<Widget>[
+              Divider(height: 16, color: p.divider),
+              _buildCollapsedFinishedSection(
+                context,
+                p: p,
+                finished: plan.todayFinished,
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
     final NextClassDayPreview? nextDay = plan.nextClassDay;
     final String headline = plan.todayFinished.isNotEmpty
         ? '今日课程已全部结束'
@@ -1522,42 +1691,66 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                       Icons.auto_stories_outlined,
                       p.info,
                       '学业成绩、二课与问题反馈',
-                      '支持多学期绩点与成绩同步、二课五育学年预警与活动直达；若遇到教务限流或网页异常，可随时点击下方导出脱敏诊断日志反馈。',
+                      '支持多学期绩点与成绩同步、二课五育学年预警与活动直达；如需排查网络或网页异常，可在「关于」页连点版本号 5 次开启诊断日志。',
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: 14),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: SizedBox(
-                      height: 42,
-                      child: OutlinedButton.icon(
-                        onPressed: () {
-                          Navigator.of(ctx).pop();
-                          context.push('/settings/about');
-                        },
-                        icon: const Icon(Icons.system_update_outlined, size: 17),
-                        label: const Text('检查更新'),
+              ValueListenableBuilder<bool>(
+                valueListenable: AppLog.instance.diagnosticsEnabled,
+                builder: (BuildContext context, bool diagEnabled, _) {
+                  if (!diagEnabled) {
+                    return FilledButton.icon(
+                      onPressed: () {
+                        Navigator.of(ctx).pop();
+                        context.push('/settings/about');
+                      },
+                      icon: const Icon(Icons.system_update_outlined, size: 17),
+                      label: const Text(
+                        '检查更新',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: SizedBox(
-                      height: 42,
-                      child: FilledButton.icon(
-                        onPressed: () {
-                          Navigator.of(ctx).pop();
-                          context.push('/settings/diagnostics');
-                        },
-                        icon: const Icon(Icons.bug_report_outlined, size: 17),
-                        label: const Text('诊断与日志'),
+                    );
+                  }
+                  return Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            context.push('/settings/about');
+                          },
+                          icon: const Icon(
+                            Icons.system_update_outlined,
+                            size: 17,
+                          ),
+                          label: const Text(
+                            '检查更新',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                ],
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            context.push('/settings/diagnostics');
+                          },
+                          icon: const Icon(Icons.bug_report_outlined, size: 17),
+                          label: const Text(
+                            '诊断与日志',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ],
           ),
