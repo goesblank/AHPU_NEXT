@@ -157,79 +157,87 @@ Future<void> showCampusWeatherSheet(
                       return SizedBox(
                         height: 104,
                         child: PrismFadeEdgeScroll(
-                          child: ListView.separated(
-                            scrollDirection: Axis.horizontal,
-                            itemCount: hours.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(width: 8),
-                            itemBuilder: (BuildContext context, int index) {
-                              final HourlyWeather h = hours[index];
-                              final bool isNow = index == 0;
-                              final bool showRain =
-                                  h.precipitationProbability >= 20;
-                              return PrismBlock(
-                                width: 66,
-                                color: isNow ? p.accentContainer : null,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 10,
-                                ),
-                                radius: PrismRadius.md,
-                                child: Column(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: <Widget>[
-                                    Text(
-                                      isNow
-                                          ? '现在'
-                                          : '${h.time.hour.toString().padLeft(2, '0')}:00',
-                                      maxLines: 1,
-                                      style: PrismTypography.caption2.copyWith(
-                                        color: isNow
-                                            ? p.onAccentContainer
-                                            : p.textSecondary,
-                                        fontWeight: isNow
-                                            ? FontWeight.w700
-                                            : FontWeight.w500,
+                          child: Row(
+                            children: <Widget>[
+                              for (
+                                int index = 0;
+                                index < hours.length;
+                                index++
+                              ) ...<Widget>[
+                                if (index > 0) const SizedBox(width: 8),
+                                Builder(
+                                  builder: (BuildContext context) {
+                                    final HourlyWeather h = hours[index];
+                                    final bool isNow = index == 0;
+                                    final bool showRain =
+                                        h.precipitationProbability >= 20;
+                                    return PrismBlock(
+                                      width: 66,
+                                      color: isNow ? p.accentContainer : null,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 10,
                                       ),
-                                    ),
-                                    Icon(
-                                      h.info.icon,
-                                      size: 20,
-                                      color: h.info.isPrecipitation
-                                          ? p.info
-                                          : (isNow
-                                                ? p.onAccentContainer
-                                                : p.textPrimary),
-                                    ),
-                                    Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: <Widget>[
-                                        Text(
-                                          '${h.temperatureC.round()}°',
-                                          style: PrismTypography.metric(
-                                            14,
-                                            color: isNow
-                                                ? p.onAccentContainer
-                                                : p.textPrimary,
-                                          ),
-                                        ),
-                                        if (showRain)
+                                      radius: PrismRadius.md,
+                                      child: Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: <Widget>[
                                           Text(
-                                            '${h.precipitationProbability}%',
-                                            style: TextStyle(
-                                              fontSize: 9.5,
-                                              fontWeight: FontWeight.w600,
-                                              color: p.info,
-                                              height: 1.1,
-                                            ),
+                                            isNow
+                                                ? '现在'
+                                                : '${h.time.hour.toString().padLeft(2, '0')}:00',
+                                            maxLines: 1,
+                                            style: PrismTypography.caption2
+                                                .copyWith(
+                                                  color: isNow
+                                                      ? p.onAccentContainer
+                                                      : p.textSecondary,
+                                                  fontWeight: isNow
+                                                      ? FontWeight.w700
+                                                      : FontWeight.w500,
+                                                ),
                                           ),
-                                      ],
-                                    ),
-                                  ],
+                                          Icon(
+                                            h.info.icon,
+                                            size: 20,
+                                            color: h.info.isPrecipitation
+                                                ? p.info
+                                                : (isNow
+                                                      ? p.onAccentContainer
+                                                      : p.textPrimary),
+                                          ),
+                                          Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: <Widget>[
+                                              Text(
+                                                '${h.temperatureC.round()}°',
+                                                style: PrismTypography.metric(
+                                                  14,
+                                                  color: isNow
+                                                      ? p.onAccentContainer
+                                                      : p.textPrimary,
+                                                ),
+                                              ),
+                                              if (showRain)
+                                                Text(
+                                                  '${h.precipitationProbability}%',
+                                                  style: TextStyle(
+                                                    fontSize: 9.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: p.info,
+                                                    height: 1.1,
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  },
                                 ),
-                              );
-                            },
+                              ],
+                            ],
                           ),
                         ),
                       );
