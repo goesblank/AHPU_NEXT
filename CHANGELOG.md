@@ -4,6 +4,16 @@
 
 ---
 
+## v0.1.1（2026-12-18）
+
+**Release 启动崩溃紧急热修复版**：修复 `v0.1.0` 正式版在部分设备上点击图标秒退的问题。
+
+### 修复内容
+- **修复 AGP 9 R8 严格混淆导致 Release 冷启动秒退**：为 Android 正式包补齐 `proguard-rules.pro` 并在 `gradle.properties` 中关闭 AGP 9 默认的 `android.r8.strictFullModeForKeepRules`，显式保留 `androidx.startup` / `WorkManager` / `Room`（`WorkDatabase_Impl.<init>()`）、`Jetpack Glance`、`flutter_secure_storage` / `Tink`、`WebView`、`Camera` 及 `Flutter` 插件反射入口，避免系统在 `InitializationProvider` 阶段因构造器被裁剪而闪退。
+- **新增 Release APK 发版前 DEX 与 Manifest 自动校验**：在 GitHub Actions Release 流水线构建完正式包后自动运行 `aapt2` 与 `dexdump` 核验关键启动类与无参构造器存活情况，防止回归。
+
+---
+
 ## v0.1.0（2026-12-18）
 
 **AHPU Next 首个公开发行正式版**，面向安徽工程大学师生提供零第三方中转、高流畅度的原生 Android 校园客户端体验。

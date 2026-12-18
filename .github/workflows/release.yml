@@ -55,6 +55,67 @@ jobs:
           flutter build apk --release --target-platform android-arm64 \
             --dart-define=APP_CHANNEL=release
 
+      - name: Verify Release APK DEX & Manifest (R8 smoke check)
+        run: |
+          set -euo pipefail
+          APK_PATH="build/app/outputs/flutter-apk/app-release.apk"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          DEXDUMP=$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name dexdump | sort -V | tail -n 1)
+          AAPT2=$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name aapt2 | sort -V | tail -n 1)
+          echo "Using dexdump=$DEXDUMP aapt2=$AAPT2"
+
+          MANIFEST_DUMP=$("$AAPT2" dump xmltree "$APK_PATH" --file AndroidManifest.xml)
+          grep -q 'com.goesblank.ahpu_next.MainActivity' <<<"$MANIFEST_DUMP"
+          grep -q 'com.goesblank.ahpu_next.DefaultIcon' <<<"$MANIFEST_DUMP"
+          grep -q 'networkSecurityConfig' <<<"$MANIFEST_DUMP"
+
+          TMP_DEX=$(mktemp -d)
+          unzip -q -o "$APK_PATH" 'classes*.dex' -d "$TMP_DEX"
+          "$DEXDUMP" "$TMP_DEX"/classes*.dex > "$TMP_DEX/dump.txt"
+
+          python3 - "$TMP_DEX/dump.txt" <<'PY'
+          import re, sys
+
+          text = open(sys.argv[1], encoding="utf-8", errors="ignore").read()
+          classes = {}
+          for block in text.split("Class descriptor  : '")[1:]:
+              end = block.find("'")
+              if end < 0:
+                  continue
+              cls = block[:end]
+              methods = set(re.findall(r"name\s*:\s*'([^']+)'\s*\n\s*type\s*:\s*'([^']+)'", block))
+              classes[cls] = methods
+
+          print(f"Total DEX classes: {len(classes)}")
+
+          required_methods = [
+              ("Lcom/goesblank/ahpu_next/MainActivity;", "<init>", "()V"),
+              ("Lcom/goesblank/ahpu_next/WidgetRefreshReceiver;", "<init>", "()V"),
+              ("Lio/flutter/plugins/GeneratedPluginRegistrant;", "registerWith", None),
+          ]
+          if "Landroidx/work/impl/WorkManagerImpl;" in classes or "Landroidx/work/impl/WorkDatabase;" in classes:
+              required_methods.append(("Landroidx/work/impl/WorkDatabase_Impl;", "<init>", "()V"))
+              print("Detected WorkManager in DEX; enforcing WorkDatabase_Impl.<init>()V check.")
+
+          for cls, mname, mtype in required_methods:
+              if cls not in classes:
+                  raise SystemExit(f"R8 check failed: missing class {cls}")
+              ms = classes[cls]
+              ok = any(n == mname and (mtype is None or t == mtype) for n, t in ms)
+              if not ok:
+                  raise SystemExit(f"R8 check failed: missing {cls}.{mname}{mtype or ''} (found: {sorted(ms)[:10]})")
+              print(f"OK: {cls}.{mname}{mtype or ''}")
+
+          if not any(c.startswith("Lcom/it_nomads/fluttersecurestorage/") for c in classes):
+              raise SystemExit("R8 check failed: missing flutter_secure_storage classes")
+          print("OK: flutter_secure_storage classes preserved")
+
+          if not any(c.startswith("Landroidx/glance/") for c in classes):
+              raise SystemExit("R8 check failed: missing androidx.glance classes")
+          print("OK: androidx.glance classes preserved")
+          PY
+          rm -rf "$TMP_DEX"
+
       - name: Generate domestic update manifest (latest.json)
         id: manifest
         env:

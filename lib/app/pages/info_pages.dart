@@ -59,8 +59,8 @@ class AboutPage extends StatefulWidget {
 }
 
 class _AboutPageState extends State<AboutPage> {
-  String _rawVersion = '0.1.0';
-  String _version = '0.1.0';
+  String _rawVersion = '0.1.1';
+  String _version = '0.1.1';
   int _versionTapCount = 0;
   bool _checkingUpdate = false;
   String? _updateMessage;
@@ -250,7 +250,7 @@ class _AboutPageState extends State<AboutPage> {
                       ),
                       Divider(height: 16, color: p.divider),
                       Text(
-                        'v0.1.0 核心特性',
+                        '核心特性一览',
                         style: PrismTypography.caption1.copyWith(
                           color: p.textPrimary,
                           fontWeight: FontWeight.w600,
