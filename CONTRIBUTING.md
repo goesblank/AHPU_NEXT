@@ -1,6 +1,6 @@
 # Contributing to AHPU Next
 
-感谢你关注并愿意参与 **AHPU Next** 的开源共建！本项目采用 **GNU GPL v3.0** 协议开源（视觉素材版权除外，详见 [LICENSE](LICENSE)）。
+感谢你关注并愿意参与 **AHPU Next** 的开源共建！本项目采用 **GNU GPL v3.0** 协议开源（视觉素材版权除外，详见 [LICENSE](LICENSE) 与 [ASSETS_NOTICE.md](ASSETS_NOTICE.md)）。
 
 ## 开发环境要求
 
