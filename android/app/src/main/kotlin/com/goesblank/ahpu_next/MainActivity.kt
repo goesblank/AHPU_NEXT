@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -22,7 +23,9 @@ import androidx.glance.appwidget.updateAll
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
+import java.net.Proxy
 import java.net.URL
 import java.util.zip.GZIPInputStream
 import io.flutter.embedding.android.FlutterActivity
@@ -101,7 +104,8 @@ class MainActivity : FlutterActivity() {
                     "nativeHttpGet" -> {
                         val targetUrl = call.argument<String>("url").orEmpty().trim()
                         val rawHeaders = call.argument<Map<*, *>>("headers")
-                        val timeoutMs = (call.argument<Int>("timeoutMs") ?: 8000).coerceIn(1500, 30000)
+                        val timeoutMs = (call.argument<Int>("timeoutMs") ?: 6000).coerceIn(1500, 25000)
+                        val proxyMode = call.argument<String>("proxyMode").orEmpty().trim().lowercase()
                         if (!targetUrl.startsWith("https://") && !targetUrl.startsWith("http://")) {
                             result.success(mapOf("error" to "invalid_url"))
                         } else {
@@ -114,7 +118,41 @@ class MainActivity : FlutterActivity() {
                                 }
                             }
                             CoroutineScope(Dispatchers.IO).launch {
-                                val res = executeNativeHttpGet(targetUrl, headerMap, timeoutMs)
+                                val res = executeNativeHttpGetWithFallback(
+                                    urlString = targetUrl,
+                                    headers = headerMap,
+                                    timeoutMs = timeoutMs,
+                                    proxyMode = proxyMode,
+                                )
+                                withContext(Dispatchers.Main) {
+                                    result.success(res)
+                                }
+                            }
+                        }
+                    }
+                    "nativeDownloadFile" -> {
+                        val targetUrl = call.argument<String>("url").orEmpty().trim()
+                        val savePath = call.argument<String>("savePath").orEmpty().trim()
+                        val rawHeaders = call.argument<Map<*, *>>("headers")
+                        val timeoutMs = (call.argument<Int>("timeoutMs") ?: 120000).coerceIn(5000, 300000)
+                        if (!targetUrl.startsWith("https://") && !targetUrl.startsWith("http://")) {
+                            result.success(mapOf("ok" to false, "error" to "invalid_url"))
+                        } else {
+                            val headerMap = LinkedHashMap<String, String>()
+                            rawHeaders?.forEach { (k, v) ->
+                                val key = k?.toString()?.trim().orEmpty()
+                                val value = v?.toString()?.trim().orEmpty()
+                                if (key.isNotEmpty() && value.isNotEmpty()) {
+                                    headerMap[key] = value
+                                }
+                            }
+                            CoroutineScope(Dispatchers.IO).launch {
+                                val res = executeNativeDownloadFile(
+                                    urlString = targetUrl,
+                                    savePath = savePath,
+                                    headers = headerMap,
+                                    timeoutMs = timeoutMs,
+                                )
                                 withContext(Dispatchers.Main) {
                                     result.success(res)
                                 }
@@ -323,14 +361,44 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun isVpnTransportActive(): Boolean {
+        return runCatching {
+            val cm = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return@runCatching false
+            val active = cm.activeNetwork
+            val caps = if (active != null) cm.getNetworkCapabilities(active) else null
+            if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
+                return@runCatching true
+            }
+            @Suppress("DEPRECATION")
+            cm.allNetworks.any { net ->
+                cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+            }
+        }.getOrDefault(false)
+    }
+
     private fun resolveSystemProxy(): Map<String, Any?> {
+        val hasVpn = isVpnTransportActive()
+        var isPac = false
         runCatching {
             val cm = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             val proxy = cm?.defaultProxy
-            val host = proxy?.host?.trim().orEmpty()
-            val port = proxy?.port ?: -1
-            if (host.isNotEmpty() && port > 0) {
-                return mapOf("host" to host, "port" to port)
+            if (proxy != null) {
+                val pacStr = proxy.pacFileUrl?.toString()?.trim().orEmpty()
+                if (pacStr.isNotEmpty() && pacStr != "null") {
+                    isPac = true
+                }
+                val host = proxy.host?.trim().orEmpty()
+                val port = proxy.port
+                if (!isPac && host.isNotEmpty() && port > 0) {
+                    val normalizedHost = if (host.equals("localhost", ignoreCase = true)) "127.0.0.1" else host
+                    return mapOf(
+                        "host" to normalizedHost,
+                        "port" to port,
+                        "hasVpn" to hasVpn,
+                        "isPac" to false,
+                    )
+                }
             }
         }
         val propHost = (System.getProperty("https.proxyHost") ?: System.getProperty("http.proxyHost"))
@@ -340,10 +408,100 @@ class MainActivity : FlutterActivity() {
             ?.trim()
             ?.toIntOrNull()
             ?: -1
-        return if (propHost.isNotEmpty() && propPort > 0) {
-            mapOf("host" to propHost, "port" to propPort)
+        return if (!isPac && propHost.isNotEmpty() && propPort > 0) {
+            val normalizedHost = if (propHost.equals("localhost", ignoreCase = true)) "127.0.0.1" else propHost
+            mapOf(
+                "host" to normalizedHost,
+                "port" to propPort,
+                "hasVpn" to hasVpn,
+                "isPac" to false,
+            )
         } else {
-            emptyMap()
+            mapOf(
+                "hasVpn" to hasVpn,
+                "isPac" to isPac,
+            )
+        }
+    }
+
+    private fun executeNativeHttpGetWithFallback(
+        urlString: String,
+        headers: Map<String, String>,
+        timeoutMs: Int,
+        proxyMode: String,
+    ): Map<String, Any?> {
+        if (proxyMode == "direct") {
+            return executeNativeHttpGet(
+                urlString = urlString,
+                headers = headers,
+                timeoutMs = timeoutMs,
+                useNoProxy = true,
+                routeLabel = "direct",
+            )
+        }
+        val proxyInfo = resolveSystemProxy()
+        val hasExplicitProxy = (proxyInfo["host"] as? String)?.isNotEmpty() == true
+        val firstTimeout = if (hasExplicitProxy) (timeoutMs * 2 / 3).coerceIn(2500, 5000) else timeoutMs
+        val primary = executeNativeHttpGet(
+            urlString = urlString,
+            headers = headers,
+            timeoutMs = firstTimeout,
+            useNoProxy = false,
+            routeLabel = "auto",
+        )
+        val primaryStatus = (primary["statusCode"] as? Int) ?: 0
+        if (primary["error"] == null && primaryStatus in 200..299) {
+            return primary
+        }
+        // 若系统代理存在且默认路由失败（如 VPN 挂起/无效 setHttpProxy），回退 Proxy.NO_PROXY 走系统默认路由/TUN
+        if (hasExplicitProxy || proxyInfo["hasVpn"] == true) {
+            val fallbackTimeout = (timeoutMs - 1000).coerceIn(2500, 5000)
+            val fallback = executeNativeHttpGet(
+                urlString = urlString,
+                headers = headers,
+                timeoutMs = fallbackTimeout,
+                useNoProxy = true,
+                routeLabel = "direct",
+            )
+            val fallbackStatus = (fallback["statusCode"] as? Int) ?: 0
+            if (fallback["error"] == null && fallbackStatus in 200..299) {
+                return fallback
+            }
+            val firstErr = primary["error"]?.toString().orEmpty()
+            val secondErr = fallback["error"]?.toString().orEmpty()
+            return mapOf(
+                "error" to listOf(
+                    if (firstErr.isNotEmpty()) "auto=$firstErr" else "auto=http_$primaryStatus",
+                    if (secondErr.isNotEmpty()) "direct=$secondErr" else "direct=http_$fallbackStatus",
+                ).joinToString("; "),
+                "route" to "auto+direct",
+                "elapsedMs" to (((primary["elapsedMs"] as? Long) ?: 0L) + ((fallback["elapsedMs"] as? Long) ?: 0L)),
+            )
+        }
+        return primary
+    }
+
+    private fun openConfiguredConnection(
+        url: URL,
+        headers: Map<String, String>,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+        useNoProxy: Boolean,
+        acceptGzip: Boolean,
+    ): HttpURLConnection {
+        val raw = if (useNoProxy) url.openConnection(Proxy.NO_PROXY) else url.openConnection()
+        return (raw as HttpURLConnection).apply {
+            requestMethod = "GET"
+            instanceFollowRedirects = false
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
+            useCaches = false
+            if (acceptGzip) {
+                setRequestProperty("Accept-Encoding", "gzip")
+            }
+            for ((k, v) in headers) {
+                setRequestProperty(k, v)
+            }
         }
     }
 
@@ -351,22 +509,22 @@ class MainActivity : FlutterActivity() {
         urlString: String,
         headers: Map<String, String>,
         timeoutMs: Int,
+        useNoProxy: Boolean,
+        routeLabel: String,
     ): Map<String, Any?> {
+        val startMs = System.currentTimeMillis()
         return try {
             var currentUrl = urlString
             var redirects = 0
             while (redirects < 6) {
-                val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    instanceFollowRedirects = false
-                    connectTimeout = timeoutMs
-                    readTimeout = timeoutMs
-                    useCaches = false
-                    setRequestProperty("Accept-Encoding", "gzip")
-                    for ((k, v) in headers) {
-                        setRequestProperty(k, v)
-                    }
-                }
+                val conn = openConfiguredConnection(
+                    url = URL(currentUrl),
+                    headers = headers,
+                    connectTimeoutMs = timeoutMs,
+                    readTimeoutMs = timeoutMs,
+                    useNoProxy = useNoProxy,
+                    acceptGzip = true,
+                )
                 try {
                     val code = conn.responseCode
                     if (code in setOf(301, 302, 303, 307, 308)) {
@@ -408,15 +566,107 @@ class MainActivity : FlutterActivity() {
                         "statusCode" to code,
                         "body" to body,
                         "finalUrl" to currentUrl,
+                        "route" to routeLabel,
+                        "elapsedMs" to (System.currentTimeMillis() - startMs),
                     )
                 } finally {
                     conn.disconnect()
                 }
             }
-            mapOf("error" to "too_many_redirects")
+            mapOf(
+                "error" to "too_many_redirects",
+                "route" to routeLabel,
+                "elapsedMs" to (System.currentTimeMillis() - startMs),
+            )
         } catch (t: Throwable) {
-            mapOf("error" to "${t.javaClass.simpleName}: ${t.message ?: ""}".trim())
+            mapOf(
+                "error" to "${t.javaClass.simpleName}: ${t.message ?: ""}".trim(),
+                "route" to routeLabel,
+                "elapsedMs" to (System.currentTimeMillis() - startMs),
+            )
         }
+    }
+
+    private fun executeNativeDownloadFile(
+        urlString: String,
+        savePath: String,
+        headers: Map<String, String>,
+        timeoutMs: Int,
+    ): Map<String, Any?> {
+        if (savePath.isBlank()) {
+            return mapOf("ok" to false, "error" to "invalid_save_path")
+        }
+        val targetFile = runCatching { File(savePath).canonicalFile }.getOrNull()
+            ?: return mapOf("ok" to false, "error" to "invalid_save_path")
+        val cacheRoot = applicationContext.cacheDir.canonicalPath
+        val filesRoot = applicationContext.filesDir.canonicalPath
+        if (!targetFile.path.startsWith(cacheRoot) && !targetFile.path.startsWith(filesRoot)) {
+            return mapOf("ok" to false, "error" to "disallowed_save_path")
+        }
+
+        val routes = listOf(false to "auto", true to "direct")
+        var lastError = "download_failed"
+        for ((useNoProxy, routeLabel) in routes) {
+            val res = runCatching {
+                targetFile.parentFile?.mkdirs()
+                if (targetFile.exists()) targetFile.delete()
+                var currentUrl = urlString
+                var redirects = 0
+                while (redirects < 8) {
+                    val conn = openConfiguredConnection(
+                        url = URL(currentUrl),
+                        headers = headers,
+                        connectTimeoutMs = 15000.coerceAtMost(timeoutMs),
+                        readTimeoutMs = timeoutMs,
+                        useNoProxy = useNoProxy,
+                        acceptGzip = false,
+                    )
+                    try {
+                        val code = conn.responseCode
+                        if (code in setOf(301, 302, 303, 307, 308)) {
+                            val loc = conn.getHeaderField("Location")?.trim().orEmpty()
+                            if (loc.isNotEmpty()) {
+                                currentUrl = URL(URL(currentUrl), loc).toString()
+                                redirects++
+                                continue
+                            }
+                        }
+                        if (code !in 200..299) {
+                            lastError = "$routeLabel:http_$code"
+                            return@runCatching null
+                        }
+                        var totalBytes = 0L
+                        BufferedInputStream(conn.inputStream).use { input ->
+                            FileOutputStream(targetFile).use { output ->
+                                val buf = ByteArray(16384)
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n <= 0) break
+                                    output.write(buf, 0, n)
+                                    totalBytes += n
+                                }
+                                output.flush()
+                            }
+                        }
+                        return@runCatching mapOf(
+                            "ok" to true,
+                            "bytes" to totalBytes,
+                            "route" to routeLabel,
+                        )
+                    } finally {
+                        conn.disconnect()
+                    }
+                }
+                lastError = "$routeLabel:too_many_redirects"
+                null
+            }.getOrElse { t ->
+                runCatching { if (targetFile.exists()) targetFile.delete() }
+                lastError = "$routeLabel:${t.javaClass.simpleName}: ${t.message ?: ""}".trim()
+                null
+            }
+            if (res != null) return res
+        }
+        return mapOf("ok" to false, "error" to lastError)
     }
 
     private fun launchApkInstaller(filePath: String): Boolean {

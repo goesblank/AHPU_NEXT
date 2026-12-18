@@ -7,6 +7,7 @@ import 'package:ahpu_next/app/tabs/profile_tab.dart';
 import 'package:ahpu_next/app/widget_sync.dart';
 import 'package:ahpu_next/app/widgets/update_dialog.dart';
 import 'package:ahpu_next/core/auth/ahpu_auth_engine.dart';
+import 'package:ahpu_next/core/calendar/ahpu_calendar.dart';
 import 'package:ahpu_next/core/config/campus_config.dart';
 import 'package:ahpu_next/core/design/prism.dart';
 import 'package:ahpu_next/core/logging/app_log.dart';
@@ -16,6 +17,9 @@ import 'package:ahpu_next/core/net/webvpn_codec.dart';
 import 'package:ahpu_next/core/storage/hot_cache.dart';
 import 'package:ahpu_next/core/storage/secure_vault.dart';
 import 'package:ahpu_next/core/update/app_update_service.dart';
+import 'package:ahpu_next/features/academic/academic_controller.dart';
+import 'package:ahpu_next/features/academic/academic_models.dart';
+import 'package:ahpu_next/features/academic/academic_page.dart';
 import 'package:ahpu_next/features/bulletin/bulletin_controller.dart';
 import 'package:ahpu_next/features/bulletin/bulletin_page.dart';
 import 'package:ahpu_next/features/calendar/calendar_page.dart';
@@ -1486,6 +1490,306 @@ void main() {
       await tester.tap(find.text('极简清单'));
       await tester.pumpAndSettle();
       expect(ttCtrl.settings.widgetLayoutMode, TimetableSettings.layoutAgendaList);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('v0.1.6 VPN native download fallback, live schedule tracker & Stitch academic/scores sync', () {
+    test('falls back to Android nativeDownloadFile and enforces SHA-256 when Dart download fails under VPN', () async {
+      final Directory tmpDir = await Directory.systemTemp.createTemp(
+        'ahpu_native_dl_test_',
+      );
+      addTearDown(() async {
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      });
+
+      final Uint8List validApkBytes = Uint8List.fromList(<int>[
+        0x50,
+        0x4B,
+        0x03,
+        0x04,
+        ...List<int>.filled(256, 0x33),
+      ]);
+      final File seed = File('${tmpDir.path}/seed_native.apk')
+        ..writeAsBytesSync(validApkBytes);
+      final String expectedSha = await AppUpdateService.computeFileSha256(seed);
+
+      final Dio brokenDio = Dio()
+        ..httpClientAdapter = _FakeUpdateAdapter((RequestOptions _) async {
+          throw const HandshakeException(
+            'Connection terminated during handshake',
+          );
+        });
+
+      int nativeCalls = 0;
+      final AppUpdateService svc = AppUpdateService(
+        dio: brokenDio,
+        cache: HotCache.inMemory(),
+        tempDirProvider: () async => tmpDir,
+        nativeDownloadFile: (
+          String url,
+          String savePath, {
+          Map<String, String> headers = const <String, String>{},
+          Duration timeout = const Duration(minutes: 2),
+        }) async {
+          nativeCalls++;
+          await File(savePath).writeAsBytes(validApkBytes, flush: true);
+          return NativeDownloadResult(
+            ok: true,
+            bytes: validApkBytes.length,
+            route: 'direct',
+          );
+        },
+      );
+
+      final AppReleaseInfo rel = AppReleaseInfo(
+        tag: 'v0.1.6',
+        name: 'AHPU Next v0.1.6',
+        body: '- VPN 原生下载兜底',
+        htmlUrl: 'https://github.com/goesblank/AHPU_NEXT/releases/tag/v0.1.6',
+        apkUrl:
+            'https://github.com/goesblank/AHPU_NEXT/releases/download/v0.1.6/app-release.apk',
+        sha256: expectedSha,
+        mirrors: const <String>['https://mirror.example/'],
+      );
+
+      final String savedPath = await svc.downloadAndVerifyApk(rel);
+      expect(nativeCalls, 1);
+      expect(File(savedPath).existsSync(), isTrue);
+      expect(
+        await AppUpdateService.computeFileSha256(File(savedPath)),
+        expectedSha,
+      );
+      expect(
+        AppUpdateService.manifestSources.any(
+          (s) => s.url.contains('ghproxy.net'),
+        ),
+        isTrue,
+      );
+    });
+
+    test('computes AhpuCalendar live schedule phases accurately across the day', () {
+      final AhpuScheduleLiveStatus inClass = AhpuCalendar.liveScheduleStatusAt(
+        DateTime(2026, 12, 18, 10, 10),
+      );
+      expect(inClass.phase, AhpuBellPhase.inClass);
+      expect(inClass.currentPeriod?.node, 3);
+      expect(inClass.nextPeriod?.node, 4);
+      expect(inClass.segmentProgress, closeTo(15 / 45, 0.01));
+
+      final AhpuScheduleLiveStatus bigBreak = AhpuCalendar.liveScheduleStatusAt(
+        DateTime(2026, 12, 18, 9, 45),
+      );
+      expect(bigBreak.phase, AhpuBellPhase.inBreak);
+      expect(bigBreak.title, '上午大课间');
+      expect(bigBreak.afterPeriodNode, 2);
+      expect(bigBreak.nextPeriod?.node, 3);
+
+      final AhpuScheduleLiveStatus lunch = AhpuCalendar.liveScheduleStatusAt(
+        DateTime(2026, 12, 18, 13, 0),
+      );
+      expect(lunch.phase, AhpuBellPhase.inBreak);
+      expect(lunch.title, '午休时间');
+      expect(lunch.afterPeriodNode, 5);
+      expect(lunch.activePrepSection, '下午');
+
+      final AhpuScheduleLiveStatus prep = AhpuCalendar.liveScheduleStatusAt(
+        DateTime(2026, 12, 18, 14, 24),
+      );
+      expect(prep.phase, AhpuBellPhase.prepBell);
+      expect(prep.activePrepSection, '下午');
+      expect(prep.nextPeriod?.node, 6);
+
+      final AhpuScheduleLiveStatus ended = AhpuCalendar.liveScheduleStatusAt(
+        DateTime(2026, 12, 18, 22, 0),
+      );
+      expect(ended.phase, AhpuBellPhase.afterDay);
+      expect(ended.dayProgress, 1.0);
+    });
+
+    testWidgets('CalendarPage schedule tab displays live period progress and break timeline', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: PrismTheme.build(brightness: Brightness.light),
+          home: CalendarPage(
+            nowProvider: () => DateTime(2026, 12, 18, 9, 45),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('作息表'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('上午大课间'), findsOneWidget);
+      expect(find.text('09:45'), findsWidgets);
+      expect(find.text('下一节'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('AcademicPage and ScoresPage render Stitch Bento layouts and sync horizontal semester rail on swipe', (
+      WidgetTester tester,
+    ) async {
+      final HotCache cache = HotCache.inMemory();
+      final AcademicSnapshot snap = AcademicSnapshot(
+        overallGpa: '3.74',
+        weightedAvg: '88.64',
+        arithmeticAvg: '87.92',
+        requiredCredits: '168',
+        earnedCredits: '105',
+        gradedCredits: '98.5',
+        courseCount: 4,
+        passedCount: 4,
+        termStats: const <TermAcademicStats>[
+          TermAcademicStats(
+            term: '2026-2027-1',
+            gpa: '3.88',
+            weightedAvg: '90.2',
+            arithmeticAvg: '89.5',
+            courseCount: 2,
+            passedCount: 2,
+            credits: '7.5',
+          ),
+          TermAcademicStats(
+            term: '2025-2026-2',
+            gpa: '3.62',
+            weightedAvg: '87.1',
+            arithmeticAvg: '86.4',
+            courseCount: 2,
+            passedCount: 2,
+            credits: '6.5',
+          ),
+          TermAcademicStats(
+            term: '2025-2026-1',
+            gpa: '3.55',
+            weightedAvg: '85.8',
+            arithmeticAvg: '85.0',
+            courseCount: 0,
+            passedCount: 0,
+            credits: '20',
+          ),
+          TermAcademicStats(
+            term: '2024-2025-2',
+            gpa: '3.48',
+            weightedAvg: '84.9',
+            arithmeticAvg: '84.2',
+            courseCount: 0,
+            passedCount: 0,
+            credits: '19',
+          ),
+        ],
+        scores: const <ScoreRecord>[
+          ScoreRecord(
+            term: '2026-2027-1',
+            courseName: '数据结构与算法',
+            courseCode: 'CS201',
+            score: '94',
+            credit: '4.0',
+            gradePoint: '4.4',
+            usualScore: '96',
+            finalScore: '93',
+            category: '专业必修',
+            passed: true,
+          ),
+          ScoreRecord(
+            term: '2026-2027-1',
+            courseName: '概率论与数理统计',
+            courseCode: 'MA204',
+            score: '86',
+            credit: '3.5',
+            gradePoint: '3.6',
+            usualScore: '88',
+            finalScore: '85',
+            category: '公共必修',
+            passed: true,
+          ),
+          ScoreRecord(
+            term: '2025-2026-2',
+            courseName: '大学物理 A',
+            courseCode: 'PH102',
+            score: '91',
+            credit: '4.0',
+            gradePoint: '4.1',
+            usualScore: '90',
+            finalScore: '92',
+            category: '公共必修',
+            passed: true,
+          ),
+          ScoreRecord(
+            term: '2025-2026-2',
+            courseName: '工程伦理',
+            courseCode: 'GE110',
+            score: '82',
+            credit: '2.5',
+            gradePoint: '3.2',
+            category: '通识选修',
+            passed: true,
+          ),
+        ],
+        fetchedAt: DateTime(2026, 12, 18),
+        hasGradeDetails: true,
+      );
+      await cache.put('academic', 'snapshot', snap.toJson());
+      final AcademicController ctrl = AcademicController(
+        auth: AhpuAuthEngine(vault: SecureVault.inMemory()),
+        cache: cache,
+      )..hydrateSync();
+
+      final ThemeData lightTheme = PrismTheme.build(
+        brightness: Brightness.light,
+      );
+
+      // 1) AcademicPage: 验证 4 大 Bento 模块与左右滑动联动切期
+      await tester.pumpWidget(
+        MaterialApp(theme: lightTheme, home: AcademicPage(controller: ctrl)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('总绩点 (GPA)'), findsOneWidget);
+      expect(find.text('各学期绩点趋势'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('高分课程亮点'),
+        220,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(find.text('全学期成绩档位分布'), findsOneWidget);
+      expect(find.text('高分课程亮点'), findsOneWidget);
+
+      await tester.fling(
+        find.byType(PageView),
+        const Offset(-300, 0),
+        1000,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('2026-2027-1 绩点'), findsOneWidget);
+      expect(find.text('较上期 +0.26'), findsOneWidget);
+
+      // 2) ScoresPage: 验证搜索筛选、排序、详情弹层与左右滑动切期
+      await tester.pumpWidget(
+        MaterialApp(theme: lightTheme, home: ScoresPage(controller: ctrl)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('2026-2027-1 课程成绩'), findsOneWidget);
+      expect(find.text('数据结构与算法'), findsOneWidget);
+      expect(find.text('概率论与数理统计'), findsOneWidget);
+
+      await tester.tap(find.text('90+ 优秀'));
+      await tester.pumpAndSettle();
+      expect(find.text('数据结构与算法'), findsOneWidget);
+      expect(find.text('概率论与数理统计'), findsNothing);
+
+      // 取消筛选后左滑切至 2025-2026-2
+      await tester.tap(find.text('90+ 优秀'));
+      await tester.pumpAndSettle();
+      await tester.fling(
+        find.byType(PageView),
+        const Offset(-300, 0),
+        1000,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('2025-2026-2 课程成绩'), findsOneWidget);
+      expect(find.text('大学物理 A'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

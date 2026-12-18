@@ -402,6 +402,10 @@ class HttpPool {
   late final Dio publicDio;
 
   String _publicProxyDirective = 'DIRECT';
+  SystemProxyInfo _lastProxyInfo = const SystemProxyInfo();
+
+  /// 最近一次探测到的系统代理与 VPN 通道状态。
+  SystemProxyInfo get lastProxyInfo => _lastProxyInfo;
 
   @visibleForTesting
   factory HttpPool.forTesting({
@@ -427,21 +431,33 @@ class HttpPool {
       statusCode == 307 ||
       statusCode == 308;
 
-  /// 同步 Android 系统代理配置（如 VPN 代理模式）并在代理变化时刷新公网连接池。
-  Future<void> refreshSystemProxy() async {
-    if (_hasCustomPublicAdapter) return;
-    final ({String host, int port})? proxy = await NativeBridge.instance
-        .getSystemProxy();
-    final String next = proxy == null
-        ? 'DIRECT'
-        : 'PROXY ${proxy.host}:${proxy.port}; DIRECT';
-    if (next == _publicProxyDirective) return;
+  /// 同步 Android 系统代理与 VPN 配置并在代理变化时刷新公网连接池。
+  Future<SystemProxyInfo> refreshSystemProxy() async {
+    if (_hasCustomPublicAdapter) return _lastProxyInfo;
+    final SystemProxyInfo info = await NativeBridge.instance
+        .getNetworkProxyInfo();
+    final bool vpnChanged = info.hasVpn != _lastProxyInfo.hasVpn;
+    _lastProxyInfo = info;
+    final String normalizedHost = info.host.toLowerCase() == 'localhost'
+        ? '127.0.0.1'
+        : info.host;
+    final String next = info.hasProxy
+        ? 'PROXY $normalizedHost:${info.port}; DIRECT'
+        : 'DIRECT';
+    if (next == _publicProxyDirective && !vpnChanged) return info;
     _publicProxyDirective = next;
     _resetPublicAdapter();
     _log.debug(
       'pool.proxy_updated',
-      fields: <String, Object?>{'hasProxy': proxy != null},
+      fields: <String, Object?>{
+        'hasProxy': info.hasProxy,
+        'hasVpn': info.hasVpn,
+        'isPac': info.isPac,
+        'isLoopback': info.isLoopback,
+        if (info.hasProxy) 'port': info.port,
+      },
     );
+    return info;
   }
 
   /// 网络环境切换时重置空闲连接、刷新系统代理并作废校内探测缓存。
@@ -484,7 +500,7 @@ class HttpPool {
   IOHttpClientAdapter _buildPublicAdapter() {
     return IOHttpClientAdapter(
       createHttpClient: () => HttpClient()
-        ..connectionTimeout = const Duration(seconds: 10)
+        ..connectionTimeout = const Duration(seconds: 5)
         ..idleTimeout = const Duration(seconds: 30)
         ..maxConnectionsPerHost = 4
         ..findProxy = (Uri uri) {
@@ -629,9 +645,9 @@ class HttpPool {
   Dio _createPublicDio({HttpClientAdapter? adapter}) {
     final Dio dio = Dio(
       BaseOptions(
-        connectTimeout: const Duration(seconds: 10),
-        receiveTimeout: const Duration(seconds: 15),
-        sendTimeout: const Duration(seconds: 10),
+        connectTimeout: const Duration(seconds: 6),
+        receiveTimeout: const Duration(seconds: 12),
+        sendTimeout: const Duration(seconds: 8),
         headers: const <String, dynamic>{
           'User-Agent': 'AHPU-Next/1.0',
           'Accept': 'application/json',

@@ -10,19 +10,64 @@ enum _CalendarTab { overview, schedule }
 
 /// 安徽工程大学校历与 12 节作息表页面。
 class CalendarPage extends StatefulWidget {
-  const CalendarPage({super.key});
+  const CalendarPage({super.key, this.nowProvider});
+
+  /// 可选时钟注入（便于测试验证作息表实时跟进状态）。
+  final DateTime Function()? nowProvider;
 
   @override
   State<CalendarPage> createState() => _CalendarPageState();
 }
 
-class _CalendarPageState extends State<CalendarPage> {
+class _CalendarPageState extends State<CalendarPage>
+    with WidgetsBindingObserver {
   final PageController _pageCtrl = PageController();
   _CalendarTab _tab = _CalendarTab.overview;
-  DateTime _selectedDate = DateTime.now();
+  late DateTime _selectedDate;
+  late DateTime _now;
+  Timer? _clockTimer;
+
+  DateTime _readNow() => (widget.nowProvider ?? DateTime.now)();
+
+  @override
+  void initState() {
+    super.initState();
+    _now = _readNow();
+    _selectedDate = _now;
+    WidgetsBinding.instance.addObserver(this);
+    _startClockTimer();
+  }
+
+  void _startClockTimer() {
+    _clockTimer?.cancel();
+    _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (!mounted) return;
+      final DateTime next = _readNow();
+      if (next.minute != _now.minute || next.hour != _now.hour) {
+        setState(() => _now = next);
+      }
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (mounted) {
+        setState(() => _now = _readNow());
+      }
+      _startClockTimer();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      _clockTimer?.cancel();
+      _clockTimer = null;
+    }
+  }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _clockTimer?.cancel();
     _pageCtrl.dispose();
     super.dispose();
   }
@@ -52,7 +97,7 @@ class _CalendarPageState extends State<CalendarPage> {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    final DateTime now = DateTime.now();
+    final DateTime now = _now;
     final AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(now);
 
     return Scaffold(
@@ -69,7 +114,13 @@ class _CalendarPageState extends State<CalendarPage> {
               minimumSize: const Size(44, 36),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
-            onPressed: () => setState(() => _selectedDate = DateTime.now()),
+            onPressed: () {
+              final DateTime fresh = _readNow();
+              setState(() {
+                _now = fresh;
+                _selectedDate = fresh;
+              });
+            },
             child: const Text('今天'),
           ),
           IconButton(
@@ -115,7 +166,7 @@ class _CalendarPageState extends State<CalendarPage> {
               },
               children: <Widget>[
                 _buildOverview(context, p, sem, now),
-                _buildSchedule(context, p),
+                _buildSchedule(context, p, now),
               ],
             ),
           ),
@@ -392,8 +443,33 @@ class _CalendarPageState extends State<CalendarPage> {
     );
   }
 
-  Widget _buildSchedule(BuildContext context, PrismPalette p) {
+  Widget _buildSchedule(BuildContext context, PrismPalette p, DateTime now) {
     final List<String> sections = <String>['上午', '下午', '晚上'];
+    final AhpuScheduleLiveStatus live = AhpuCalendar.liveScheduleStatusAt(now);
+    final int curMin = now.hour * 60 + now.minute;
+
+    final Color phaseAccent = switch (live.phase) {
+      AhpuBellPhase.inClass => p.accent,
+      AhpuBellPhase.prepBell => p.warning,
+      AhpuBellPhase.inBreak => p.success,
+      AhpuBellPhase.beforeDay => p.info,
+      AhpuBellPhase.afterDay => p.textSecondary,
+    };
+    final Color phaseBg = switch (live.phase) {
+      AhpuBellPhase.inClass => p.accentContainer,
+      AhpuBellPhase.prepBell => p.warningContainer,
+      AhpuBellPhase.inBreak => p.successContainer,
+      AhpuBellPhase.beforeDay => p.infoContainer,
+      AhpuBellPhase.afterDay => p.surfaceBlock,
+    };
+    final Color phaseFg = switch (live.phase) {
+      AhpuBellPhase.inClass => p.onAccentContainer,
+      AhpuBellPhase.prepBell => p.onWarningContainer,
+      AhpuBellPhase.inBreak => p.onSuccessContainer,
+      AhpuBellPhase.beforeDay => p.onInfoContainer,
+      AhpuBellPhase.afterDay => p.textSecondary,
+    };
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(
         PrismSpacing.pageHorizontal,
@@ -402,51 +478,275 @@ class _CalendarPageState extends State<CalendarPage> {
         PrismSpacing.xxl,
       ),
       children: <Widget>[
+        // 实时作息跟进主卡：当前时钟、所处节次/课间/午休进度与全天进度条
         PrismCard(
-          child: Row(
+          radius: PrismRadius.heroCard,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              for (final AhpuPrepBell bell in AhpuCalendar.prepBells)
-                Expanded(
-                  child: Column(
-                    children: <Widget>[
-                      Text(
-                        '${bell.section}预备铃',
-                        style: PrismTypography.caption2.copyWith(
-                          color: p.textSecondary,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            PrismStatusChip(
+                              label: switch (live.phase) {
+                                AhpuBellPhase.inClass => '上课中',
+                                AhpuBellPhase.prepBell => '预备铃',
+                                AhpuBellPhase.inBreak => '休息中',
+                                AhpuBellPhase.beforeDay => '未开课',
+                                AhpuBellPhase.afterDay => '已结束',
+                              },
+                              dotColor: phaseAccent,
+                              backgroundColor: phaseBg,
+                              foregroundColor: phaseFg,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '实时跟进',
+                              style: PrismTypography.caption2.copyWith(
+                                color: p.textTertiary,
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        bell.time,
-                        style: PrismTypography.metric(18, color: p.accent),
-                      ),
-                    ],
+                        const SizedBox(height: 8),
+                        Text(
+                          live.title,
+                          style: PrismTypography.title3.copyWith(
+                            color: p.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          live.subtitle,
+                          style: PrismTypography.footnote.copyWith(
+                            color: p.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    decoration: ShapeDecoration(
+                      color: phaseBg.withValues(alpha: 0.7),
+                      shape: PrismShape.rounded(PrismRadius.md),
+                    ),
+                    child: Column(
+                      children: <Widget>[
+                        Text(
+                          live.clockText,
+                          style: PrismTypography.metric(22, color: phaseFg),
+                        ),
+                        Text(
+                          '当前时刻',
+                          style: PrismTypography.caption2.copyWith(
+                            color: phaseFg.withValues(alpha: 0.78),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (live.segmentProgress != null) ...<Widget>[
+                const SizedBox(height: 12),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: live.segmentProgress,
+                    minHeight: 6,
+                    color: phaseAccent,
+                    backgroundColor: p.surfaceInset,
                   ),
                 ),
+              ],
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: <Widget>[
+                  Text(
+                    '07:50 上午',
+                    style: PrismTypography.caption2.copyWith(
+                      color: p.textTertiary,
+                    ),
+                  ),
+                  Text(
+                    '今日作息进度 ${(live.dayProgress * 100).round()}%',
+                    style: PrismTypography.caption2.copyWith(
+                      color: p.textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    '21:25 晚课止',
+                    style: PrismTypography.caption2.copyWith(
+                      color: p.textTertiary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              PrismWavyProgress(
+                value: live.dayProgress,
+                height: 8,
+                amplitude: 1.5,
+                strokeWidth: 3.2,
+                color: phaseAccent,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: PrismSpacing.cardGap),
+        // 预备铃卡片：高亮当前/下一预备铃，已过时段柔和置灰
+        PrismCard(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: <Widget>[
+              for (int i = 0; i < AhpuCalendar.prepBells.length; i++) ...<Widget>[
+                if (i > 0) const SizedBox(width: 8),
+                Builder(
+                  builder: (BuildContext context) {
+                    final AhpuPrepBell bell = AhpuCalendar.prepBells[i];
+                    final bool isActive =
+                        live.activePrepSection == bell.section;
+                    final bool isPast = curMin >= bell.minutes + 10 && !isActive;
+                    return Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 10,
+                        ),
+                        decoration: ShapeDecoration(
+                          color: isActive
+                              ? p.accentContainer
+                              : p.surfaceBlock.withValues(
+                                  alpha: isPast ? 0.55 : 1.0,
+                                ),
+                          shape: PrismShape.rounded(
+                            PrismRadius.md,
+                            side: isActive
+                                ? BorderSide(
+                                    color: p.accent.withValues(alpha: 0.45),
+                                  )
+                                : BorderSide.none,
+                          ),
+                        ),
+                        child: Column(
+                          children: <Widget>[
+                            Text(
+                              '${bell.section}预备铃',
+                              style: PrismTypography.caption2.copyWith(
+                                color: isActive
+                                    ? p.onAccentContainer
+                                    : (isPast
+                                          ? p.textTertiary
+                                          : p.textSecondary),
+                                fontWeight: isActive
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              bell.time,
+                              style: PrismTypography.metric(
+                                18,
+                                color: isActive
+                                    ? p.accent
+                                    : (isPast ? p.textTertiary : p.accent),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
             ],
           ),
         ),
         const SizedBox(height: PrismSpacing.cardGap),
         for (final String sec in sections) ...<Widget>[
-          PrismListGroup(
-            header: '$sec作息',
-            children: AhpuCalendar.standardPeriods
-                .where((AhpuBellPeriod b) => b.section == sec)
-                .map(
-                  (AhpuBellPeriod b) => PrismListTile(
-                    title: '第 ${b.node} 节',
-                    showChevron: false,
-                    trailing: Text(
-                      b.range,
-                      style: PrismTypography.metric(
-                        15,
-                        fontWeight: FontWeight.w600,
-                        color: p.textPrimary,
-                      ),
-                    ),
+          Builder(
+            builder: (BuildContext context) {
+              final List<AhpuBellPeriod> secPeriods = AhpuCalendar
+                  .standardPeriods
+                  .where((AhpuBellPeriod b) => b.section == sec)
+                  .toList(growable: false);
+              final List<Widget> rows = <Widget>[];
+              for (int i = 0; i < secPeriods.length; i++) {
+                final AhpuBellPeriod b = secPeriods[i];
+                final bool isCurrent = live.currentPeriod?.node == b.node;
+                final bool isNext =
+                    !isCurrent && live.nextPeriod?.node == b.node;
+                final bool isPassed = curMin >= b.endMinutes;
+                final int remainMin = (b.endMinutes - curMin).clamp(0, 999);
+
+                rows.add(
+                  _SchedulePeriodRow(
+                    period: b,
+                    isCurrent: isCurrent,
+                    isNext: isNext,
+                    isPassed: isPassed,
+                    progress: isCurrent ? live.segmentProgress : null,
+                    remainMinutes: isCurrent ? remainMin : null,
                   ),
-                )
-                .toList(growable: false),
+                );
+
+                // 若当前正处于该节次与下一节的同段课间，在两节之间插入实时时间线提示条
+                final bool hasInlineBreakMarker =
+                    (live.phase == AhpuBellPhase.inBreak ||
+                        live.phase == AhpuBellPhase.prepBell) &&
+                    live.afterPeriodNode == b.node &&
+                    i < secPeriods.length - 1;
+                if (hasInlineBreakMarker) {
+                  rows.add(
+                    _ScheduleBreakTimelineRow(
+                      clockText: live.clockText,
+                      title: live.title,
+                      subtitle: live.subtitle,
+                      accent: phaseAccent,
+                    ),
+                  );
+                }
+              }
+
+              // 若处于跨大段休息（午休 5->6 或 傍晚 9->10），在该大段列表末尾展示过渡时间线
+              final bool showCrossSectionMarker =
+                  (live.phase == AhpuBellPhase.inBreak ||
+                      live.phase == AhpuBellPhase.prepBell) &&
+                  secPeriods.isNotEmpty &&
+                  live.afterPeriodNode == secPeriods.last.node;
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  PrismListGroup(header: '$sec作息', children: rows),
+                  if (showCrossSectionMarker) ...<Widget>[
+                    const SizedBox(height: 10),
+                    _ScheduleCrossBreakPill(
+                      clockText: live.clockText,
+                      title: live.title,
+                      subtitle: live.subtitle,
+                      accent: phaseAccent,
+                      background: phaseBg,
+                      foreground: phaseFg,
+                    ),
+                  ],
+                ],
+              );
+            },
           ),
           const SizedBox(height: PrismSpacing.md),
         ],
@@ -473,6 +773,242 @@ class _CalendarPageState extends State<CalendarPage> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _SchedulePeriodRow extends StatelessWidget {
+  const _SchedulePeriodRow({
+    required this.period,
+    required this.isCurrent,
+    required this.isNext,
+    required this.isPassed,
+    this.progress,
+    this.remainMinutes,
+  });
+
+  final AhpuBellPeriod period;
+  final bool isCurrent;
+  final bool isNext;
+  final bool isPassed;
+  final double? progress;
+  final int? remainMinutes;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    return Container(
+      color: isCurrent ? p.accentContainer.withValues(alpha: 0.45) : null,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              SizedBox(
+                width: 24,
+                child: isCurrent
+                    ? Center(
+                        child: Container(
+                          width: 9,
+                          height: 9,
+                          decoration: BoxDecoration(
+                            color: p.accent,
+                            shape: BoxShape.circle,
+                            boxShadow: <BoxShadow>[
+                              BoxShadow(
+                                color: p.accent.withValues(alpha: 0.35),
+                                blurRadius: 6,
+                                spreadRadius: 1,
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : Icon(
+                        isPassed
+                            ? Icons.check_circle_outline_rounded
+                            : (isNext
+                                  ? Icons.schedule_rounded
+                                  : Icons.radio_button_unchecked_rounded),
+                        size: 16,
+                        color: isPassed
+                            ? p.textTertiary.withValues(alpha: 0.65)
+                            : (isNext ? p.accent : p.textTertiary),
+                      ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Row(
+                  children: <Widget>[
+                    Text(
+                      '第 ${period.node} 节',
+                      style: PrismTypography.body.copyWith(
+                        color: isCurrent
+                            ? p.accent
+                            : (isPassed ? p.textTertiary : p.textPrimary),
+                        fontWeight: isCurrent || isNext
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                      ),
+                    ),
+                    if (isCurrent) ...<Widget>[
+                      const SizedBox(width: 8),
+                      PrismStatusChip(
+                        label: remainMinutes != null
+                            ? '进行中 · 剩 $remainMinutes 分'
+                            : '进行中',
+                        backgroundColor: p.accent,
+                        foregroundColor: p.onAccent,
+                      ),
+                    ] else if (isNext) ...<Widget>[
+                      const SizedBox(width: 8),
+                      PrismStatusChip(
+                        label: '下一节',
+                        backgroundColor: p.accentContainer,
+                        foregroundColor: p.onAccentContainer,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                period.range,
+                style: PrismTypography.metric(
+                  15,
+                  fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w600,
+                  color: isCurrent
+                      ? p.accent
+                      : (isPassed ? p.textTertiary : p.textPrimary),
+                ),
+              ),
+            ],
+          ),
+          if (isCurrent && progress != null) ...<Widget>[
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.only(left: 32),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 4,
+                  color: p.accent,
+                  backgroundColor: p.surfaceCard.withValues(alpha: 0.8),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ScheduleBreakTimelineRow extends StatelessWidget {
+  const _ScheduleBreakTimelineRow({
+    required this.clockText,
+    required this.title,
+    required this.subtitle,
+    required this.accent,
+  });
+
+  final String clockText;
+  final String title;
+  final String subtitle;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      color: accent.withValues(alpha: 0.08),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            clockText,
+            style: PrismTypography.metric(12, color: accent),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              '$title · $subtitle',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: PrismTypography.caption2.copyWith(
+                color: p.textSecondary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ScheduleCrossBreakPill extends StatelessWidget {
+  const _ScheduleCrossBreakPill({
+    required this.clockText,
+    required this.title,
+    required this.subtitle,
+    required this.accent,
+    required this.background,
+    required this.foreground,
+  });
+
+  final String clockText;
+  final String title;
+  final String subtitle;
+  final Color accent;
+  final Color background;
+  final Color foreground;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: ShapeDecoration(
+        color: background.withValues(alpha: 0.72),
+        shape: PrismShape.rounded(
+          PrismRadius.md,
+          side: BorderSide(color: accent.withValues(alpha: 0.3)),
+        ),
+      ),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            clockText,
+            style: PrismTypography.metric(13, color: foreground),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '$title · $subtitle',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: PrismTypography.caption1.copyWith(
+                color: foreground,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

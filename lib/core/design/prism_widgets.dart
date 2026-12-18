@@ -1304,9 +1304,18 @@ class _MorphingSegmentChip<T> extends StatelessWidget {
 
 /// 带右侧柔和渐隐过渡的横向滚动容器（防止横向学期胶囊在右边缘生硬硬切半个字）。
 class PrismFadeEdgeScroll extends StatelessWidget {
-  const PrismFadeEdgeScroll({super.key, required this.child});
+  const PrismFadeEdgeScroll({
+    super.key,
+    required this.child,
+    this.controller,
+    this.physics,
+    this.padding = const EdgeInsets.only(right: 20),
+  });
 
   final Widget child;
+  final ScrollController? controller;
+  final ScrollPhysics? physics;
+  final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
@@ -1314,13 +1323,15 @@ class PrismFadeEdgeScroll extends StatelessWidget {
       shaderCallback: (Rect bounds) => const LinearGradient(
         begin: Alignment.centerLeft,
         end: Alignment.centerRight,
-        stops: <double>[0.0, 0.88, 1.0],
+        stops: <double>[0.0, 0.90, 1.0],
         colors: <Color>[Colors.white, Colors.white, Colors.transparent],
       ).createShader(bounds),
       blendMode: BlendMode.dstIn,
       child: SingleChildScrollView(
+        controller: controller,
+        physics: physics,
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.only(right: 20),
+        padding: padding,
         child: child,
       ),
     );

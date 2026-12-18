@@ -316,6 +316,15 @@ typedef NativeHttpGetFn =
       Duration timeout,
     });
 
+/// Android 原生流式下载兜底回调签名（便于单测注入）。
+typedef NativeDownloadFileFn =
+    Future<NativeDownloadResult?> Function(
+      String url,
+      String savePath, {
+      Map<String, String> headers,
+      Duration timeout,
+    });
+
 /// 国内多源竞速更新检查 + 每次发版一次性弹窗 + 后台保活下载 + 强制 SHA-256 校验直装服务。
 class AppUpdateService {
   AppUpdateService({
@@ -326,15 +335,18 @@ class AppUpdateService {
     Duration? manifestTimeout,
     UpdateDownloadNotifierFn? downloadNotifier,
     NativeHttpGetFn? nativeHttpGet,
+    NativeDownloadFileFn? nativeDownloadFile,
   }) : _dio = dio ?? HttpPool.instance.publicDio,
        _usesDefaultPool = dio == null,
        _cache = cache ?? HotCache.instance,
        _versionProvider = versionProvider ?? _defaultVersionProvider,
        _tempDirProvider = tempDirProvider ?? getTemporaryDirectory,
-       _manifestTimeout = manifestTimeout ?? const Duration(seconds: 8),
+       _manifestTimeout = manifestTimeout ?? const Duration(seconds: 6),
        _downloadNotifier =
            downloadNotifier ?? _defaultDownloadNotifier,
-       _nativeHttpGet = nativeHttpGet ?? NativeBridge.instance.nativeHttpGet;
+       _nativeHttpGet = nativeHttpGet ?? NativeBridge.instance.nativeHttpGet,
+       _nativeDownloadFile =
+           nativeDownloadFile ?? NativeBridge.instance.nativeDownloadFile;
 
   static final AppUpdateService instance = AppUpdateService();
   static final ScopedLogger _log = AppLog.logger('core.update');
@@ -370,7 +382,7 @@ class AppUpdateService {
     'https://ghproxy.net/',
   ];
 
-  /// 多源并发元数据清单列表：直连 GitHub Raw（无 CDN 滞后，开 VPN 最快）+ 国内加速代理 + jsDelivr 节点。
+  /// 多源并发元数据清单列表：直连 GitHub Raw（无 CDN 滞后，开 VPN 最快）+ 双国内加速代理 + jsDelivr 双节点。
   static List<({String label, String url})> get manifestSources =>
       <({String label, String url})>[
         (
@@ -382,6 +394,11 @@ class AppUpdateService {
           label: 'GHProxy',
           url:
               'https://gh-proxy.com/https://raw.githubusercontent.com/$kRepoOwner/$kRepoName/$manifestBranch/latest.json',
+        ),
+        (
+          label: 'GHProxyNet',
+          url:
+              'https://ghproxy.net/https://raw.githubusercontent.com/$kRepoOwner/$kRepoName/$manifestBranch/latest.json',
         ),
         (
           label: 'jsDelivr',
@@ -409,6 +426,7 @@ class AppUpdateService {
   final Duration _manifestTimeout;
   final UpdateDownloadNotifierFn _downloadNotifier;
   final NativeHttpGetFn _nativeHttpGet;
+  final NativeDownloadFileFn _nativeDownloadFile;
 
   /// 全局响应式下载状态（弹窗收起或切到后台时持续更新，供首页/关于页/弹窗三处共享）。
   final ValueNotifier<AppUpdateDownloadState> downloadState =
@@ -782,19 +800,73 @@ class AppUpdateService {
     }
   }
 
-  /// 并发拉取多源 `latest.json` 并择优取最高版本（杜绝 CDN 旧缓存抢跑），
-  /// 若 Dart 层因 VPN 握手/系统代理全部失败则自动回退 Android 原生网络栈。
+  /// 并发拉取多源 `latest.json` 并择优取最高版本（杜绝 CDN 旧缓存抢跑）：
+  ///
+  /// - 检测到活跃 VPN 时直接同步并发竞速 Dart 层与 Android 原生 `HttpsURLConnection`（支持 `auto -> Proxy.NO_PROXY` 双路由）；
+  /// - 非 VPN 下先由 Dart 多源并发抢跑，若失败或超时再迅速切入 Android 原生流式竞速与 GitHub API 兜底；
+  /// - 全程记录网络代理/VPN 状态与原生通道结果，杜绝诊断盲区。
   Future<UpdateCheckResult> checkLatest({
     List<({String label, String url})>? overrideManifestSources,
   }) async {
+    SystemProxyInfo proxyInfo = const SystemProxyInfo();
     if (_usesDefaultPool) {
-      await HttpPool.instance.refreshSystemProxy();
+      proxyInfo = await HttpPool.instance.refreshSystemProxy();
     }
     final String currentVersion = await _versionProvider();
     final List<({String label, String url})> sources =
         overrideManifestSources ?? manifestSources;
 
-    // 1) 并发拉取清单并择优取最高 semver（避免旧缓存 CDN 抢跑掩盖新版）
+    _log.info(
+      'update.check.start',
+      fields: <String, Object?>{
+        'current': currentVersion,
+        'sources': sources.length,
+        'hasVpn': proxyInfo.hasVpn,
+        'hasProxy': proxyInfo.hasProxy,
+        'isPac': proxyInfo.isPac,
+        'isLoopback': proxyInfo.isLoopback,
+      },
+    );
+
+    // 1) VPN 环境下直接并行竞速 Dart + Android 原生双通道，杜绝 18s+ 串行等待
+    if (proxyInfo.hasVpn) {
+      final AppReleaseInfo? raced = await _raceDartAndNative(
+        sources,
+        currentVersion: currentVersion,
+      );
+      if (raced != null) {
+        final bool isNewer = compareSemver(raced.tag, currentVersion) > 0;
+        _log.info(
+          'update.check.vpn_race_hit',
+          fields: <String, Object?>{
+            'source': raced.sourceLabel,
+            'remote': raced.tag,
+            'current': currentVersion,
+            'isNewer': isNewer,
+            'hasSha256': raced.hasValidSha256,
+          },
+        );
+        return UpdateCheckResult(
+          currentVersion: currentVersion,
+          release: raced,
+          isNewer: isNewer,
+        );
+      }
+      final UpdateCheckResult ghRes = await _fallbackGitHubApi(
+        currentVersion,
+        hasVpn: true,
+      );
+      if (ghRes.release != null || ghRes.rateLimited) {
+        return ghRes;
+      }
+      return UpdateCheckResult(
+        currentVersion: currentVersion,
+        errorMessage:
+            '当前已开启 VPN/代理，全部更新源连接超时；请切换节点或暂时关闭代理后重试，也可前往浏览器查看',
+      );
+    }
+
+    // 2) 常规网络：并发拉取 Dart 清单并择优取最高 semver（避免旧缓存 CDN 抢跑掩盖新版）
     final AppReleaseInfo? bestManifest = await _collectBestManifest(
       sources,
       currentVersion: currentVersion,
@@ -819,39 +891,87 @@ class AppUpdateService {
       );
     }
 
-    // 2) 清单暂不可用时回退 Dart 层 GitHub Releases API
-    final UpdateCheckResult ghRes = await _fallbackGitHubApi(currentVersion);
-    if (ghRes.release != null || ghRes.rateLimited) {
-      return ghRes;
-    }
+    // 3) Dart 清单全线失败时并发拉起 Android 原生流式竞速 + GitHub Releases API 兜底
+    final List<Object?> fallbackResults = await Future.wait<Object?>(<Future<Object?>>[
+      _checkViaNativeHttp(sources, currentVersion: currentVersion),
+      _fallbackGitHubApi(currentVersion, hasVpn: proxyInfo.hasVpn),
+    ]);
+    final AppReleaseInfo? nativeHit = fallbackResults[0] as AppReleaseInfo?;
+    final UpdateCheckResult ghRes = fallbackResults[1]! as UpdateCheckResult;
 
-    // 3) Dart 层全线失败（如 Android VPN 环境下 HandshakeException / 代理隔离）：
-    //    自动切换 Android 原生 HttpsURLConnection（走系统 VPN 路由 + ProxySelector + Conscrypt TLS）
-    final AppReleaseInfo? nativeHit = await _checkViaNativeHttp(
-      sources,
-      currentVersion: currentVersion,
-    );
-    if (nativeHit != null) {
-      final bool isNewer = compareSemver(nativeHit.tag, currentVersion) > 0;
+    AppReleaseInfo? bestFallback = nativeHit;
+    if (ghRes.release != null &&
+        (bestFallback == null ||
+            compareSemver(ghRes.release!.tag, bestFallback.tag) > 0)) {
+      bestFallback = ghRes.release;
+    }
+    if (bestFallback != null) {
+      final bool isNewer = compareSemver(bestFallback.tag, currentVersion) > 0;
       _log.info(
-        'update.check.native_hit',
+        'update.check.fallback_hit',
         fields: <String, Object?>{
-          'channel': 'android_native',
-          'source': nativeHit.sourceLabel,
-          'remote': nativeHit.tag,
+          'source': bestFallback.sourceLabel,
+          'remote': bestFallback.tag,
           'current': currentVersion,
           'isNewer': isNewer,
-          'hasSha256': nativeHit.hasValidSha256,
+          'hasSha256': bestFallback.hasValidSha256,
         },
       );
       return UpdateCheckResult(
         currentVersion: currentVersion,
-        release: nativeHit,
+        release: bestFallback,
         isNewer: isNewer,
       );
     }
 
     return ghRes;
+  }
+
+  /// VPN 活跃时并行竞速 Dart 清单源与 Android 原生双路由通道，任一通道拿到更高版本或权威源即快速收敛。
+  Future<AppReleaseInfo?> _raceDartAndNative(
+    List<({String label, String url})> sources, {
+    required String currentVersion,
+  }) async {
+    final Completer<AppReleaseInfo?> winner = Completer<AppReleaseInfo?>();
+    AppReleaseInfo? best;
+    int pending = 2;
+    Timer? settleTimer;
+
+    void done() {
+      settleTimer?.cancel();
+      settleTimer = null;
+      if (!winner.isCompleted) {
+        winner.complete(best);
+      }
+    }
+
+    void onCandidate(AppReleaseInfo? hit) {
+      if (hit != null && !winner.isCompleted) {
+        if (best == null || compareSemver(hit.tag, best!.tag) > 0) {
+          best = hit;
+        }
+        if (compareSemver(best!.tag, currentVersion) > 0) {
+          settleTimer?.cancel();
+          settleTimer = Timer(const Duration(milliseconds: 250), done);
+        }
+      }
+      pending--;
+      if (pending <= 0 && !winner.isCompleted) {
+        done();
+      }
+    }
+
+    unawaited(
+      _collectBestManifest(sources, currentVersion: currentVersion)
+          .then(onCandidate)
+          .catchError((Object _) => onCandidate(null)),
+    );
+    unawaited(
+      _checkViaNativeHttp(sources, currentVersion: currentVersion)
+          .then(onCandidate)
+          .catchError((Object _) => onCandidate(null)),
+    );
+    return winner.future;
   }
 
   /// 冷启动静默检查：仅当远端存在更高版本且该 `tag` 从未弹过提示窗时返回结果。
@@ -955,32 +1075,62 @@ class AppUpdateService {
       );
 
       try {
-        await _dio.download(
-          cand.url,
-          partFile.path,
-          cancelToken: cancelToken,
-          deleteOnError: true,
-          options: Options(
-            receiveTimeout: const Duration(minutes: 4),
-            sendTimeout: const Duration(seconds: 15),
-            followRedirects: true,
-            maxRedirects: 6,
-            responseType: ResponseType.stream,
-          ),
-          onReceiveProgress: (int received, int total) {
-            final int effectiveTotal = total > 0 ? total : release.sizeBytes;
-            onProgress?.call(
-              ApkDownloadProgress(
-                phase: ApkDownloadPhase.downloading,
-                sourceLabel: cand.label,
-                attempt: i + 1,
-                totalCandidates: candidates.length,
-                receivedBytes: received,
-                totalBytes: effectiveTotal,
-              ),
+        try {
+          await _dio.download(
+            cand.url,
+            partFile.path,
+            cancelToken: cancelToken,
+            deleteOnError: true,
+            options: Options(
+              receiveTimeout: const Duration(minutes: 4),
+              sendTimeout: const Duration(seconds: 15),
+              followRedirects: true,
+              maxRedirects: 6,
+              responseType: ResponseType.stream,
+            ),
+            onReceiveProgress: (int received, int total) {
+              final int effectiveTotal = total > 0 ? total : release.sizeBytes;
+              onProgress?.call(
+                ApkDownloadProgress(
+                  phase: ApkDownloadPhase.downloading,
+                  sourceLabel: cand.label,
+                  attempt: i + 1,
+                  totalCandidates: candidates.length,
+                  receivedBytes: received,
+                  totalBytes: effectiveTotal,
+                ),
+              );
+            },
+          );
+        } on DioException catch (e) {
+          if (CancelToken.isCancel(e)) rethrow;
+          await _safeDelete(partFile);
+          // Dart 下载因 VPN 握手/代理异常失败时，自动切换 Android 原生双路由流式下载兜底
+          final NativeDownloadResult? nativeDl = await _nativeDownloadFile(
+            cand.url,
+            partFile.path,
+            headers: const <String, String>{'User-Agent': 'AHPU-Next/1.0'},
+            timeout: const Duration(minutes: 3),
+          );
+          if (nativeDl == null || !nativeDl.ok || !await partFile.exists()) {
+            _log.warning(
+              'update.download.native_fallback_failed',
+              fields: <String, Object?>{
+                'source': cand.label,
+                'nativeErr': nativeDl?.error ?? 'unavailable',
+              },
             );
-          },
-        );
+            rethrow;
+          }
+          _log.info(
+            'update.download.native_fallback_ok',
+            fields: <String, Object?>{
+              'source': cand.label,
+              'route': nativeDl.route,
+              'bytes': nativeDl.bytes,
+            },
+          );
+        }
 
         onProgress?.call(
           ApkDownloadProgress(
@@ -1199,10 +1349,10 @@ class AppUpdateService {
     return winner.future;
   }
 
-  /// 通过 Android 原生 `HttpsURLConnection` 并发拉取更新元数据与 GitHub Releases API。
+  /// 通过 Android 原生 `HttpsURLConnection` 流式并发拉取更新元数据与 GitHub Releases API。
   ///
-  /// 在开启各类代理/VPN 且 Dart `HttpClient` 触发 `HandshakeException` 时，
-  /// Android 原生栈能直接复用系统活跃 VPN 路由、系统代理与 Conscrypt TLS 握手完成检测。
+  /// 相比阻塞式 `Future.wait`，任一健康节点命中新版或权威源后仅短等 350ms 即收敛，
+  /// 并全程记录每个原生请求的路由与耗时/错误，便于诊断 VPN 异常。
   Future<AppReleaseInfo?> _checkViaNativeHttp(
     List<({String label, String url})> sources, {
     required String currentVersion,
@@ -1218,9 +1368,63 @@ class AppUpdateService {
             isGitHubApi: true,
           ),
         ];
+    if (targets.isEmpty) return null;
 
-    final List<AppReleaseInfo?> results = await Future.wait<AppReleaseInfo?>(
-      targets.map((({String label, String url, bool isGitHubApi}) t) async {
+    final Completer<AppReleaseInfo?> winner = Completer<AppReleaseInfo?>();
+    int pending = targets.length;
+    AppReleaseInfo? best;
+    Timer? settleTimer;
+    final List<String> diagnostics = <String>[];
+
+    void completeNow() {
+      settleTimer?.cancel();
+      settleTimer = null;
+      if (!winner.isCompleted) {
+        if (best == null && diagnostics.isNotEmpty) {
+          _log.warning(
+            'update.native.all_failed',
+            fields: <String, Object?>{'details': diagnostics.join(' | ')},
+          );
+        }
+        winner.complete(best);
+      }
+    }
+
+    void scheduleSettle(Duration delay) {
+      if (winner.isCompleted) return;
+      settleTimer?.cancel();
+      settleTimer = Timer(delay, completeNow);
+    }
+
+    void finishOne(
+      AppReleaseInfo? parsed,
+      ({String label, String url, bool isGitHubApi}) target,
+    ) {
+      if (parsed != null && !winner.isCompleted) {
+        if (best == null || compareSemver(parsed.tag, best!.tag) > 0) {
+          best = parsed;
+        }
+        final bool foundNewer =
+            best != null && compareSemver(best!.tag, currentVersion) > 0;
+        if (foundNewer || _isAuthoritativeManifestSource(target.url)) {
+          scheduleSettle(const Duration(milliseconds: 350));
+        } else if (settleTimer == null) {
+          final Duration grace =
+              _manifestTimeout < const Duration(milliseconds: 1500)
+              ? _manifestTimeout
+              : const Duration(milliseconds: 1500);
+          scheduleSettle(grace);
+        }
+      }
+      pending--;
+      if (pending <= 0 && !winner.isCompleted) {
+        completeNow();
+      }
+    }
+
+    for (final ({String label, String url, bool isGitHubApi}) t in targets) {
+      unawaited(() async {
+        AppReleaseInfo? parsed;
         try {
           final NativeHttpResponse? res = await _nativeHttpGet(
             t.url,
@@ -1237,41 +1441,53 @@ class AppUpdateService {
                   },
             timeout: _manifestTimeout,
           );
-          if (res == null || !res.isOk || res.body.trim().isEmpty) return null;
-          if (t.isGitHubApi) {
-            final Object? decoded = jsonDecode(res.body);
-            return AppReleaseInfo.fromGitHubReleaseJson(
-              decoded,
-              sourceLabel: t.label,
+          if (res == null) {
+            // 非 Android 或单测未注入原生通道
+          } else if (!res.isOk || res.body.trim().isEmpty) {
+            diagnostics.add(
+              '${t.label}[${res.route.isEmpty ? "auto" : res.route},${res.elapsedMs}ms]:'
+              '${res.error ?? "http_${res.statusCode}"}',
             );
+          } else {
+            parsed = t.isGitHubApi
+                ? AppReleaseInfo.fromGitHubReleaseJson(
+                    jsonDecode(res.body),
+                    sourceLabel: t.label,
+                  )
+                : AppReleaseInfo.fromManifestJson(
+                    res.body,
+                    sourceLabel: t.label,
+                  );
+            if (parsed != null) {
+              _log.info(
+                'update.native.hit',
+                fields: <String, Object?>{
+                  'source': t.label,
+                  'route': res.route,
+                  'elapsedMs': res.elapsedMs,
+                  'tag': parsed.tag,
+                },
+              );
+            }
           }
-          return AppReleaseInfo.fromManifestJson(
-            res.body,
-            sourceLabel: t.label,
-          );
-        } catch (_) {
-          return null;
+        } catch (e) {
+          diagnostics.add('${t.label}:$e');
         }
-      }),
-    );
+        finishOne(parsed, t);
+      }());
+    }
 
-    AppReleaseInfo? best;
-    for (final AppReleaseInfo? item in results) {
-      if (item == null) continue;
-      if (best == null || compareSemver(item.tag, best.tag) > 0) {
-        best = item;
-      }
-    }
-    if (best != null && compareSemver(best.tag, currentVersion) > 0) {
-      return best;
-    }
-    return best;
+    return winner.future;
   }
 
-  Future<UpdateCheckResult> _fallbackGitHubApi(String currentVersion) async {
+  Future<UpdateCheckResult> _fallbackGitHubApi(
+    String currentVersion, {
+    bool hasVpn = false,
+  }) async {
+    final CancelToken cancelToken = CancelToken();
     final Options ghOpts = Options(
-      sendTimeout: const Duration(seconds: 8),
-      receiveTimeout: const Duration(seconds: 8),
+      sendTimeout: const Duration(seconds: 6),
+      receiveTimeout: const Duration(seconds: 6),
       headers: const <String, Object?>{
         'Accept': 'application/vnd.github+json',
         'X-GitHub-Api-Version': '2022-11-28',
@@ -1280,17 +1496,23 @@ class AppUpdateService {
     );
     try {
       AppReleaseInfo? release;
-      final Response<dynamic> latestRes = await _dio.get<dynamic>(
-        'https://api.github.com/repos/$kRepoOwner/$kRepoName/releases/latest',
-        options: ghOpts,
-      );
+      final Response<dynamic> latestRes = await _dio
+          .get<dynamic>(
+            'https://api.github.com/repos/$kRepoOwner/$kRepoName/releases/latest',
+            cancelToken: cancelToken,
+            options: ghOpts,
+          )
+          .timeout(const Duration(seconds: 6));
       if (latestRes.statusCode == 200) {
         release = AppReleaseInfo.fromGitHubReleaseJson(latestRes.data);
       } else if (latestRes.statusCode == 404) {
-        final Response<dynamic> listRes = await _dio.get<dynamic>(
-          'https://api.github.com/repos/$kRepoOwner/$kRepoName/releases?per_page=1',
-          options: ghOpts,
-        );
+        final Response<dynamic> listRes = await _dio
+            .get<dynamic>(
+              'https://api.github.com/repos/$kRepoOwner/$kRepoName/releases?per_page=1',
+              cancelToken: cancelToken,
+              options: ghOpts,
+            )
+            .timeout(const Duration(seconds: 6));
         if (listRes.statusCode == 200 &&
             listRes.data is List &&
             (listRes.data as List).isNotEmpty) {
@@ -1314,9 +1536,14 @@ class AppUpdateService {
         isNewer: compareSemver(release.tag, currentVersion) > 0,
       );
     } catch (_) {
+      if (!cancelToken.isCancelled) {
+        cancelToken.cancel('github_api_timeout');
+      }
       return UpdateCheckResult(
         currentVersion: currentVersion,
-        errorMessage: '检查更新失败，请检查网络连接后重试',
+        errorMessage: hasVpn
+            ? '当前已开启 VPN/代理，更新源连接超时；可切换节点或暂时关闭代理后重试'
+            : '检查更新失败，请检查网络连接后重试',
       );
     }
   }

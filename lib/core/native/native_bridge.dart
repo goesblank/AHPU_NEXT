@@ -27,6 +27,25 @@ enum AppIconPreset {
   }
 }
 
+/// Android 系统代理与 VPN 通道快照。
+class SystemProxyInfo {
+  const SystemProxyInfo({
+    this.host = '',
+    this.port = 0,
+    this.hasVpn = false,
+    this.isPac = false,
+  });
+
+  final String host;
+  final int port;
+  final bool hasVpn;
+  final bool isPac;
+
+  bool get hasProxy => !isPac && host.isNotEmpty && port > 0;
+  bool get isLoopback =>
+      host == '127.0.0.1' || host == 'localhost' || host == '::1';
+}
+
 /// Android 原生 `HttpsURLConnection` GET 响应载体（自动适配系统 VPN 与代理配置）。
 class NativeHttpResponse {
   const NativeHttpResponse({
@@ -34,14 +53,33 @@ class NativeHttpResponse {
     required this.body,
     this.finalUrl = '',
     this.error,
+    this.route = '',
+    this.elapsedMs = 0,
   });
 
   final int statusCode;
   final String body;
   final String finalUrl;
   final String? error;
+  final String route;
+  final int elapsedMs;
 
   bool get isOk => error == null && statusCode >= 200 && statusCode < 300;
+}
+
+/// Android 原生流式下载结果载体。
+class NativeDownloadResult {
+  const NativeDownloadResult({
+    required this.ok,
+    this.bytes = 0,
+    this.route = '',
+    this.error,
+  });
+
+  final bool ok;
+  final int bytes;
+  final String route;
+  final String? error;
 }
 
 /// 精简 Android 原生通道桥接。
@@ -286,32 +324,46 @@ class NativeBridge {
     }
   }
 
-  /// 查询 Android 系统当前配置的 HTTP 代理（如 Clash/v2ray 代理模式或 Wi-Fi 代理）。
-  Future<({String host, int port})?> getSystemProxy() async {
+  /// 查询 Android 系统代理与活跃 VPN 通道状态（兼容 PAC 过滤与回环地址规范化）。
+  Future<SystemProxyInfo> getNetworkProxyInfo() async {
     try {
       final Map<Object?, Object?>? raw = await _channel
           .invokeMapMethod<Object?, Object?>('getSystemProxy');
-      if (raw == null) return null;
+      if (raw == null) return const SystemProxyInfo();
       final String host = '${raw['host'] ?? ''}'.trim();
       final int port = (raw['port'] is int)
           ? raw['port'] as int
           : int.tryParse('${raw['port'] ?? ''}') ?? 0;
-      if (host.isEmpty || port <= 0) return null;
-      return (host: host, port: port);
+      final bool hasVpn = raw['hasVpn'] == true;
+      final bool isPac = raw['isPac'] == true;
+      return SystemProxyInfo(
+        host: (!isPac && host.isNotEmpty && port > 0) ? host : '',
+        port: (!isPac && host.isNotEmpty && port > 0) ? port : 0,
+        hasVpn: hasVpn,
+        isPac: isPac,
+      );
     } on MissingPluginException {
-      return null;
+      return const SystemProxyInfo();
     } catch (_) {
-      return null;
+      return const SystemProxyInfo();
     }
   }
 
-  /// 经 Android 原生网络栈（`HttpsURLConnection` + 系统 VPN 路由 + 系统代理 + Conscrypt TLS）发起 GET 请求。
+  /// 查询 Android 系统当前配置的 HTTP 代理（如 Clash/v2ray 代理模式或 Wi-Fi 代理）。
+  Future<({String host, int port})?> getSystemProxy() async {
+    final SystemProxyInfo info = await getNetworkProxyInfo();
+    if (!info.hasProxy) return null;
+    return (host: info.host, port: info.port);
+  }
+
+  /// 经 Android 原生网络栈（`HttpsURLConnection` + 系统代理/直连双路由容错 + Conscrypt TLS）发起 GET 请求。
   ///
-  /// 用于在 Dart `HttpClient` 受 VPN 握手或系统代理限制时作为高可靠兜底通道。
+  /// 用于在 Dart `HttpClient` 受 VPN 握手或系统代理限制时作为高可靠并行/兜底通道。
   Future<NativeHttpResponse?> nativeHttpGet(
     String url, {
     Map<String, String> headers = const <String, String>{},
-    Duration timeout = const Duration(seconds: 8),
+    Duration timeout = const Duration(seconds: 6),
+    String proxyMode = 'auto',
   }) async {
     try {
       final Map<Object?, Object?>? raw = await _channel
@@ -321,12 +373,23 @@ class NativeBridge {
               'url': url,
               'headers': headers,
               'timeoutMs': timeout.inMilliseconds,
+              'proxyMode': proxyMode,
             },
           );
       if (raw == null) return null;
+      final String route = '${raw['route'] ?? ''}';
+      final int elapsedMs = (raw['elapsedMs'] is num)
+          ? (raw['elapsedMs'] as num).toInt()
+          : 0;
       final String? err = raw['error']?.toString();
       if (err != null && err.isNotEmpty) {
-        return NativeHttpResponse(statusCode: 0, body: '', error: err);
+        return NativeHttpResponse(
+          statusCode: 0,
+          body: '',
+          error: err,
+          route: route,
+          elapsedMs: elapsedMs,
+        );
       }
       final int status = (raw['statusCode'] is int)
           ? raw['statusCode'] as int
@@ -335,6 +398,8 @@ class NativeBridge {
         statusCode: status,
         body: '${raw['body'] ?? ''}',
         finalUrl: '${raw['finalUrl'] ?? url}',
+        route: route,
+        elapsedMs: elapsedMs,
       );
     } on MissingPluginException {
       return null;
@@ -344,6 +409,38 @@ class NativeBridge {
         body: '',
         error: error.toString(),
       );
+    }
+  }
+
+  /// 通过 Android 原生 `HttpsURLConnection` 流式下载文件至应用缓存目录（用于 VPN 场景下载兜底）。
+  Future<NativeDownloadResult?> nativeDownloadFile(
+    String url,
+    String savePath, {
+    Map<String, String> headers = const <String, String>{},
+    Duration timeout = const Duration(minutes: 2),
+  }) async {
+    try {
+      final Map<Object?, Object?>? raw = await _channel
+          .invokeMapMethod<Object?, Object?>(
+            'nativeDownloadFile',
+            <String, Object?>{
+              'url': url,
+              'savePath': savePath,
+              'headers': headers,
+              'timeoutMs': timeout.inMilliseconds,
+            },
+          );
+      if (raw == null) return null;
+      return NativeDownloadResult(
+        ok: raw['ok'] == true,
+        bytes: (raw['bytes'] is num) ? (raw['bytes'] as num).toInt() : 0,
+        route: '${raw['route'] ?? ''}',
+        error: raw['error']?.toString(),
+      );
+    } on MissingPluginException {
+      return null;
+    } catch (error) {
+      return NativeDownloadResult(ok: false, error: error.toString());
     }
   }
 
