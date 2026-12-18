@@ -1350,7 +1350,7 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
       final String earlyTag = nextDay.hasEarlyEight ? '（含早八）' : '';
       final String prefix = plan.todayFinished.isNotEmpty ? '周末无课 · ' : '';
       detail =
-          '${prefix}下一有课日 ${nextDay.dayTitle}$earlyTag · 首节 ${first.startTimeText} ${first.item.course.name}';
+          '$prefix下一有课日 ${nextDay.dayTitle}$earlyTag · 首节 ${first.startTimeText} ${first.item.course.name}';
     } else if (plan.isTomorrowWeekendNoClass) {
       if (nextExam != null) {
         detail =

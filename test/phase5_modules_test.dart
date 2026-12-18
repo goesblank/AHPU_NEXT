@@ -1950,8 +1950,8 @@ void main() {
         ),
       );
       final WeatherController weather = WeatherController(cache: cache);
-      final ElectricityController elec = ElectricityController(auth: auth, cache: cache);
-      final BulletinController bulletin = BulletinController(auth: auth, cache: cache);
+      final ElectricityController elec = ElectricityController(cache: cache);
+      final BulletinController bulletin = BulletinController(cache: cache);
 
       final ThemeData lightTheme = PrismTheme.build(brightness: Brightness.light);
       await tester.pumpWidget(
@@ -1972,7 +1972,10 @@ void main() {
       await tester.pumpAndSettle();
 
       // 周末无课不会出现两行重复文本
-      expect(find.text('周末无课，好好休息'), findsAtMostNWidgets(1));
+      expect(
+        find.text('周末无课，好好休息').evaluate().length,
+        lessThanOrEqualTo(1),
+      );
 
       // 点击铃铛弹出动态速报中心
       await tester.tap(find.byTooltip('应用动态与校园速报'));
@@ -2069,6 +2072,19 @@ void main() {
         earnedCredits: '1',
         requiredCredits: '171',
         gradedCredits: '1',
+        courseCount: 1,
+        passedCount: 1,
+        termStats: const <TermAcademicStats>[
+          TermAcademicStats(
+            term: '2026-2027-1',
+            gpa: '4.00',
+            weightedAvg: '95.00',
+            arithmeticAvg: '95.00',
+            credits: '1',
+            courseCount: 1,
+            passedCount: 1,
+          ),
+        ],
         scores: const <ScoreRecord>[
           ScoreRecord(
             term: '2026-2027-1',
