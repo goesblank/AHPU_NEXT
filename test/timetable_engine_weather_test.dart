@@ -7,7 +7,6 @@ import 'package:ahpu_next/features/timetable/timetable_controller.dart';
 import 'package:ahpu_next/features/timetable/timetable_models.dart';
 import 'package:ahpu_next/features/timetable/timetable_page.dart';
 import 'package:ahpu_next/features/timetable/timetable_schedule_engine.dart';
-import 'package:ahpu_next/features/timetable/timetable_sheets.dart';
 import 'package:ahpu_next/features/weather/weather_models.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -363,6 +362,7 @@ void main() {
         ],
         exams: <ExamItem>[
           ExamItem(
+            id: 'ex_week5_1',
             courseName: '机器人学',
             date: week5Dates[2],
             timeRange: '14:30-16:30',
@@ -370,6 +370,7 @@ void main() {
             seat: '12',
           ),
         ],
+        unscheduledExams: const <UnscheduledExam>[],
       );
 
       final HotCache cache = HotCache.inMemory();
