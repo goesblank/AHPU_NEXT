@@ -259,6 +259,7 @@ class SecondClassController extends ChangeNotifier {
                 '${item['REMARK'] ?? item['remark'] ?? item['YJNR'] ?? item['yjnr'] ?? item['BZ'] ?? ''}'
                     .trim();
             if (msg.isNotEmpty && msg != 'null') serverWarnings.add(msg);
+            final int ruleType = int.tryParse('${item['TYPE'] ?? item['type'] ?? ''}') ?? 0;
             final Object? detailField = item['DETAIL'] ?? item['detail'];
             Object? decodedDetail = detailField;
             if (detailField is String && detailField.trim().startsWith('[')) {
@@ -272,6 +273,8 @@ class SecondClassController extends ChangeNotifier {
                   stageWarnings.add(
                     SecondClassStageWarning.fromJson(
                       Map<String, dynamic>.from(seg),
+                      parentRuleName: msg == 'null' ? '' : msg,
+                      parentRuleType: ruleType,
                     ),
                   );
                 }
@@ -772,10 +775,12 @@ class SecondClassController extends ChangeNotifier {
           final String badge =
               '${m['SPZT'] ?? m['spzt'] ?? m['SPZTMC'] ?? m['spztmc'] ?? '已报名'}'
                   .trim();
+          final String cleanSid = sid == 'null' ? '' : sid;
           return SecondClassActivityRecord(
             title: name.isEmpty ? '学生' : name,
             subtitle: desc,
-            studentIdMasked: sid == 'null' ? '' : maskStudentId(sid),
+            studentIdMasked: maskStudentId(cleanSid),
+            rawStudentId: cleanSid,
             badge: badge == 'null' ? '已报名' : badge,
           );
         })
@@ -842,6 +847,7 @@ class SecondClassController extends ChangeNotifier {
             title: name.isEmpty ? '签到成员' : name,
             subtitle: timeSummary,
             studentIdMasked: maskStudentId(sid),
+            rawStudentId: sid,
             extraMeta: remark,
             badge: mode.isEmpty ? '已签到' : mode,
           );
@@ -952,6 +958,121 @@ class SecondClassController extends ChangeNotifier {
       userIdParam: 'userId',
     );
     return parseGradeRecords(raw, pageSize: pageSize);
+  }
+
+  /// 智能检索课程记录：先透传服务端检索参数，若服务端忽略过滤条件则自动分页扫描并在本地精确筛选。
+  Future<({
+    List<SecondClassActivityRecord> matches,
+    List<SecondClassActivityRecord> scannedAll,
+    bool scannedComplete,
+    int? mySignInCount,
+  })> searchActivityRecords({
+    required String acid,
+    required String orgCode,
+    required int tab,
+    required String query,
+    List<SecondClassActivityRecord> cachedRecords =
+        const <SecondClassActivityRecord>[],
+    bool cacheComplete = false,
+    int maxPages = 25,
+    void Function(int scannedCount)? onProgress,
+  }) async {
+    final String q = query.trim();
+    if (q.isEmpty) {
+      return (
+        matches: cachedRecords,
+        scannedAll: cachedRecords,
+        scannedComplete: cacheComplete,
+        mySignInCount: null,
+      );
+    }
+
+    // 若本地已完整拉取该标签页记录，直接 0 延迟本地过滤
+    if (cacheComplete && cachedRecords.isNotEmpty) {
+      return (
+        matches: cachedRecords
+            .where((SecondClassActivityRecord r) => r.matchesQuery(q))
+            .toList(growable: false),
+        scannedAll: cachedRecords,
+        scannedComplete: true,
+        mySignInCount: null,
+      );
+    }
+
+    // 1) 报名/成绩公示先尝试服务端 xmxh 过滤（同时检验服务端是否真正生效）
+    if (tab != 1) {
+      final SecondClassRecordsPage firstTry = await fetchActivityRecordsPage(
+        acid: acid,
+        orgCode: orgCode,
+        tab: tab,
+        page: 0,
+        query: q,
+      );
+      final bool serverActuallyFiltered =
+          firstTry.records.isEmpty ||
+          firstTry.records.every(
+            (SecondClassActivityRecord r) => r.matchesQuery(q),
+          );
+      if (serverActuallyFiltered) {
+        return (
+          matches: firstTry.records,
+          scannedAll: cachedRecords,
+          scannedComplete: cacheComplete,
+          mySignInCount: firstTry.mySignInCount,
+        );
+      }
+    }
+
+    // 2) 服务端忽略 xmxh（或签到记录本身无搜索参数）→ 自动分页扫描全量并在本地匹配
+    final List<SecondClassActivityRecord> all =
+        List<SecondClassActivityRecord>.from(cachedRecords);
+    int? myCount;
+    bool complete = cacheComplete;
+    const int pageSize = 20;
+    int nextPage = all.length ~/ pageSize;
+    if (all.isNotEmpty && all.length % pageSize != 0) {
+      complete = true;
+    }
+
+    while (!complete && nextPage < maxPages) {
+      final SecondClassRecordsPage res = await fetchActivityRecordsPage(
+        acid: acid,
+        orgCode: orgCode,
+        tab: tab,
+        page: nextPage,
+      );
+      if (res.mySignInCount != null) {
+        myCount = res.mySignInCount;
+      }
+      if (res.records.isEmpty) {
+        complete = true;
+        break;
+      }
+      // 防止服务端末页重复循环返回相同条目
+      if (all.isNotEmpty &&
+          res.records.first.title == all.first.title &&
+          res.records.first.subtitle == all.first.subtitle &&
+          nextPage > 0) {
+        complete = true;
+        break;
+      }
+      all.addAll(res.records);
+      onProgress?.call(all.length);
+      if (!res.hasMore) {
+        complete = true;
+        break;
+      }
+      nextPage++;
+    }
+
+    return (
+      matches: all
+          .where((SecondClassActivityRecord r) => r.matchesQuery(q))
+          .toList(growable: false),
+      scannedAll: all,
+      scannedComplete: complete,
+      mySignInCount: myCount,
+    );
   }
 
   /// 查询课程记录首页（兼容旧调用方）。

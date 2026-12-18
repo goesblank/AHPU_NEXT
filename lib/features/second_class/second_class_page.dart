@@ -306,105 +306,243 @@ class _SecondClassPageState extends State<SecondClassPage>
       context: context,
       title: '自定义预警标准',
       builder: (BuildContext ctx) {
-        return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Row(
+        final PrismPalette p = PrismPalette.of(ctx);
+        return StatefulBuilder(
+          builder: (BuildContext ctx, StateSetter setSheetState) {
+            final double totalVal =
+                double.tryParse(totalCtrl.text.trim()) ?? cur.totalTarget;
+            double catSum = 0;
+            for (final FiveEduCategory c in FiveEduCategory.values) {
+              catSum +=
+                  double.tryParse(catCtrls[c]!.text.trim()) ??
+                  (cur.categoryTargets[c] ?? 0);
+            }
+            final bool aligned = (catSum - totalVal).abs() < 0.01;
+
+            Widget labeledField({
+              required String label,
+              required TextEditingController controller,
+              Color? dotColor,
+            }) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Expanded(
-                    child: TextField(
-                      controller: totalCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: '毕业总学时标准',
-                        suffixText: '学时',
+                  Row(
+                    children: <Widget>[
+                      if (dotColor != null) ...<Widget>[
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: dotColor,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PrismTypography.caption1.copyWith(
+                            color: p.textSecondary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextField(
-                      controller: termCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: '每学年学时标准',
-                        suffixText: '学时',
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: controller,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    onChanged: (_) => setSheetState(() {}),
+                    style: PrismTypography.metric(
+                      15,
+                      fontWeight: FontWeight.w700,
+                      color: p.textPrimary,
+                    ),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 11,
+                      ),
+                      suffixText: '学时',
+                      suffixStyle: PrismTypography.caption1.copyWith(
+                        color: p.textTertiary,
                       ),
                     ),
                   ),
                 ],
+              );
+            }
+
+            return SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                0,
+                20,
+                24 + MediaQuery.viewInsetsOf(ctx).bottom,
               ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: FiveEduCategory.values.map((FiveEduCategory c) {
-                  return SizedBox(
-                    width: 112,
-                    child: TextField(
-                      controller: catCtrls[c],
-                      keyboardType: TextInputType.number,
-                      decoration: InputDecoration(
-                        labelText: c.label,
-                        suffixText: '学时',
-                      ),
-                    ),
-                  );
-                }).toList(growable: false),
-              ),
-              const SizedBox(height: 16),
-              Row(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () {
-                        Navigator.of(ctx).pop();
-                        unawaited(
-                          widget.controller.updateWarningConfig(
-                            const SecondClassWarningConfig(),
-                          ),
-                        );
-                      },
-                      child: const Text('恢复默认'),
+                  PrismBlock(
+                    color: aligned ? p.accentContainer : p.warningContainer,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: () {
-                        final double total =
-                            double.tryParse(totalCtrl.text.trim()) ?? 160;
-                        final double term =
-                            double.tryParse(termCtrl.text.trim()) ?? 32;
-                        final Map<FiveEduCategory, double> cats =
-                            <FiveEduCategory, double>{
-                              for (final FiveEduCategory c
-                                  in FiveEduCategory.values)
-                                c:
-                                    double.tryParse(catCtrls[c]!.text.trim()) ??
-                                    (cur.categoryTargets[c] ?? 0),
-                            };
-                        Navigator.of(ctx).pop();
-                        unawaited(
-                          widget.controller.updateWarningConfig(
-                            SecondClassWarningConfig(
-                              totalTarget: total,
-                              termTarget: term,
-                              categoryTargets: cats,
+                    radius: PrismRadius.sm,
+                    child: Row(
+                      children: <Widget>[
+                        Icon(
+                          aligned
+                              ? Icons.check_circle_outline_rounded
+                              : Icons.info_outline_rounded,
+                          size: 16,
+                          color: aligned
+                              ? p.onAccentContainer
+                              : p.onWarningContainer,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            aligned
+                                ? '五育分项合计 ${formatSecondClassHours(catSum)} 学时，与毕业总目标一致'
+                                : '五育分项合计 ${formatSecondClassHours(catSum)} 学时（毕业总目标 ${formatSecondClassHours(totalVal)} 学时）',
+                            style: PrismTypography.caption1.copyWith(
+                              color: aligned
+                                  ? p.onAccentContainer
+                                  : p.onWarningContainer,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
-                        );
-                      },
-                      child: const Text('保存标准'),
+                        ),
+                      ],
                     ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    '毕业与学年目标',
+                    style: PrismTypography.subheadline.copyWith(
+                      color: p.textPrimary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: labeledField(
+                          label: '毕业总学时标准',
+                          controller: totalCtrl,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: labeledField(
+                          label: '每学年学时标准',
+                          controller: termCtrl,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    '五育分项最低标准',
+                    style: PrismTypography.subheadline.copyWith(
+                      color: p.textPrimary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  LayoutBuilder(
+                    builder: (BuildContext context, BoxConstraints cons) {
+                      final double itemWidth = (cons.maxWidth - 12) / 2;
+                      return Wrap(
+                        spacing: 12,
+                        runSpacing: 12,
+                        children: FiveEduCategory.values.map((
+                          FiveEduCategory c,
+                        ) {
+                          return SizedBox(
+                            width: itemWidth,
+                            child: labeledField(
+                              label: c.label,
+                              controller: catCtrls[c]!,
+                              dotColor: c.color,
+                            ),
+                          );
+                        }).toList(growable: false),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 20),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: SizedBox(
+                          height: 44,
+                          child: OutlinedButton(
+                            onPressed: () {
+                              Navigator.of(ctx).pop();
+                              unawaited(
+                                widget.controller.updateWarningConfig(
+                                  const SecondClassWarningConfig(),
+                                ),
+                              );
+                            },
+                            child: const Text('恢复学校默认'),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: SizedBox(
+                          height: 44,
+                          child: FilledButton(
+                            onPressed: () {
+                              final double total =
+                                  double.tryParse(totalCtrl.text.trim()) ?? 160;
+                              final double term =
+                                  double.tryParse(termCtrl.text.trim()) ?? 32;
+                              final Map<FiveEduCategory, double> cats =
+                                  <FiveEduCategory, double>{
+                                    for (final FiveEduCategory c
+                                        in FiveEduCategory.values)
+                                      c:
+                                          double.tryParse(
+                                            catCtrls[c]!.text.trim(),
+                                          ) ??
+                                          (cur.categoryTargets[c] ?? 0),
+                                  };
+                              Navigator.of(ctx).pop();
+                              unawaited(
+                                widget.controller.updateWarningConfig(
+                                  SecondClassWarningConfig(
+                                    totalTarget: total,
+                                    termTarget: term,
+                                    categoryTargets: cats,
+                                  ),
+                                ),
+                              );
+                            },
+                            child: const Text('保存标准'),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
-            ],
-          ),
+            );
+          },
         );
       },
     );
@@ -1737,7 +1875,11 @@ class _ActivityCard extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: PrismTypography.caption1.copyWith(color: p.textSecondary),
           ),
-          if (activity.organizer.isNotEmpty || activity.enrolledCount > 0) ...<Widget>[
+          if (activity.organizer.isNotEmpty ||
+              activity.capacity > 0 ||
+              activity.enrolledCount > 0 ||
+              activity.enrolStatusText.isNotEmpty ||
+              activity.isEnrolled) ...<Widget>[
             const SizedBox(height: 4),
             Row(
               children: <Widget>[
@@ -1751,13 +1893,35 @@ class _ActivityCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                Text(
-                  activity.capacity > 0
-                      ? '${activity.enrolledCount}/${activity.capacity}人'
-                      : '已报 ${activity.enrolledCount}人',
-                  style: PrismTypography.caption2.copyWith(
-                    color: p.textTertiary,
-                  ),
+                Builder(
+                  builder: (BuildContext context) {
+                    final String trailingText;
+                    if (activity.capacity > 0) {
+                      trailingText =
+                          '${activity.enrolledCount}/${activity.capacity}人';
+                    } else if (activity.enrolledCount > 0) {
+                      trailingText = '已报 ${activity.enrolledCount}人';
+                    } else if (activity.enrolStatusText.isNotEmpty) {
+                      trailingText = activity.enrolStatusText;
+                    } else if (activity.isEnrolled) {
+                      trailingText = '已报名';
+                    } else {
+                      trailingText = '';
+                    }
+                    if (trailingText.isEmpty) {
+                      return const SizedBox.shrink();
+                    }
+                    return Text(
+                      trailingText,
+                      style: PrismTypography.caption2.copyWith(
+                        color: activity.capacity == 0 &&
+                                activity.enrolledCount == 0 &&
+                                trailingText.contains('通过')
+                            ? p.success
+                            : p.textTertiary,
+                      ),
+                    );
+                  },
                 ),
               ],
             ),
@@ -1958,7 +2122,10 @@ class _SecondClassApprovalPageState extends State<_SecondClassApprovalPage> {
   @override
   void initState() {
     super.initState();
-    unawaited(widget.controller.loadApprovals(spzt: _spzt));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(widget.controller.loadApprovals(spzt: _spzt));
+    });
   }
 
   Future<void> _handleReview(SecondClassApproval item, int status) async {
@@ -2167,41 +2334,67 @@ class _SecondClassWarningDetailPage extends StatelessWidget {
                         ),
                         const SizedBox(height: 10),
                         ...ov.stageWarnings.map((SecondClassStageWarning w) {
-                          final String label = w.isGraduationRule
-                              ? '毕业总要求（第${w.startTerm}-${w.endTerm}学期）'
-                              : '阶段要求（第${w.startTerm}-${w.endTerm}学期）';
+                          final double ratio = w.targetHours > 0
+                              ? (w.totalHours / w.targetHours).clamp(0.0, 1.0)
+                              : (w.qualified ? 1.0 : 0.0);
+                          final double diff = w.targetHours - w.totalHours;
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 10),
                             child: PrismBlock(
-                              child: Row(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: <Widget>[
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: <Widget>[
-                                        Text(
-                                          label,
+                                  Row(
+                                    children: <Widget>[
+                                      Expanded(
+                                        child: Text(
+                                          w.displayTitle,
                                           style: PrismTypography.subheadline
-                                              .copyWith(color: p.textPrimary),
+                                              .copyWith(
+                                                color: p.textPrimary,
+                                                fontWeight: FontWeight.w600,
+                                              ),
                                         ),
-                                        Text(
-                                          '已修 ${formatSecondClassHours(w.totalHours)} / ${formatSecondClassHours(w.targetHours)} 学时（基础 ${formatSecondClassHours(w.baseHours)} · 发展 ${formatSecondClassHours(w.devHours)}）',
-                                          style: PrismTypography.caption1
-                                              .copyWith(color: p.textSecondary),
-                                        ),
-                                      ],
+                                      ),
+                                      const SizedBox(width: 8),
+                                      PrismStatusChip(
+                                        label: w.qualified ? '已达标' : '预警',
+                                        backgroundColor: w.qualified
+                                            ? p.successContainer
+                                            : p.dangerContainer,
+                                        foregroundColor: w.qualified
+                                            ? p.onSuccessContainer
+                                            : p.onDangerContainer,
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    '已修 ${formatSecondClassHours(w.totalHours)} / ${formatSecondClassHours(w.targetHours)} 学时（基础 ${formatSecondClassHours(w.baseHours)} · 发展 ${formatSecondClassHours(w.devHours)}）',
+                                    style: PrismTypography.caption1.copyWith(
+                                      color: p.textSecondary,
                                     ),
                                   ),
-                                  PrismStatusChip(
-                                    label: w.qualified ? '已达标' : '预警',
-                                    backgroundColor: w.qualified
-                                        ? p.successContainer
-                                        : p.dangerContainer,
-                                    foregroundColor: w.qualified
-                                        ? p.onSuccessContainer
-                                        : p.onDangerContainer,
+                                  const SizedBox(height: 8),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(99),
+                                    child: LinearProgressIndicator(
+                                      minHeight: 5,
+                                      value: ratio,
+                                      backgroundColor: p.surfaceInset,
+                                      color: w.qualified ? p.success : p.danger,
+                                    ),
                                   ),
+                                  if (!w.qualified && diff > 0) ...<Widget>[
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      '距该阶段要求还差 ${formatSecondClassHours(diff)} 学时',
+                                      style: PrismTypography.caption2.copyWith(
+                                        color: p.danger,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),

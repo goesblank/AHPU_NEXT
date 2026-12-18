@@ -827,10 +827,15 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
   late int _activeTab;
   bool _loading = true;
   bool _loadingMore = false;
+  bool _searching = false;
+  int _scanProgress = 0;
   bool _hasMore = false;
   int _page = 0;
   int? _mySignInCount;
   List<SecondClassActivityRecord> _records = <SecondClassActivityRecord>[];
+  final Map<int, List<SecondClassActivityRecord>> _allCacheByTab =
+      <int, List<SecondClassActivityRecord>>{};
+  final Map<int, bool> _cacheCompleteByTab = <int, bool>{};
   String? _error;
 
   static const List<String> _tabLabels = <String>['报名名单', '签到记录', '成绩公示'];
@@ -849,10 +854,17 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
   }
 
   Future<void> _load({required bool reset}) async {
+    final String query = _searchCtrl.text.trim();
+    if (reset && query.isNotEmpty) {
+      await _runSearch(query);
+      return;
+    }
     if (reset) {
       setState(() {
         _loading = true;
         _loadingMore = false;
+        _searching = false;
+        _scanProgress = 0;
         _page = 0;
         _error = null;
       });
@@ -869,13 +881,15 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
             orgCode: widget.activity.orgCode,
             tab: targetTab,
             page: targetPage,
-            query: targetTab == 1 ? '' : _searchCtrl.text,
           );
       if (!mounted || targetTab != _activeTab) return;
+      final List<SecondClassActivityRecord> nextList = reset
+          ? res.records
+          : <SecondClassActivityRecord>[..._records, ...res.records];
+      _allCacheByTab[targetTab] = nextList;
+      _cacheCompleteByTab[targetTab] = !res.hasMore;
       setState(() {
-        _records = reset
-            ? res.records
-            : <SecondClassActivityRecord>[..._records, ...res.records];
+        _records = nextList;
         _page = targetPage;
         _hasMore = res.hasMore;
         if (res.mySignInCount != null) {
@@ -896,12 +910,93 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
     }
   }
 
+  Future<void> _runSearch(String query) async {
+    final String q = query.trim();
+    if (q.isEmpty) {
+      await _load(reset: true);
+      return;
+    }
+    final int targetTab = _activeTab;
+    final List<SecondClassActivityRecord> cached =
+        _allCacheByTab[targetTab] ?? const <SecondClassActivityRecord>[];
+    final bool complete = _cacheCompleteByTab[targetTab] == true;
+
+    setState(() {
+      _searching = true;
+      _loading = !complete && cached.isEmpty;
+      _loadingMore = false;
+      _scanProgress = cached.length;
+      _error = null;
+      if (cached.isNotEmpty) {
+        _records = cached
+            .where((SecondClassActivityRecord r) => r.matchesQuery(q))
+            .toList(growable: false);
+        _hasMore = false;
+      }
+    });
+
+    try {
+      final res = await widget.controller.searchActivityRecords(
+        acid: widget.activity.id,
+        orgCode: widget.activity.orgCode,
+        tab: targetTab,
+        query: q,
+        cachedRecords: cached,
+        cacheComplete: complete,
+        onProgress: (int count) {
+          if (!mounted || targetTab != _activeTab) return;
+          setState(() => _scanProgress = count);
+        },
+      );
+      if (!mounted || targetTab != _activeTab) return;
+      if (res.scannedAll.isNotEmpty) {
+        _allCacheByTab[targetTab] = res.scannedAll;
+        _cacheCompleteByTab[targetTab] = res.scannedComplete;
+      }
+      setState(() {
+        _records = res.matches;
+        _hasMore = false;
+        if (res.mySignInCount != null) {
+          _mySignInCount = res.mySignInCount;
+        }
+        _loading = false;
+        _searching = false;
+      });
+    } catch (_) {
+      if (!mounted || targetTab != _activeTab) return;
+      setState(() {
+        _loading = false;
+        _searching = false;
+        _error = '检索${_tabLabels[targetTab]}失败，请稍后重试';
+      });
+    }
+  }
+
+  void _onSearchChanged(String val) {
+    final String q = val.trim();
+    final List<SecondClassActivityRecord>? cached = _allCacheByTab[_activeTab];
+    setState(() {
+      if (q.isEmpty && cached != null) {
+        _records = cached;
+        _hasMore = _cacheCompleteByTab[_activeTab] != true;
+        _error = null;
+      } else if (cached != null) {
+        _records = cached
+            .where((SecondClassActivityRecord r) => r.matchesQuery(q))
+            .toList(growable: false);
+        _hasMore = false;
+      }
+    });
+  }
+
   void _switchTab(int next) {
     if (next == _activeTab) return;
     setState(() {
       _activeTab = next;
       _records = <SecondClassActivityRecord>[];
       _hasMore = false;
+      _searching = false;
+      _scanProgress = 0;
       _error = null;
     });
     unawaited(_load(reset: true));
@@ -1045,26 +1140,78 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
                             ),
                           ],
                         ),
-                        if (_activeTab != 1) ...<Widget>[
-                          const SizedBox(height: 10),
-                          TextField(
-                            controller: _searchCtrl,
-                            textInputAction: TextInputAction.search,
-                            onSubmitted: (_) => _load(reset: true),
-                            decoration: InputDecoration(
-                              hintText: '搜索姓名或学号',
-                              prefixIcon: const Icon(
-                                Icons.search_rounded,
-                                size: 20,
-                              ),
-                              suffixIcon: IconButton(
-                                onPressed: () => _load(reset: true),
-                                icon: const Icon(
-                                  Icons.arrow_forward_rounded,
-                                  size: 18,
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _searchCtrl,
+                          textInputAction: TextInputAction.search,
+                          onChanged: _onSearchChanged,
+                          onSubmitted: (String v) => _runSearch(v),
+                          decoration: InputDecoration(
+                            hintText: _activeTab == 2
+                                ? '搜索姓名或奖项关键词'
+                                : '搜索姓名或学号（支持全名单检索）',
+                            prefixIcon: const Icon(
+                              Icons.search_rounded,
+                              size: 20,
+                            ),
+                            suffixIcon: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                if (_searchCtrl.text.isNotEmpty)
+                                  IconButton(
+                                    tooltip: '清空',
+                                    onPressed: () {
+                                      _searchCtrl.clear();
+                                      _onSearchChanged('');
+                                    },
+                                    icon: const Icon(
+                                      Icons.close_rounded,
+                                      size: 18,
+                                    ),
+                                  ),
+                                IconButton(
+                                  tooltip: '全名单检索',
+                                  onPressed: _searching
+                                      ? null
+                                      : () => _runSearch(_searchCtrl.text),
+                                  icon: _searching
+                                      ? const SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(
+                                          Icons.arrow_forward_rounded,
+                                          size: 18,
+                                        ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (_searching) ...<Widget>[
+                          const SizedBox(height: 8),
+                          Row(
+                            children: <Widget>[
+                              const SizedBox(
+                                width: 12,
+                                height: 12,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 1.8,
                                 ),
                               ),
-                            ),
+                              const SizedBox(width: 8),
+                              Text(
+                                _scanProgress > 0
+                                    ? '正在检索全名单…已扫描 $_scanProgress 条'
+                                    : '正在检索$activeTitle…',
+                                style: PrismTypography.caption2.copyWith(
+                                  color: p.accent,
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ],
@@ -1101,7 +1248,9 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
                         padding: const EdgeInsets.symmetric(vertical: 28),
                         child: Center(
                           child: Text(
-                            '暂无$activeTitle',
+                            _searchCtrl.text.trim().isNotEmpty
+                                ? '未找到匹配「${_searchCtrl.text.trim()}」的$activeTitle'
+                                : '暂无$activeTitle',
                             style: PrismTypography.footnote.copyWith(
                               color: p.textSecondary,
                             ),

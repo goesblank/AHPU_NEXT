@@ -73,13 +73,16 @@ Map<String, dynamic> buildWidgetSyncPayload({
   }
 
   final TimetableSettings ttCfg = timetable.settings;
+  final int todayRemaining = _countRemainingClasses(todayClasses, clock);
+  final String tomorrowWeatherText = _tomorrowWeatherSummary(weatherSnap);
   return <String, dynamic>{
     'generatedAt': clock.toIso8601String(),
     'termCode': snap?.termCode ?? sem.termCode,
     'week': currentWeek,
     'weekLabel': sem.statusLabelAt(today),
-    'todayTitle': '今天 · ${_weekdayLabel(today.weekday)}',
-    'tomorrowTitle': '明天 · ${_weekdayLabel(tomorrow.weekday)}',
+    'todayTitle': '今天 ${today.month}.${today.day} ${_weekdayLabel(today.weekday)}',
+    'tomorrowTitle': '明天 ${tomorrow.month}.${tomorrow.day} ${_weekdayLabel(tomorrow.weekday)}',
+    'todayRemainingCount': todayRemaining,
     'accentArgb': themeConfig.seedPreset.seedColor.toARGB32(),
     'prefs': <String, dynamic>{
       'dualColumn': ttCfg.widgetDualColumn,
@@ -94,6 +97,7 @@ Map<String, dynamic> buildWidgetSyncPayload({
           ? ''
           : '${weatherSnap.currentTempC.round()}°',
       'condLabel': weatherSnap?.currentInfo.label ?? '',
+      'tomorrowText': tomorrowWeatherText,
       'campusShort': weather.campus.shortLabel,
       'tip': travelTip?.message ?? '',
       'isSevere': travelTip?.isSevere ?? false,
@@ -136,14 +140,52 @@ Map<String, dynamic> _encodeCourse(ScheduledClass sc) {
   );
   final String start = AhpuCalendar.standardPeriods[sIdx].start;
   final String end = AhpuCalendar.standardPeriods[eIdx].end;
+  final String compactRoom = _compactWidgetRoom(sc.slot.room);
   return <String, dynamic>{
     'name': sc.course.name,
-    'room': sc.slot.room,
+    'room': compactRoom,
     'teacher': sc.slot.teacher,
     'startNode': sc.slot.startNode,
     'endNode': sc.slot.endNode,
     'timeRange': '$start-$end',
+    'startTime': start,
+    'colorIndex': sc.course.name.hashCode.abs() % 8,
   };
+}
+
+String _compactWidgetRoom(String raw) {
+  final String trimmed = raw.trim();
+  if (trimmed.isEmpty) return '';
+  final String cleaned = trimmed
+      .replaceAll(
+        RegExp(r'[\(（][^\)）]*(校区|国际工程师学院|校本部|苏滁|芜湖)[^\)）]*[\)）]'),
+        '',
+      )
+      .trim();
+  return cleaned.isEmpty ? trimmed : cleaned;
+}
+
+int _countRemainingClasses(List<ScheduledClass> classes, DateTime clock) {
+  int remaining = 0;
+  final int nowMin = clock.hour * 60 + clock.minute;
+  for (final ScheduledClass sc in classes) {
+    final int eIdx = (sc.slot.endNode - 1).clamp(
+      0,
+      AhpuCalendar.standardPeriods.length - 1,
+    );
+    final List<String> parts = AhpuCalendar.standardPeriods[eIdx].end.split(':');
+    final int endMin = parts.length == 2
+        ? (int.tryParse(parts[0]) ?? 23) * 60 + (int.tryParse(parts[1]) ?? 59)
+        : 24 * 60;
+    if (endMin > nowMin) remaining++;
+  }
+  return remaining;
+}
+
+String _tomorrowWeatherSummary(CampusWeatherSnapshot? snap) {
+  if (snap == null || snap.daily.length < 2) return '';
+  final DailyWeather tmr = snap.daily[1];
+  return '${tmr.info.label} ${tmr.tempMaxC.round()}°';
 }
 
 String _weekdayLabel(int dayOfWeek) {

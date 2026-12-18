@@ -11,6 +11,8 @@ data class WidgetCourse(
     val startNode: Int,
     val endNode: Int,
     val timeRange: String,
+    val startTime: String = "",
+    val colorIndex: Int = 0,
 )
 
 data class WidgetDay(
@@ -24,6 +26,7 @@ data class WidgetWeather(
     val enabled: Boolean,
     val tempText: String,
     val condLabel: String,
+    val tomorrowText: String,
     val campusShort: String,
     val tip: String,
     val isSevere: Boolean,
@@ -42,6 +45,7 @@ data class WidgetPayload(
     val weekLabel: String,
     val todayTitle: String,
     val tomorrowTitle: String,
+    val todayRemainingCount: Int,
     val accentArgb: Long,
     val prefs: WidgetPrefs,
     val weather: WidgetWeather,
@@ -87,6 +91,7 @@ object WidgetStore {
             enabled = weatherObj?.optBoolean("enabled", false) ?: false,
             tempText = weatherObj?.optString("tempText", "").orEmpty(),
             condLabel = weatherObj?.optString("condLabel", "").orEmpty(),
+            tomorrowText = weatherObj?.optString("tomorrowText", "").orEmpty(),
             campusShort = weatherObj?.optString("campusShort", "").orEmpty(),
             tip = weatherObj?.optString("tip", "").orEmpty(),
             isSevere = weatherObj?.optBoolean("isSevere", false) ?: false,
@@ -99,15 +104,17 @@ object WidgetStore {
             showNodes = prefsObj?.optBoolean("showNodes", true) ?: true,
             showRemaining = prefsObj?.optBoolean("showRemaining", true) ?: true,
         )
+        val todayList = parseCourses(root.optJSONArray("today"))
         return WidgetPayload(
             termCode = root.optString("termCode", ""),
             weekLabel = root.optString("weekLabel", "AHPU Next"),
             todayTitle = root.optString("todayTitle", "今天"),
             tomorrowTitle = root.optString("tomorrowTitle", "明天"),
+            todayRemainingCount = root.optInt("todayRemainingCount", todayList.size),
             accentArgb = root.optLong("accentArgb", DEFAULT_ACCENT),
             prefs = prefs,
             weather = weather,
-            today = parseCourses(root.optJSONArray("today")),
+            today = todayList,
             tomorrow = parseCourses(root.optJSONArray("tomorrow")),
             weekDays = parseDays(root.optJSONArray("weekDays")),
             hasData = true,
@@ -119,14 +126,19 @@ object WidgetStore {
         val list = ArrayList<WidgetCourse>(arr.length())
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
+            val range = obj.optString("timeRange", "")
+            val fallbackStart = range.substringBefore("-").trim()
+            val name = obj.optString("name", "")
             list.add(
                 WidgetCourse(
-                    name = obj.optString("name", ""),
+                    name = name,
                     room = obj.optString("room", ""),
                     teacher = obj.optString("teacher", ""),
                     startNode = obj.optInt("startNode", 1),
                     endNode = obj.optInt("endNode", 2),
-                    timeRange = obj.optString("timeRange", ""),
+                    timeRange = range,
+                    startTime = obj.optString("startTime", fallbackStart),
+                    colorIndex = obj.optInt("colorIndex", kotlin.math.abs(name.hashCode()) % 8),
                 ),
             )
         }
@@ -155,12 +167,14 @@ object WidgetStore {
         weekLabel = "AHPU Next",
         todayTitle = "今天",
         tomorrowTitle = "明天",
+        todayRemainingCount = 0,
         accentArgb = DEFAULT_ACCENT,
         prefs = WidgetPrefs(),
         weather = WidgetWeather(
             enabled = false,
             tempText = "",
             condLabel = "",
+            tomorrowText = "",
             campusShort = "",
             tip = "",
             isSevere = false,

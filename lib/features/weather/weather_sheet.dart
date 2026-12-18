@@ -27,7 +27,7 @@ Future<void> showCampusWeatherSheet(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                PrismSegmentedControl<CampusZone>(
+                PrismMorphingSegmentedControl<CampusZone>(
                   selected: ctrl.campus,
                   onChanged: ctrl.setCampus,
                   items: const <PrismSegmentItem<CampusZone>>[
@@ -134,48 +134,106 @@ Future<void> showCampusWeatherSheet(
                     ),
                   ),
                   const SizedBox(height: 8),
-                  SizedBox(
-                    height: 92,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: snap.nextHours(now, count: 12).length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 8),
-                      itemBuilder: (BuildContext context, int index) {
-                        final HourlyWeather h = snap.nextHours(now, count: 12)[index];
+                  Builder(
+                    builder: (BuildContext context) {
+                      final List<HourlyWeather> hours = snap.nextHours(
+                        now,
+                        count: 12,
+                      );
+                      if (hours.isEmpty) {
                         return PrismBlock(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
+                            horizontal: 14,
+                            vertical: 14,
                           ),
-                          radius: PrismRadius.md,
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: <Widget>[
-                              Text(
-                                '${h.time.hour.toString().padLeft(2, '0')}:00',
-                                style: PrismTypography.caption2.copyWith(
-                                  color: p.textSecondary,
-                                ),
-                              ),
-                              Icon(
-                                h.info.icon,
-                                size: 18,
-                                color: h.info.isPrecipitation
-                                    ? p.info
-                                    : p.textPrimary,
-                              ),
-                              Text(
-                                '${h.temperatureC.round()}°',
-                                style: PrismTypography.metric(
-                                  14,
-                                  color: p.textPrimary,
-                                ),
-                              ),
-                            ],
+                          child: Text(
+                            '暂无逐小时预报数据，点击上方刷新按钮重试',
+                            style: PrismTypography.footnote.copyWith(
+                              color: p.textSecondary,
+                            ),
                           ),
                         );
-                      },
-                    ),
+                      }
+                      return SizedBox(
+                        height: 104,
+                        child: PrismFadeEdgeScroll(
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: hours.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(width: 8),
+                            itemBuilder: (BuildContext context, int index) {
+                              final HourlyWeather h = hours[index];
+                              final bool isNow = index == 0;
+                              final bool showRain =
+                                  h.precipitationProbability >= 20;
+                              return PrismBlock(
+                                width: 66,
+                                color: isNow ? p.accentContainer : null,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 10,
+                                ),
+                                radius: PrismRadius.md,
+                                child: Column(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: <Widget>[
+                                    Text(
+                                      isNow
+                                          ? '现在'
+                                          : '${h.time.hour.toString().padLeft(2, '0')}:00',
+                                      maxLines: 1,
+                                      style: PrismTypography.caption2.copyWith(
+                                        color: isNow
+                                            ? p.onAccentContainer
+                                            : p.textSecondary,
+                                        fontWeight: isNow
+                                            ? FontWeight.w700
+                                            : FontWeight.w500,
+                                      ),
+                                    ),
+                                    Icon(
+                                      h.info.icon,
+                                      size: 20,
+                                      color: h.info.isPrecipitation
+                                          ? p.info
+                                          : (isNow
+                                                ? p.onAccentContainer
+                                                : p.textPrimary),
+                                    ),
+                                    Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: <Widget>[
+                                        Text(
+                                          '${h.temperatureC.round()}°',
+                                          style: PrismTypography.metric(
+                                            14,
+                                            color: isNow
+                                                ? p.onAccentContainer
+                                                : p.textPrimary,
+                                          ),
+                                        ),
+                                        if (showRain)
+                                          Text(
+                                            '${h.precipitationProbability}%',
+                                            style: TextStyle(
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: p.info,
+                                              height: 1.1,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      );
+                    },
                   ),
                   const SizedBox(height: PrismSpacing.md),
                   Text(

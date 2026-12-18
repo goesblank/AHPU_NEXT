@@ -12,6 +12,10 @@ import 'package:ahpu_next/features/services/campus_webview_page.dart';
 import 'package:ahpu_next/features/timetable/timetable_controller.dart';
 import 'package:ahpu_next/features/timetable/timetable_models.dart';
 import 'package:ahpu_next/features/timetable/timetable_page.dart';
+import 'package:ahpu_next/features/timetable/timetable_settings_page.dart';
+import 'package:ahpu_next/features/weather/weather_controller.dart';
+import 'package:ahpu_next/features/weather/weather_models.dart';
+import 'package:ahpu_next/features/weather/weather_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -361,8 +365,192 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('X512'), findsOneWidget);
+      expect(find.textContaining('X512', findRichText: true), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('TimetableWidgetSettingsPage switches all 4 sizes cleanly', (
+      WidgetTester tester,
+    ) async {
+      final HotCache cache = HotCache.inMemory();
+      final AhpuAuthEngine auth = AhpuAuthEngine(vault: SecureVault.inMemory());
+      final TimetableController ctrl = TimetableController(
+        auth: auth,
+        cache: cache,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(home: TimetableWidgetSettingsPage(controller: ctrl)),
+      );
+      await tester.pumpAndSettle();
+
+      for (final String label in const <String>['2×2', '4×2', '4×4', '4×6']) {
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+    });
+  });
+
+  group('Weather sheet hourly layout regression', () {
+    testWidgets('renders 12-hour forecast strip without infinite width error', (
+      WidgetTester tester,
+    ) async {
+      final HotCache cache = HotCache.inMemory();
+      final DateTime now = DateTime.now();
+      final CampusWeatherSnapshot snap = CampusWeatherSnapshot(
+        campus: CampusZone.main,
+        fetchedAt: now,
+        currentTempC: 3,
+        apparentTempC: -1,
+        currentWeatherCode: 51,
+        currentWindSpeedKmh: 15,
+        hourly: List<HourlyWeather>.generate(
+          14,
+          (int i) => HourlyWeather(
+            time: DateTime(now.year, now.month, now.day, now.hour).add(
+              Duration(hours: i),
+            ),
+            temperatureC: 3.0 + (i % 4),
+            precipitationProbability: i.isEven ? 60 : 10,
+            precipitationMm: 0.4,
+            weatherCode: 51,
+            windSpeedKmh: 12,
+          ),
+        ),
+        daily: <DailyWeather>[
+          DailyWeather(
+            date: DateTime(now.year, now.month, now.day),
+            weatherCode: 71,
+            tempMaxC: 4,
+            tempMinC: 1,
+            precipitationProbabilityMax: 100,
+            windSpeedMaxKmh: 18,
+          ),
+        ],
+      );
+      await cache.put('weather', 'snap_main', snap.toJson());
+      final WeatherController weatherCtrl = WeatherController(cache: cache);
+      weatherCtrl.hydrateSync();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (BuildContext context) => Scaffold(
+              body: Center(
+                child: FilledButton(
+                  onPressed: () => showCampusWeatherSheet(
+                    context,
+                    controller: weatherCtrl,
+                  ),
+                  child: const Text('打开天气'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('打开天气'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('未来 12 小时'), findsOneWidget);
+      expect(find.text('现在'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('SecondClass warnings, personal cards & record search', () {
+    test('distinguishes graduation, grade-year, and cumulative realtime warnings', () {
+      final SecondClassStageWarning grad = SecondClassStageWarning.fromJson(
+        const <String, dynamic>{
+          'ksxq': 1,
+          'jsxq': 8,
+          'sjxs': 123,
+          'sjfzxs': 82,
+          'sjzxs': 205,
+          'zxs': 160,
+          'isDB': 1,
+        },
+        parentRuleName: '毕业实时预警',
+        parentRuleType: 4,
+      );
+      final SecondClassStageWarning junior = SecondClassStageWarning.fromJson(
+        const <String, dynamic>{
+          'ksxq': 5,
+          'jsxq': 6,
+          'sjxs': 7,
+          'sjfzxs': 0,
+          'sjzxs': 7,
+          'zxs': 32,
+          'isDB': 0,
+        },
+        parentRuleName: '毕业实时预警',
+        parentRuleType: 4,
+      );
+      final SecondClassStageWarning realtimeCum =
+          SecondClassStageWarning.fromJson(
+            const <String, dynamic>{
+              'sjxs': 123,
+              'sjfzxs': 82,
+              'sjzxs': 205,
+              'zxs': 48,
+              'isDB': 1,
+            },
+            parentRuleName: '实时预警',
+            parentRuleType: 3,
+          );
+
+      expect(grad.isGraduationRule, isTrue);
+      expect(grad.displayTitle, '毕业总要求（第1-8学期）');
+      expect(junior.isGraduationRule, isFalse);
+      expect(junior.displayTitle, '大三学年要求（第5-6学期）');
+      expect(realtimeCum.isGraduationRule, isFalse);
+      expect(realtimeCum.hasExplicitTermRange, isFalse);
+      expect(realtimeCum.displayTitle, '实时预警 · 累计学时核算');
+
+      final SecondClassOverview ov = SecondClassOverview(
+        items: const <SecondClassCreditItem>[],
+        stageWarnings: <SecondClassStageWarning>[grad, realtimeCum, junior],
+        fetchedAt: DateTime(2026, 12, 18),
+      );
+      expect(ov.currentYearStageWarning, same(junior));
+    });
+
+    test('parses MyActivity personal status cleanly without fake 0 count', () {
+      final SecondClassActivity act = SecondClassActivity.fromServerJson(
+        const <String, dynamic>{
+          'hdbh': 'act_001',
+          'hdbmbh': 'bm_001',
+          'spzt': '1',
+          'name': '秋季消防疏散演练',
+          'zzmc': '人工智能与机器人学院',
+          'ekey': '壮 体',
+          'xs': '4.0',
+          'acstatus': 8,
+        },
+      );
+      expect(act.isEnrolled, isTrue);
+      expect(act.enrolStatusText, '报名已通过');
+      expect(act.enrolledCount, 0);
+      expect(act.capacity, 0);
+    });
+
+    test('matches record search queries by name and raw student ID', () {
+      final SecondClassRecordsPage page =
+          SecondClassController.parseSignInRecords(<String, dynamic>{
+            'qdcs': 1,
+            'qddata': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'CYRXM': '林默',
+                'CYSJ': '2026-12-01 18:05:04',
+                'CYR': '202512340001',
+              },
+            ],
+          });
+      expect(page.records.first.matchesQuery('林默'), isTrue);
+      expect(page.records.first.matchesQuery('202512340001'), isTrue);
+      expect(page.records.first.matchesQuery('不存在'), isFalse);
     });
   });
 

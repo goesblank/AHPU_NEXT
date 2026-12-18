@@ -319,17 +319,39 @@ class _ElectricityPageState extends State<ElectricityPage> {
                         ],
                       ),
                       if (points.length == 1) ...<Widget>[
-                        const SizedBox(height: 8),
-                        Text(
-                          '已记录 1 天数据，累积 2 天及以上将自动连成趋势曲线',
-                          style: PrismTypography.caption1.copyWith(
-                            color: p.textSecondary,
+                        const SizedBox(height: 10),
+                        PrismBlock(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          radius: PrismRadius.sm,
+                          child: Row(
+                            children: <Widget>[
+                              Icon(
+                                Icons.timeline_rounded,
+                                size: 16,
+                                color: p.accent,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  '已记录 1 天数据，累积 2 天及以上将自动连成趋势曲线',
+                                  style: PrismTypography.caption1.copyWith(
+                                    color: p.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
+                      ] else if (points.length >= 2) ...<Widget>[
+                        const SizedBox(height: 10),
+                        _ElecTrendStatsRow(points: points),
                       ],
                       const SizedBox(height: PrismSpacing.md),
                       SizedBox(
-                        height: 200,
+                        height: 212,
                         child: points.isEmpty
                             ? Center(
                                 child: Text(
@@ -357,6 +379,67 @@ class _ElectricityPageState extends State<ElectricityPage> {
       '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 }
 
+class _ElecTrendStatsRow extends StatelessWidget {
+  const _ElecTrendStatsRow({required this.points});
+
+  final List<DailyElecPoint> points;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    final double minVal = points
+        .map((DailyElecPoint e) => e.balanceYuan)
+        .reduce(math.min);
+    final double maxVal = points
+        .map((DailyElecPoint e) => e.balanceYuan)
+        .reduce(math.max);
+    final double delta = points.last.balanceYuan - points.first.balanceYuan;
+    final String deltaText = delta >= 0
+        ? '+${delta.toStringAsFixed(2)}'
+        : delta.toStringAsFixed(2);
+    final Color deltaColor = delta >= 0 ? p.success : p.warning;
+
+    Widget statItem(String label, String value, {Color? valueColor}) {
+      return Expanded(
+        child: PrismBlock(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          radius: PrismRadius.sm,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                label,
+                style: PrismTypography.caption2.copyWith(color: p.textTertiary),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: PrismTypography.metric(
+                  14,
+                  fontWeight: FontWeight.w700,
+                  color: valueColor ?? p.textPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      children: <Widget>[
+        statItem('区间最高', '${maxVal.toStringAsFixed(2)} 元'),
+        const SizedBox(width: 8),
+        statItem('区间最低', '${minVal.toStringAsFixed(2)} 元'),
+        const SizedBox(width: 8),
+        statItem('净变化', '$deltaText 元', valueColor: deltaColor),
+      ],
+    );
+  }
+}
+
 class _ElecLineChart extends StatelessWidget {
   const _ElecLineChart({required this.points});
 
@@ -365,6 +448,7 @@ class _ElecLineChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
+    final bool singlePoint = points.length == 1;
     final List<FlSpot> spots = <FlSpot>[
       for (int i = 0; i < points.length; i++)
         FlSpot(i.toDouble(), points[i].balanceYuan),
@@ -375,108 +459,208 @@ class _ElecLineChart extends StatelessWidget {
     final double maxVal = points
         .map((DailyElecPoint e) => e.balanceYuan)
         .reduce(math.max);
-    final double rawSpan = math.max(8.0, (maxVal - minVal) * 1.4);
+    final double rawSpan = math.max(8.0, (maxVal - minVal) * 1.45);
     final double yInterval = rawSpan <= 12
         ? 4.0
-        : (rawSpan <= 30 ? 10.0 : (rawSpan / 4).ceilToDouble());
+        : (rawSpan <= 28 ? 8.0 : (rawSpan / 3.5).ceilToDouble());
     final double chartMinY = math.max(
       0.0,
-      ((minVal - yInterval * 0.6) / yInterval).floor() * yInterval,
+      ((minVal - yInterval * 0.7) / yInterval).floor() * yInterval,
     );
     final double chartMaxY = math.max(
       chartMinY + yInterval * 2,
-      ((maxVal + yInterval * 0.6) / yInterval).ceil() * yInterval,
+      ((maxVal + yInterval * 0.7) / yInterval).ceil() * yInterval,
     );
+    final double minX = singlePoint ? -1.0 : -0.2;
+    final double maxX = singlePoint ? 1.0 : (points.length - 1) + 0.2;
+    final double xStep = singlePoint
+        ? 1.0
+        : math.max(1.0, ((points.length - 1) / 4).ceilToDouble());
 
-    return LineChart(
-      LineChartData(
-        minY: chartMinY,
-        maxY: chartMaxY,
-        gridData: FlGridData(
-          show: true,
-          drawVerticalLine: false,
-          horizontalInterval: yInterval,
-          getDrawingHorizontalLine: (_) =>
-              FlLine(color: p.divider, strokeWidth: 1),
-        ),
-        borderData: FlBorderData(show: false),
-        titlesData: FlTitlesData(
-          topTitles: const AxisTitles(
-            sideTitles: SideTitles(showTitles: false),
-          ),
-          rightTitles: const AxisTitles(
-            sideTitles: SideTitles(showTitles: false),
-          ),
-          leftTitles: AxisTitles(
-            sideTitles: SideTitles(
-              showTitles: true,
-              reservedSize: 40,
-              interval: yInterval,
-              getTitlesWidget: (double v, TitleMeta meta) {
-                if ((v - meta.max).abs() > 0.01 &&
-                    (meta.max - v).abs() < yInterval * 0.35) {
-                  return const SizedBox.shrink();
-                }
-                if ((v - meta.min).abs() > 0.01 &&
-                    (v - meta.min).abs() < yInterval * 0.35) {
-                  return const SizedBox.shrink();
-                }
-                return Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: Text(
-                    v.toStringAsFixed(0),
-                    textAlign: TextAlign.right,
-                    style: PrismTypography.caption2.copyWith(
-                      color: p.textTertiary,
-                    ),
-                  ),
-                );
-              },
+    return Padding(
+      padding: const EdgeInsets.only(right: 8, top: 8),
+      child: LineChart(
+        LineChartData(
+          minX: minX,
+          maxX: maxX,
+          minY: chartMinY,
+          maxY: chartMaxY,
+          clipData: const FlClipData.none(),
+          gridData: FlGridData(
+            show: true,
+            drawVerticalLine: false,
+            horizontalInterval: yInterval,
+            getDrawingHorizontalLine: (_) => FlLine(
+              color: p.divider.withValues(alpha: p.isDark ? 0.5 : 0.75),
+              strokeWidth: 0.9,
+              dashArray: const <int>[4, 4],
             ),
           ),
-          bottomTitles: AxisTitles(
-            sideTitles: SideTitles(
-              showTitles: true,
-              interval: math.max(1.0, (points.length / 4).ceilToDouble()),
-              getTitlesWidget: (double x, _) {
-                final int idx = x.round();
-                if (idx < 0 || idx >= points.length) {
-                  return const SizedBox.shrink();
-                }
-                final DateTime d = points[idx].date;
-                return Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    '${d.month}/${d.day}',
-                    style: PrismTypography.caption2.copyWith(
-                      color: p.textTertiary,
+          extraLinesData: singlePoint
+              ? ExtraLinesData(
+                  horizontalLines: <HorizontalLine>[
+                    HorizontalLine(
+                      y: points.first.balanceYuan,
+                      color: p.accent.withValues(alpha: 0.45),
+                      strokeWidth: 1.2,
+                      dashArray: const <int>[5, 4],
+                      label: HorizontalLineLabel(
+                        show: true,
+                        alignment: Alignment.topRight,
+                        padding: const EdgeInsets.only(right: 4, bottom: 4),
+                        style: PrismTypography.caption2.copyWith(
+                          color: p.accent,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        labelResolver: (_) =>
+                            '当前 ${points.first.balanceYuan.toStringAsFixed(2)} 元',
+                      ),
                     ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ),
-        lineBarsData: <LineChartBarData>[
-          LineChartBarData(
-            spots: spots,
-            isCurved: points.length >= 3,
-            color: p.accent,
-            barWidth: 2.8,
-            dotData: FlDotData(show: points.length <= 12),
-            belowBarData: BarAreaData(
-              show: true,
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: <Color>[
-                  p.accent.withValues(alpha: 0.28),
-                  p.accent.withValues(alpha: 0.0),
-                ],
+                  ],
+                )
+              : const ExtraLinesData(),
+          borderData: FlBorderData(
+            show: true,
+            border: Border(
+              bottom: BorderSide(
+                color: p.divider.withValues(alpha: 0.8),
+                width: 1,
               ),
             ),
           ),
-        ],
+          lineTouchData: LineTouchData(
+            enabled: true,
+            handleBuiltInTouches: true,
+            touchTooltipData: LineTouchTooltipData(
+              tooltipRoundedRadius: 12,
+              tooltipPadding: const EdgeInsets.symmetric(
+                horizontal: 10,
+                vertical: 6,
+              ),
+              getTooltipColor: (_) =>
+                  p.isDark ? p.surfaceInset : p.textPrimary,
+              getTooltipItems: (List<LineBarSpot> touchedSpots) {
+                return touchedSpots.map((LineBarSpot spot) {
+                  final int idx = spot.x.round().clamp(0, points.length - 1);
+                  final DailyElecPoint pt = points[idx];
+                  return LineTooltipItem(
+                    '${pt.date.month}月${pt.date.day}日\n${pt.balanceYuan.toStringAsFixed(2)} 元',
+                    PrismTypography.caption2.copyWith(
+                      color: p.isDark ? p.textPrimary : Colors.white,
+                      fontWeight: FontWeight.w600,
+                      height: 1.35,
+                    ),
+                  );
+                }).toList(growable: false);
+              },
+            ),
+          ),
+          titlesData: FlTitlesData(
+            topTitles: const AxisTitles(
+              sideTitles: SideTitles(showTitles: false),
+            ),
+            rightTitles: const AxisTitles(
+              sideTitles: SideTitles(showTitles: false),
+            ),
+            leftTitles: AxisTitles(
+              sideTitles: SideTitles(
+                showTitles: true,
+                reservedSize: 42,
+                interval: yInterval,
+                getTitlesWidget: (double v, TitleMeta meta) {
+                  if ((v - meta.max).abs() > 0.01 &&
+                      (meta.max - v).abs() < yInterval * 0.35) {
+                    return const SizedBox.shrink();
+                  }
+                  if ((v - meta.min).abs() > 0.01 &&
+                      (v - meta.min).abs() < yInterval * 0.35) {
+                    return const SizedBox.shrink();
+                  }
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Text(
+                      v.toStringAsFixed(0),
+                      textAlign: TextAlign.right,
+                      style: PrismTypography.caption2.copyWith(
+                        color: p.textTertiary,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            bottomTitles: AxisTitles(
+              sideTitles: SideTitles(
+                showTitles: true,
+                reservedSize: 28,
+                interval: 1,
+                getTitlesWidget: (double x, _) {
+                  if ((x - x.round()).abs() > 0.01) {
+                    return const SizedBox.shrink();
+                  }
+                  final int idx = x.round();
+                  if (idx < 0 || idx >= points.length) {
+                    return const SizedBox.shrink();
+                  }
+                  if (!singlePoint &&
+                      idx != 0 &&
+                      idx != points.length - 1 &&
+                      idx % xStep.round() != 0) {
+                    return const SizedBox.shrink();
+                  }
+                  final DateTime d = points[idx].date;
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      '${d.month}/${d.day}',
+                      style: PrismTypography.caption2.copyWith(
+                        color: p.textSecondary,
+                        fontWeight: singlePoint
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+          lineBarsData: <LineChartBarData>[
+            LineChartBarData(
+              spots: spots,
+              isCurved: points.length >= 3,
+              preventCurveOverShooting: true,
+              color: p.accent,
+              barWidth: 2.8,
+              isStrokeCapRound: true,
+              dotData: FlDotData(
+                show: singlePoint || points.length <= 14,
+                getDotPainter: (
+                  FlSpot spot,
+                  double percent,
+                  LineChartBarData bar,
+                  int index,
+                ) => FlDotCirclePainter(
+                  radius: singlePoint ? 6 : 3.8,
+                  color: p.accent,
+                  strokeWidth: singlePoint ? 3.5 : 2,
+                  strokeColor: p.surfaceCard,
+                ),
+              ),
+              belowBarData: BarAreaData(
+                show: !singlePoint,
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: <Color>[
+                    p.accent.withValues(alpha: 0.24),
+                    p.accent.withValues(alpha: 0.0),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

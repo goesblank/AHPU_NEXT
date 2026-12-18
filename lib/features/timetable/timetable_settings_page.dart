@@ -6,8 +6,10 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../core/calendar/ahpu_calendar.dart';
 import '../../core/design/prism.dart';
 import '../../core/native/native_bridge.dart';
+import '../../core/storage/hot_cache.dart';
 import 'timetable_controller.dart';
 import 'timetable_models.dart';
 
@@ -709,12 +711,12 @@ class _TimetableWidgetSettingsPageState
   String _selectedSize = '4x2';
   bool _pinning = false;
 
-  static const List<({String key, String label})> _sizes =
-      <({String key, String label})>[
-        (key: '2x2', label: '2×2 日课表'),
-        (key: '4x2', label: '4×2 日课表'),
-        (key: '4x4', label: '4×4 今明'),
-        (key: '4x6', label: '4×6 周课表'),
+  static const List<({String key, String label, String desc})> _sizes =
+      <({String key, String label, String desc})>[
+        (key: '2x2', label: '2×2', desc: '当前/下节'),
+        (key: '4x2', label: '4×2', desc: '今明紧凑'),
+        (key: '4x4', label: '4×4', desc: '今明完整'),
+        (key: '4x6', label: '4×6', desc: '本周总览'),
       ];
 
   Future<void> _pinSelected() async {
@@ -752,78 +754,94 @@ class _TimetableWidgetSettingsPageState
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
+    final String sizeDisplay = _selectedSize.replaceAll('x', '×');
     return Scaffold(
       appBar: AppBar(title: const Text('桌面小组件')),
       body: ListenableBuilder(
         listenable: widget.controller,
         builder: (BuildContext context, _) {
           final TimetableSettings s = widget.controller.settings;
+          final bool hasRealData = widget.controller.snapshot != null;
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
             children: <Widget>[
               PrismCard(
+                padding: const EdgeInsets.all(16),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: _sizes.map((({String key, String label}) item) {
-                        final bool sel = _selectedSize == item.key;
-                        return ChoiceChip(
-                          label: Text(item.label),
-                          selected: sel,
-                          onSelected: (_) =>
-                              setState(() => _selectedSize = item.key),
-                        );
-                      }).toList(growable: false),
+                    // 4 尺寸胶囊切换栏（无折行、等宽对齐）
+                    Row(
+                      children: <Widget>[
+                        for (int i = 0; i < _sizes.length; i++) ...<Widget>[
+                          if (i > 0) const SizedBox(width: 8),
+                          Expanded(
+                            child: _WidgetSizePill(
+                              label: _sizes[i].label,
+                              desc: _sizes[i].desc,
+                              selected: _selectedSize == _sizes[i].key,
+                              onTap: () => setState(
+                                () => _selectedSize = _sizes[i].key,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                    const SizedBox(height: 12),
-                    Text(
-                      '显示效果预览 · 示例内容',
-                      style: PrismTypography.caption1.copyWith(
-                        color: p.textSecondary,
-                      ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: <Widget>[
+                        Text(
+                          '桌面效果实时预览',
+                          style: PrismTypography.caption1.copyWith(
+                            color: p.textSecondary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const Spacer(),
+                        PrismStatusChip(
+                          label: hasRealData ? '实时课表' : '示例数据',
+                          backgroundColor: hasRealData
+                              ? p.accentContainer
+                              : p.surfaceBlock,
+                          foregroundColor: hasRealData
+                              ? p.onAccentContainer
+                              : p.textSecondary,
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 10),
                     _WidgetPreviewBox(
                       sizeKey: _selectedSize,
                       settings: s,
+                      controller: widget.controller,
                     ),
-                    const SizedBox(height: 12),
-                    Divider(height: 1, color: p.divider),
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(
-                        '添加到桌面',
-                        style: PrismTypography.subheadline.copyWith(
-                          color: p.textPrimary,
-                        ),
+                    const SizedBox(height: 14),
+                    SizedBox(
+                      height: 44,
+                      child: FilledButton.icon(
+                        onPressed: _pinning ? null : _pinSelected,
+                        icon: _pinning
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.add_to_home_screen_rounded,
+                                size: 18,
+                              ),
+                        label: Text('一键添加到桌面（$sizeDisplay）'),
                       ),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Text(
-                            _selectedSize.replaceAll('x', '×'),
-                            style: PrismTypography.footnote.copyWith(
-                              color: p.textSecondary,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Icon(
-                            Icons.chevron_right_rounded,
-                            size: 18,
-                            color: p.textTertiary,
-                          ),
-                        ],
-                      ),
-                      onTap: _pinning ? null : _pinSelected,
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: 14),
               PrismListGroup(
+                header: '小组件显示选项',
                 children: <Widget>[
                   PrismListTile(
                     title: '今明双栏并排',
@@ -896,100 +914,697 @@ class _TimetableWidgetSettingsPageState
   }
 }
 
+class _WidgetSizePill extends StatelessWidget {
+  const _WidgetSizePill({
+    required this.label,
+    required this.desc,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final String desc;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    return PrismPressSurface(
+      radius: 14,
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: PrismMotion.fast,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
+        decoration: ShapeDecoration(
+          color: selected ? p.accent : p.surfaceBlock,
+          shape: PrismShape.rounded(14),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              label,
+              maxLines: 1,
+              style: PrismTypography.subheadline.copyWith(
+                color: selected ? p.onAccent : p.textPrimary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 1),
+            Text(
+              desc,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 10,
+                color: selected
+                    ? p.onAccent.withValues(alpha: 0.88)
+                    : p.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+typedef _PreviewCourse = ({
+  String name,
+  String nodes,
+  String startTime,
+  String timeRange,
+  String room,
+  String teacher,
+  Color bar,
+});
+
 class _WidgetPreviewBox extends StatelessWidget {
-  const _WidgetPreviewBox({required this.sizeKey, required this.settings});
+  const _WidgetPreviewBox({
+    required this.sizeKey,
+    required this.settings,
+    required this.controller,
+  });
 
   final String sizeKey;
   final TimetableSettings settings;
+  final TimetableController controller;
 
-  String _meta(String nodes, String time, String room, String teacher) {
+  static const List<Color> _barPalette = <Color>[
+    Color(0xFF0082EF),
+    Color(0xFF10B981),
+    Color(0xFFF59E0B),
+    Color(0xFF8B5CF6),
+    Color(0xFFEC4899),
+    Color(0xFF06B6D4),
+    Color(0xFFEF4444),
+    Color(0xFF6366F1),
+  ];
+
+  static const List<String> _weekdays = <String>[
+    '周一',
+    '周二',
+    '周三',
+    '周四',
+    '周五',
+    '周六',
+    '周日',
+  ];
+
+  String _compactRoom(String raw) {
+    final String t = raw.trim();
+    if (t.isEmpty) return '';
+    final String c = t
+        .replaceAll(
+          RegExp(r'[\(（][^\)）]*(校区|国际工程师学院|校本部|苏滁|芜湖)[^\)）]*[\)）]'),
+          '',
+        )
+        .trim();
+    return c.isEmpty ? t : c;
+  }
+
+  _PreviewCourse _fromScheduled(ScheduledClass sc) {
+    final int sIdx = (sc.slot.startNode - 1).clamp(
+      0,
+      AhpuCalendar.standardPeriods.length - 1,
+    );
+    final int eIdx = (sc.slot.endNode - 1).clamp(
+      0,
+      AhpuCalendar.standardPeriods.length - 1,
+    );
+    final String start = AhpuCalendar.standardPeriods[sIdx].start;
+    final String end = AhpuCalendar.standardPeriods[eIdx].end;
+    return (
+      name: sc.course.name,
+      nodes: '${sc.slot.startNode}-${sc.slot.endNode}节',
+      startTime: start,
+      timeRange: '$start-$end',
+      room: _compactRoom(sc.slot.room),
+      teacher: sc.slot.teacher,
+      bar: _barPalette[sc.course.name.hashCode.abs() % _barPalette.length],
+    );
+  }
+
+  String _meta(_PreviewCourse c, {required bool compact}) {
     final List<String> parts = <String>[
-      if (settings.widgetShowNodes) nodes,
-      time,
-      if (settings.widgetShowRoom) room,
-      if (settings.widgetShowTeacher) teacher,
+      if (settings.widgetShowNodes) c.nodes,
+      compact ? c.startTime : c.timeRange,
+      if (settings.widgetShowRoom && c.room.isNotEmpty) c.room,
+      if (settings.widgetShowTeacher && !compact && c.teacher.isNotEmpty)
+        c.teacher,
     ];
     return parts.join(' · ');
+  }
+
+  ({String todayWeather, String tomorrowWeather}) _cachedWeatherLabels() {
+    final bool? enabled = HotCache.instance.getSync<bool>('weather', 'enabled');
+    if (enabled == false) {
+      return (todayWeather: '', tomorrowWeather: '');
+    }
+    return (todayWeather: '小雨 12°', tomorrowWeather: '晴 17°');
   }
 
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    final bool dual =
-        (sizeKey == '4x2' || sizeKey == '4x4') && settings.widgetDualColumn;
+    final DateTime now = DateTime.now();
+    final DateTime today = DateTime(now.year, now.month, now.day);
+    final DateTime tomorrow = today.add(const Duration(days: 1));
+    final AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(today);
+    final String weekLabel = sem.statusLabelAt(today);
+    final String todayTitle =
+        '今天 ${today.month}.${today.day} ${_weekdays[today.weekday - 1]}';
+    final String tomorrowTitle =
+        '明天 ${tomorrow.month}.${tomorrow.day} ${_weekdays[tomorrow.weekday - 1]}';
 
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: p.surfaceBlock.withValues(alpha: 0.7),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: p.hairline),
+    final List<_PreviewCourse> sampleToday = const <_PreviewCourse>[
+      (
+        name: '高等数学 A',
+        nodes: '1-2节',
+        startTime: '08:00',
+        timeRange: '08:00-09:35',
+        room: 'A101',
+        teacher: '张老师',
+        bar: Color(0xFF0082EF),
       ),
-      child: dual
-          ? IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+      (
+        name: '大学英语',
+        nodes: '3-4节',
+        startTime: '09:55',
+        timeRange: '09:55-11:30',
+        room: 'C102',
+        teacher: '李老师',
+        bar: Color(0xFF10B981),
+      ),
+      (
+        name: '机器视觉',
+        nodes: '6-7节',
+        startTime: '14:30',
+        timeRange: '14:30-16:05',
+        room: 'X512',
+        teacher: '苏老师',
+        bar: Color(0xFF8B5CF6),
+      ),
+    ];
+    final List<_PreviewCourse> sampleTomorrow = const <_PreviewCourse>[
+      (
+        name: '数据结构',
+        nodes: '1-2节',
+        startTime: '08:00',
+        timeRange: '08:00-09:35',
+        room: 'X512',
+        teacher: '王老师',
+        bar: Color(0xFFF59E0B),
+      ),
+      (
+        name: '线性代数',
+        nodes: '6-7节',
+        startTime: '14:30',
+        timeRange: '14:30-16:05',
+        room: '5J105',
+        teacher: '赵老师',
+        bar: Color(0xFFEC4899),
+      ),
+    ];
+
+    final List<ScheduledClass> realToday = controller.classesForDate(today);
+    final List<ScheduledClass> realTomorrow = controller.classesForDate(
+      tomorrow,
+    );
+    final bool useReal =
+        controller.snapshot != null &&
+        (realToday.isNotEmpty || realTomorrow.isNotEmpty);
+    final List<_PreviewCourse> todayItems = useReal
+        ? realToday.map(_fromScheduled).toList(growable: false)
+        : sampleToday;
+    final List<_PreviewCourse> tomorrowItems = useReal
+        ? realTomorrow.map(_fromScheduled).toList(growable: false)
+        : sampleTomorrow;
+    final weather = _cachedWeatherLabels();
+
+    Widget widgetSurface(Widget child, {double? maxWidth}) {
+      final Widget card = Container(
+        padding: const EdgeInsets.all(12),
+        decoration: ShapeDecoration(
+          color: p.surfaceCard,
+          shape: PrismShape.rounded(22),
+          shadows: PrismShadows.card(p),
+        ),
+        child: child,
+      );
+      if (maxWidth != null) {
+        return Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxWidth),
+            child: card,
+          ),
+        );
+      }
+      return card;
+    }
+
+    Widget previewBody;
+    switch (sizeKey) {
+      case '2x2':
+        final _PreviewCourse? first = todayItems.isNotEmpty
+            ? todayItems.first
+            : (tomorrowItems.isNotEmpty ? tomorrowItems.first : null);
+        final _PreviewCourse? second =
+            todayItems.length >= 2 ? todayItems[1] : null;
+        previewBody = widgetSurface(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Row(
                 children: <Widget>[
                   Expanded(
-                    child: _PreviewCol(
-                      dayTitle: '今天 12.16 周三',
-                      weatherText: '小雨 12°',
-                      remaining: settings.widgetShowRemaining ? '2节' : '',
-                      items: <({String name, String sub, Color bar})>[
-                        (
-                          name: '高等数学 A',
-                          sub: _meta('1-2节', '08:00', 'A101', '张老师'),
-                          bar: const Color(0xFF0082EF),
-                        ),
-                        (
-                          name: '大学英语',
-                          sub: _meta('3-4节', '09:55', 'C102', '李老师'),
-                          bar: const Color(0xFF10B981),
-                        ),
-                      ],
+                    child: Text(
+                      settings.widgetShowRemaining && todayItems.isNotEmpty
+                          ? '$weekLabel · 剩${todayItems.length}节'
+                          : weekLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: PrismTypography.caption2.copyWith(
+                        color: p.textPrimary,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
-                  VerticalDivider(width: 16, color: p.divider),
-                  Expanded(
-                    child: _PreviewCol(
-                      dayTitle: '明天 12.17 周四',
-                      weatherText: '晴 17°',
-                      remaining: settings.widgetShowRemaining ? '2节' : '',
-                      items: <({String name, String sub, Color bar})>[
-                        (
-                          name: '数据结构',
-                          sub: _meta('1-2节', '08:00', 'X512', '王老师'),
-                          bar: const Color(0xFFF59E0B),
-                        ),
-                        (
-                          name: '线性代数',
-                          sub: _meta('6-7节', '14:30', '5J105', '赵老师'),
-                          bar: const Color(0xFF7C3AED),
-                        ),
-                      ],
+                  if (weather.todayWeather.isNotEmpty)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: ShapeDecoration(
+                        color: p.surfaceBlock,
+                        shape: PrismShape.pill(),
+                      ),
+                      child: Text(
+                        weather.todayWeather.split(' ').last,
+                        style: TextStyle(fontSize: 9.5, color: p.textSecondary),
+                      ),
                     ),
-                  ),
                 ],
               ),
-            )
-          : _PreviewCol(
-              dayTitle: sizeKey == '4x6' ? '第 16 周 · 本周课表' : '今天 12.16 周三',
-              weatherText: '小雨 12°',
-              remaining: settings.widgetShowRemaining ? '剩余 2 节' : '',
-              items: <({String name, String sub, Color bar})>[
-                (
-                  name: '高等数学 A',
-                  sub: _meta('1-2节', '08:00', 'A101', '张老师'),
-                  bar: const Color(0xFF0082EF),
-                ),
-                if (sizeKey != '2x2')
-                  (
-                    name: '大学英语',
-                    sub: _meta('3-4节', '09:55', 'C102', '李老师'),
-                    bar: const Color(0xFF10B981),
+              const SizedBox(height: 8),
+              if (first == null)
+                PrismBlock(
+                  padding: const EdgeInsets.all(10),
+                  radius: 14,
+                  child: Text(
+                    '今明均无课',
+                    style: PrismTypography.footnote.copyWith(
+                      color: p.textSecondary,
+                    ),
                   ),
-              ],
+                )
+              else
+                PrismBlock(
+                  padding: const EdgeInsets.all(10),
+                  radius: 14,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Container(
+                            width: 3,
+                            height: 12,
+                            decoration: BoxDecoration(
+                              color: first.bar,
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1.5,
+                            ),
+                            decoration: ShapeDecoration(
+                              color: p.accentContainer,
+                              shape: PrismShape.pill(),
+                            ),
+                            child: Text(
+                              settings.widgetShowNodes
+                                  ? first.nodes
+                                  : first.startTime,
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w700,
+                                color: p.onAccentContainer,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        first.name,
+                        maxLines: second != null ? 1 : 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: PrismTypography.subheadline.copyWith(
+                          color: p.textPrimary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        <String>[
+                          first.startTime,
+                          if (settings.widgetShowRoom && first.room.isNotEmpty)
+                            first.room,
+                          if (settings.widgetShowTeacher &&
+                              first.teacher.isNotEmpty)
+                            first.teacher,
+                        ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: PrismTypography.caption2.copyWith(
+                          color: p.textSecondary,
+                        ),
+                      ),
+                      if (second != null) ...<Widget>[
+                        const SizedBox(height: 8),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 4,
+                          ),
+                          decoration: ShapeDecoration(
+                            color: p.surfaceInset,
+                            shape: PrismShape.rounded(8),
+                          ),
+                          child: Text(
+                            '下节 ${second.nodes} ${second.name}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              color: p.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          maxWidth: 186,
+        );
+      case '4x6':
+        final TimetableSnapshot? snap = controller.snapshot;
+        final int curWeek = sem.weekOf(today).clamp(1, sem.maxWeeks);
+        final List<({String label, bool isToday, List<_PreviewCourse> items})>
+        weekRows = <({String label, bool isToday, List<_PreviewCourse> items})>[
+          for (int d = 1; d <= 5; d++)
+            (
+              label: _weekdays[d - 1],
+              isToday: d == today.weekday,
+              items: snap != null
+                  ? snap
+                        .classesOn(week: curWeek, dayOfWeek: d)
+                        .map(_fromScheduled)
+                        .toList(growable: false)
+                  : (d == 1
+                        ? sampleToday.take(2).toList()
+                        : (d == 2
+                              ? sampleTomorrow
+                              : (d == 3
+                                    ? sampleToday.skip(1).toList()
+                                    : const <_PreviewCourse>[]))),
             ),
+        ];
+        previewBody = widgetSurface(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              _PreviewHeaderBar(
+                title: '$weekLabel · 本周课表',
+                weatherText: weather.todayWeather,
+              ),
+              const SizedBox(height: 8),
+              for (int i = 0; i < weekRows.length; i++) ...<Widget>[
+                if (i > 0) const SizedBox(height: 5),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 7,
+                  ),
+                  decoration: ShapeDecoration(
+                    color: weekRows[i].isToday
+                        ? p.accentContainer
+                        : p.surfaceBlock,
+                    shape: PrismShape.rounded(12),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      SizedBox(
+                        width: 34,
+                        child: Column(
+                          children: <Widget>[
+                            Text(
+                              weekRows[i].label,
+                              style: PrismTypography.caption2.copyWith(
+                                color: weekRows[i].isToday
+                                    ? p.onAccentContainer
+                                    : p.textPrimary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            if (settings.widgetShowRemaining &&
+                                weekRows[i].items.isNotEmpty)
+                              Text(
+                                '${weekRows[i].items.length}节',
+                                style: TextStyle(
+                                  fontSize: 9,
+                                  color: weekRows[i].isToday
+                                      ? p.onAccentContainer
+                                      : p.textSecondary,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        width: 1,
+                        height: 22,
+                        margin: const EdgeInsets.symmetric(horizontal: 8),
+                        color: p.divider,
+                      ),
+                      Expanded(
+                        child: weekRows[i].items.isEmpty
+                            ? Text(
+                                '无课安排',
+                                style: PrismTypography.caption2.copyWith(
+                                  color: p.textTertiary,
+                                ),
+                              )
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: weekRows[i].items
+                                    .take(2)
+                                    .map(
+                                      (_PreviewCourse c) => Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 1,
+                                        ),
+                                        child: Row(
+                                          children: <Widget>[
+                                            Container(
+                                              width: 3,
+                                              height: 10,
+                                              decoration: BoxDecoration(
+                                                color: c.bar,
+                                                borderRadius:
+                                                    BorderRadius.circular(99),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 5),
+                                            Expanded(
+                                              child: Text(
+                                                '${settings.widgetShowNodes ? '${c.nodes} ' : ''}${c.name}${settings.widgetShowRoom && c.room.isNotEmpty ? ' · ${c.room}' : ''}',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: PrismTypography.caption2
+                                                    .copyWith(
+                                                      color: p.textPrimary,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                    ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    )
+                                    .toList(growable: false),
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      default:
+        // 4x2 与 4x4（双栏 / 单栏自适应）
+        final bool is4x4 = sizeKey == '4x4';
+        final bool dual = settings.widgetDualColumn;
+        final int maxPerCol = is4x4 ? 4 : 2;
+        previewBody = widgetSurface(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              if (is4x4 || !dual) ...<Widget>[
+                _PreviewHeaderBar(
+                  title: '$weekLabel · ${dual ? '今明课表' : todayTitle}',
+                  weatherText: weather.todayWeather,
+                ),
+                const SizedBox(height: 8),
+              ],
+              if (dual)
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Expanded(
+                        child: _PreviewCol(
+                          dayTitle: todayTitle,
+                          badge: is4x4
+                              ? (settings.widgetShowRemaining
+                                    ? '${todayItems.length}节'
+                                    : '')
+                              : weather.todayWeather,
+                          highlight: true,
+                          compact: true,
+                          items: todayItems
+                              .take(maxPerCol)
+                              .map(
+                                (_PreviewCourse c) => (
+                                  name: c.name,
+                                  sub: _meta(c, compact: true),
+                                  bar: c.bar,
+                                ),
+                              )
+                              .toList(growable: false),
+                        ),
+                      ),
+                      VerticalDivider(width: 14, color: p.divider),
+                      Expanded(
+                        child: _PreviewCol(
+                          dayTitle: tomorrowTitle,
+                          badge: is4x4
+                              ? (settings.widgetShowRemaining
+                                    ? '${tomorrowItems.length}节'
+                                    : '')
+                              : weather.tomorrowWeather,
+                          highlight: false,
+                          compact: true,
+                          items: tomorrowItems
+                              .take(maxPerCol)
+                              .map(
+                                (_PreviewCourse c) => (
+                                  name: c.name,
+                                  sub: _meta(c, compact: true),
+                                  bar: c.bar,
+                                ),
+                              )
+                              .toList(growable: false),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                _PreviewCol(
+                  dayTitle: '',
+                  badge: '',
+                  highlight: true,
+                  compact: !is4x4,
+                  items: todayItems
+                      .take(is4x4 ? 4 : 3)
+                      .map(
+                        (_PreviewCourse c) => (
+                          name: c.name,
+                          sub: _meta(c, compact: !is4x4),
+                          bar: c.bar,
+                        ),
+                      )
+                      .toList(growable: false),
+                ),
+            ],
+          ),
+        );
+    }
+
+    // 模拟桌面壁纸衬底，直观呈现真实圆角卡片比例
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: ShapeDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: p.isDark
+              ? <Color>[
+                  const Color(0xFF1A2232),
+                  const Color(0xFF121620),
+                ]
+              : <Color>[
+                  p.accentContainer.withValues(alpha: 0.72),
+                  p.surfaceBlock,
+                ],
+        ),
+        shape: PrismShape.rounded(22),
+      ),
+      child: previewBody,
+    );
+  }
+}
+
+class _PreviewHeaderBar extends StatelessWidget {
+  const _PreviewHeaderBar({
+    required this.title,
+    required this.weatherText,
+  });
+
+  final String title;
+  final String weatherText;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: PrismTypography.caption1.copyWith(
+              color: p.textPrimary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        if (weatherText.isNotEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            decoration: ShapeDecoration(
+              color: p.surfaceBlock,
+              shape: PrismShape.pill(),
+            ),
+            child: Text(
+              weatherText,
+              style: TextStyle(fontSize: 10, color: p.textSecondary),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -997,14 +1612,16 @@ class _WidgetPreviewBox extends StatelessWidget {
 class _PreviewCol extends StatelessWidget {
   const _PreviewCol({
     required this.dayTitle,
-    required this.weatherText,
-    required this.remaining,
+    required this.badge,
+    required this.highlight,
+    required this.compact,
     required this.items,
   });
 
   final String dayTitle;
-  final String weatherText;
-  final String remaining;
+  final String badge;
+  final bool highlight;
+  final bool compact;
   final List<({String name, String sub, Color bar})> items;
 
   @override
@@ -1013,73 +1630,95 @@ class _PreviewCol extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Row(
-          children: <Widget>[
-            Expanded(
-              child: Text(
-                dayTitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: PrismTypography.caption1.copyWith(
-                  color: p.textPrimary,
-                  fontWeight: FontWeight.w700,
+        if (dayTitle.isNotEmpty) ...<Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  dayTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: PrismTypography.caption2.copyWith(
+                    color: highlight ? p.accent : p.textPrimary,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
-            ),
-            Text(
-              remaining.isNotEmpty ? '$weatherText · $remaining' : weatherText,
-              style: PrismTypography.caption2.copyWith(color: p.textSecondary),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        ...items.map(
-          (({String name, String sub, Color bar}) it) => Container(
-            margin: const EdgeInsets.only(bottom: 6),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            decoration: BoxDecoration(
-              color: p.surfaceCard,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Row(
-              children: <Widget>[
-                Container(
-                  width: 3,
-                  height: 26,
-                  decoration: BoxDecoration(
-                    color: it.bar,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
+              if (badge.isNotEmpty)
+                Text(
+                  badge,
+                  style: TextStyle(fontSize: 9.5, color: p.textSecondary),
                 ),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        it.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: PrismTypography.caption1.copyWith(
-                          color: p.textPrimary,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      Text(
-                        it.sub,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: PrismTypography.caption2.copyWith(
-                          color: p.textSecondary,
-                        ),
-                      ),
-                    ],
+            ],
+          ),
+          const SizedBox(height: 6),
+        ],
+        if (items.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+            decoration: ShapeDecoration(
+              color: p.surfaceBlock,
+              shape: PrismShape.rounded(10),
+            ),
+            child: Text(
+              '无课安排',
+              style: PrismTypography.caption2.copyWith(color: p.textTertiary),
+            ),
+          )
+        else
+          ...items.map(
+            (({String name, String sub, Color bar}) it) => Container(
+              margin: const EdgeInsets.only(bottom: 5),
+              padding: EdgeInsets.symmetric(
+                horizontal: compact ? 7 : 9,
+                vertical: compact ? 5 : 6,
+              ),
+              decoration: ShapeDecoration(
+                color: p.surfaceBlock,
+                shape: PrismShape.rounded(10),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Container(
+                    width: 3,
+                    height: compact ? 24 : 28,
+                    decoration: BoxDecoration(
+                      color: it.bar,
+                      borderRadius: BorderRadius.circular(99),
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          it.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PrismTypography.caption1.copyWith(
+                            color: p.textPrimary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        if (it.sub.isNotEmpty)
+                          Text(
+                            it.sub,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              color: p.textSecondary,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
       ],
     );
   }

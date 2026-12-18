@@ -162,45 +162,90 @@ class SecondClassCategoryBreakdown {
 @immutable
 class SecondClassStageWarning {
   const SecondClassStageWarning({
-    required this.startTerm,
-    required this.endTerm,
+    this.startTerm,
+    this.endTerm,
     required this.baseHours,
     required this.devHours,
     required this.totalHours,
     required this.targetHours,
     required this.qualified,
+    this.ruleName = '',
+    this.ruleType = 0,
   });
 
-  final int startTerm;
-  final int endTerm;
+  final int? startTerm;
+  final int? endTerm;
   final double baseHours;
   final double devHours;
   final double totalHours;
   final double targetHours;
   final bool qualified;
+  final String ruleName;
+  final int ruleType;
 
-  bool get isGraduationRule => startTerm == 1 && endTerm >= 8;
+  /// 是否为完整的毕业总学时要求（明确跨第 1 至第 8 及以上学期）。
+  bool get isGraduationRule =>
+      startTerm == 1 && endTerm != null && endTerm! >= 8;
+
+  /// 是否具备明确的学期区间（排除未携带 `ksxq`/`jsxq` 的累计实时核算条目）。
+  bool get hasExplicitTermRange => startTerm != null && endTerm != null;
+
+  /// 面向界面的清晰核算标题（区分毕业总要求、各学年要求与实时累计核算）。
+  String get displayTitle {
+    if (isGraduationRule) {
+      return '毕业总要求（第$startTerm-$endTerm学期）';
+    }
+    if (hasExplicitTermRange) {
+      final String gradeTag = switch ((startTerm, endTerm)) {
+        (1, 2) => '大一学年要求',
+        (3, 4) => '大二学年要求',
+        (5, 6) => '大三学年要求',
+        (7, 8) => '大四学年要求',
+        _ => '阶段要求',
+      };
+      return '$gradeTag（第$startTerm-$endTerm学期）';
+    }
+    if (ruleName.isNotEmpty) {
+      return '$ruleName · 累计学时核算';
+    }
+    return '累计学时核算（实时预警）';
+  }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-    'ksxq': startTerm,
-    'jsxq': endTerm,
+    if (startTerm != null) 'ksxq': startTerm,
+    if (endTerm != null) 'jsxq': endTerm,
     'sjxs': baseHours,
     'sjfzxs': devHours,
     'sjzxs': totalHours,
     'zxs': targetHours,
     'isDB': qualified ? 1 : 0,
+    if (ruleName.isNotEmpty) 'ruleName': ruleName,
+    if (ruleType != 0) 'ruleType': ruleType,
   };
 
-  factory SecondClassStageWarning.fromJson(Map<String, dynamic> json) =>
-      SecondClassStageWarning(
-        startTerm: int.tryParse('${json['ksxq'] ?? 1}') ?? 1,
-        endTerm: int.tryParse('${json['jsxq'] ?? 8}') ?? 8,
-        baseHours: _parseNum(json['sjxs']) ?? 0,
-        devHours: _parseNum(json['sjfzxs']) ?? 0,
-        totalHours: _parseNum(json['sjzxs']) ?? 0,
-        targetHours: _parseNum(json['zxs']) ?? 0,
-        qualified: json['isDB'] == 1 || json['isDB'] == true || '${json['isDB']}' == '1',
-      );
+  factory SecondClassStageWarning.fromJson(
+    Map<String, dynamic> json, {
+    String? parentRuleName,
+    int? parentRuleType,
+  }) {
+    final int? start = int.tryParse('${json['ksxq'] ?? ''}');
+    final int? end = int.tryParse('${json['jsxq'] ?? ''}');
+    final String name = (parentRuleName ?? '${json['ruleName'] ?? ''}').trim();
+    final int type =
+        parentRuleType ?? int.tryParse('${json['ruleType'] ?? ''}') ?? 0;
+    return SecondClassStageWarning(
+      startTerm: start,
+      endTerm: end,
+      baseHours: _parseNum(json['sjxs']) ?? 0,
+      devHours: _parseNum(json['sjfzxs']) ?? 0,
+      totalHours: _parseNum(json['sjzxs']) ?? 0,
+      targetHours: _parseNum(json['zxs']) ?? 0,
+      qualified:
+          json['isDB'] == 1 || json['isDB'] == true || '${json['isDB']}' == '1',
+      ruleName: name,
+      ruleType: type,
+    );
+  }
 }
 
 /// 第二课堂个人画像（`/userService/userDetail`）。
@@ -824,13 +869,20 @@ class SecondClassActivity {
       'bmzt',
       'BMZT',
     ]);
+    final String rawSpzt = _firstStr(raw, const <String>['spzt', 'SPZT']);
+    final String spztMapped = switch (rawSpzt) {
+      '1' => '报名已通过',
+      '0' => '审核中',
+      '2' => '已退回',
+      _ => '',
+    };
     final String effEnrolState = rawEnrolState.isNotEmpty
         ? rawEnrolState
         : (canEnrollNorm.contains('通过') ||
               canEnrollNorm.contains('审核') ||
               canEnrollNorm.contains('已报名'))
         ? canEnrollNorm
-        : '';
+        : spztMapped;
 
     final bool enrolled =
         raw['enrolled'] == true ||
@@ -838,6 +890,7 @@ class SecondClassActivity {
         raw['isbm'] == 1 ||
         '${raw['sfbm'] ?? raw['isEnrol'] ?? ''}' == '1' ||
         raw['sfbm'] == true ||
+        _firstStr(raw, const <String>['hdbmbh', 'HDBMBH']).isNotEmpty ||
         effEnrolState.contains('通过') ||
         effEnrolState.contains('审核') ||
         effEnrolState.contains('已报名');
@@ -1240,6 +1293,7 @@ class SecondClassActivityRecord {
     required this.subtitle,
     this.badge = '',
     this.studentIdMasked = '',
+    this.rawStudentId = '',
     this.extraMeta = '',
   });
 
@@ -1247,7 +1301,22 @@ class SecondClassActivityRecord {
   final String subtitle;
   final String badge;
   final String studentIdMasked;
+
+  /// 原始学号仅驻留内存用于前端模糊搜索匹配，不展示、不落日志。
+  final String rawStudentId;
   final String extraMeta;
+
+  /// 不区分大小写的本地关键词匹配（姓名 / 学号 / 备注 / 状态）。
+  bool matchesQuery(String rawQuery) {
+    final String q = rawQuery.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return title.toLowerCase().contains(q) ||
+        subtitle.toLowerCase().contains(q) ||
+        studentIdMasked.toLowerCase().contains(q) ||
+        rawStudentId.toLowerCase().contains(q) ||
+        extraMeta.toLowerCase().contains(q) ||
+        badge.toLowerCase().contains(q);
+  }
 }
 
 /// 活动课程记录分页结果（含本人累计签到次数与是否还有下一页）。
@@ -1358,12 +1427,16 @@ class SecondClassOverview {
     return list;
   }
 
-  /// 当前学年预警阶段条目（取服务端非毕业阶段项，缺省按本学期明细汇总）。
+  /// 当前学年预警阶段条目（优先取服务端最新明确学期的非毕业阶段项）。
   SecondClassStageWarning? get currentYearStageWarning {
+    SecondClassStageWarning? best;
     for (final SecondClassStageWarning w in stageWarnings) {
-      if (!w.isGraduationRule) return w;
+      if (w.isGraduationRule || !w.hasExplicitTermRange) continue;
+      if (best == null || (w.endTerm ?? 0) > (best.endTerm ?? 0)) {
+        best = w;
+      }
     }
-    return null;
+    return best;
   }
 
   /// 按五育归类汇总已获学时。
