@@ -1392,21 +1392,31 @@ class SecondClassOverview {
       gapsFor(cfg).isNotEmpty ||
       (currentYearStageWarning != null && !currentYearStageWarning!.qualified);
 
-  /// 汇总返回总学时、五育缺口与预警状态（兼容统一调用与单测）。
+  /// 兼容旧调用的五育学时映射别名。
+  Map<FiveEduCategory, double> get byCategory => hoursByCategory;
+
+  /// 汇总返回总学时、五育缺口、预警状态与展示摘要文案。
   ({
     bool isWarning,
     double totalHours,
     double totalGap,
     Map<FiveEduCategory, double> categoryGaps,
+    String headline,
   })
   evaluateWarning(SecondClassWarningConfig cfg) {
     final Map<FiveEduCategory, double> gaps = gapsFor(cfg);
     final double totalGap = remainingFor(cfg);
+    final String headline = totalGap > 0
+        ? '距离毕业标准还差 ${formatSecondClassHours(totalGap)} 学时'
+        : (gaps.isNotEmpty
+              ? '总学时已满，但五育分项存在缺口（${gaps.keys.map((FiveEduCategory c) => c.label).join('、')}）'
+              : '总学时与五育分项均已达到毕业标准');
     return (
       isWarning: hasWarning(cfg),
       totalHours: totalHours,
       totalGap: totalGap,
       categoryGaps: gaps,
+      headline: headline,
     );
   }
 

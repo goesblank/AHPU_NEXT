@@ -11,7 +11,6 @@ import '../../core/auth/campus_services.dart';
 import '../../core/config/campus_config.dart';
 import '../../core/design/prism.dart';
 import '../../core/net/campus_net.dart';
-import '../../core/net/webvpn_codec.dart';
 
 /// 统一身份认证双模式绑定页：
 /// 1. 账密认证（AES-128-CBC 加密直连金智 CAS + 通行密钥导入/导出）；
