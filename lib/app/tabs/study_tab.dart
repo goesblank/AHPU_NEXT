@@ -57,7 +57,7 @@ class _StudyTabState extends State<StudyTab> {
       unawaited(widget.academicController.refresh());
     }
     if (widget.secondClassController.overview == null &&
-        !widget.secondClassController.loading) {
+        !widget.secondClassController.loadingOverview) {
       unawaited(widget.secondClassController.refreshOverview());
     }
   }
@@ -97,7 +97,7 @@ class _StudyTabState extends State<StudyTab> {
                   builder: (BuildContext context, _) {
                     final bool syncing =
                         widget.academicController.loading ||
-                        widget.secondClassController.loading;
+                        widget.secondClassController.loadingOverview;
                     return PrismPageHeader(
                       title: '学习',
                       subtitle: '学期进度、绩点学业与第二课堂',

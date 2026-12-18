@@ -360,7 +360,7 @@ class HomeTab extends StatelessWidget {
                                             ? '点击浏览教务与校园公告'
                                             : (top.date.isNotEmpty
                                                   ? top.date
-                                                  : top.source),
+                                                  : top.source.label),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: PrismTypography.caption2

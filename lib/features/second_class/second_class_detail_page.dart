@@ -917,13 +917,13 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
       _ => '学时公示',
     };
     final String summaryLeftValue = switch (_activeTab) {
-      0 => '${widget.activity.enrolCount} 人',
+      0 => '${widget.activity.enrolledCount} 人',
       1 => '${_mySignInCount ?? 0} 次',
       _ => '${_records.length} 条',
     };
     final String summaryRightLabel = _activeTab == 0 ? '已加载记录' : '当前已加载';
-    final String summaryRightValue = _activeTab == 0 && widget.activity.enrolCount > 0
-        ? '${_records.length} / ${widget.activity.enrolCount}'
+    final String summaryRightValue = _activeTab == 0 && widget.activity.enrolledCount > 0
+        ? '${_records.length} / ${widget.activity.enrolledCount}'
         : '${_records.length} 条';
 
     return Scaffold(
