@@ -702,6 +702,59 @@ class _StudyTabState extends State<StudyTab> {
                         );
                       },
                     ),
+                    const SizedBox(height: PrismSpacing.cardGap),
+
+                    // 5. 体质测试成绩入口卡（校园网直连 + 校外 WebVPN 自动转发）
+                    PrismCard(
+                      onTap: () => context.push('/apps/pe-test'),
+                      child: Row(
+                        children: <Widget>[
+                          Container(
+                            width: 40,
+                            height: 40,
+                            decoration: ShapeDecoration(
+                              color: p.successContainer,
+                              shape: PrismShape.rounded(PrismRadius.md),
+                            ),
+                            child: Icon(
+                              Icons.directions_run_rounded,
+                              size: 21,
+                              color: p.onSuccessContainer,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  '体质测试成绩',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: PrismTypography.headline.copyWith(
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '校内体测系统 · 校园网直连，校外自动走 WebVPN',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: PrismTypography.caption1.copyWith(
+                                    color: p.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            color: p.textTertiary,
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),

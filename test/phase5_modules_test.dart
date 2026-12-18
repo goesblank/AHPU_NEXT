@@ -845,6 +845,41 @@ void main() {
       expect(restored.host, CampusHosts.peTest);
       expect(restored.port, 8003);
       expect(restored.path, '/Account/Login');
+
+      final Uri fallbackHome = PeTestPage.resolveFallbackHomeUri(
+        useWebVpn: false,
+      );
+      expect(fallbackHome.port, 8003);
+      expect(fallbackHome.path, '/Home/');
+
+      // 子资源 404（favicon / css / png）不应误杀主页面，仅主文档命中致命状态才拦截
+      expect(
+        PeTestPage.isFatalMainFrameHttpError(
+          statusCode: 404,
+          errorUrl: '${proxied.origin}/favicon.ico',
+          currentMainUrl: proxied.toString(),
+          useWebVpn: true,
+        ),
+        isFalse,
+      );
+      expect(
+        PeTestPage.isFatalMainFrameHttpError(
+          statusCode: 404,
+          errorUrl: '${proxied.origin}/static/logo.png',
+          currentMainUrl: proxied.toString(),
+          useWebVpn: true,
+        ),
+        isFalse,
+      );
+      expect(
+        PeTestPage.isFatalMainFrameHttpError(
+          statusCode: 404,
+          errorUrl: proxied.toString(),
+          currentMainUrl: proxied.toString(),
+          useWebVpn: true,
+        ),
+        isTrue,
+      );
     });
 
     test('skips third-party mirrors when sha256 is missing and enforces sha256 with mirror failover', () async {

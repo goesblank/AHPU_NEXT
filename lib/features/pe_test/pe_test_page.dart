@@ -32,6 +32,66 @@ class PeTestPage extends StatefulWidget {
     return useWebVpn ? WebVpnCodec.instance.rewriteUri(origin) : origin;
   }
 
+  /// 生成 `/Home/` 备用入口地址（学校官方体测公告入口，供 `/Account/Login` 404 时自动回退）。
+  static Uri resolveFallbackHomeUri({required bool useWebVpn}) {
+    final Uri origin = CampusHosts.peTestLoginUri.replace(path: '/Home/');
+    return useWebVpn ? WebVpnCodec.instance.rewriteUri(origin) : origin;
+  }
+
+  static const List<String> _subresourceExts = <String>[
+    '.ico',
+    '.png',
+    '.jpg',
+    '.jpeg',
+    '.gif',
+    '.webp',
+    '.svg',
+    '.css',
+    '.js',
+    '.woff',
+    '.woff2',
+    '.ttf',
+    '.eot',
+    '.map',
+  ];
+
+  /// 判断 `onHttpError` 是否属于真正导致主页面不可用的致命错误。
+  ///
+  /// 屏蔽 `/favicon.ico`、图片/样式/脚本等子资源 404，防止正常打开的体测页面被误杀。
+  static bool isFatalMainFrameHttpError({
+    required int statusCode,
+    required String? errorUrl,
+    required String currentMainUrl,
+    required bool useWebVpn,
+  }) {
+    final bool isFatalStatus =
+        (useWebVpn && statusCode == 404) ||
+        statusCode == 403 ||
+        statusCode == 404 ||
+        statusCode == 502 ||
+        statusCode == 503 ||
+        statusCode == 504;
+    if (!isFatalStatus) return false;
+
+    final String rawErr = (errorUrl ?? '').trim();
+    if (rawErr.isEmpty) {
+      // 无法获取请求 URL 时仅拦截 5xx/403，避免未知子资源 404 误杀
+      return statusCode >= 500 || statusCode == 403;
+    }
+    final Uri? errUri = Uri.tryParse(rawErr);
+    if (errUri == null) return false;
+    final String lowerPath = errUri.path.toLowerCase();
+    if (lowerPath.endsWith('/favicon.ico')) return false;
+    for (final String ext in _subresourceExts) {
+      if (lowerPath.endsWith(ext)) return false;
+    }
+
+    final Uri? mainUri = Uri.tryParse(currentMainUrl.trim());
+    if (mainUri == null) return true;
+    return errUri.host.toLowerCase() == mainUri.host.toLowerCase() &&
+        errUri.path.toLowerCase() == mainUri.path.toLowerCase();
+  }
+
   @override
   State<PeTestPage> createState() => _PeTestPageState();
 }
@@ -46,6 +106,9 @@ class _PeTestPageState extends State<PeTestPage> {
   bool _canGoBack = false;
   double _progress = 0;
   String? _error;
+  String _currentMainUrl = '';
+  bool _triedHomeFallback = false;
+  bool _pageStarted = false;
   Timer? _loadTimeoutTimer;
 
   @override
@@ -74,20 +137,28 @@ class _PeTestPageState extends State<PeTestPage> {
     } catch (_) {}
   }
 
-  Future<void> _load({bool? forceWebVpn}) async {
+  Future<void> _load({bool? forceWebVpn, bool useHomeFallback = false}) async {
     if (!mounted) return;
     _loadTimeoutTimer?.cancel();
     setState(() {
       _preparing = true;
       _error = null;
       _canGoBack = false;
+      _progress = 0;
+      _pageStarted = false;
+      if (!useHomeFallback) _triedHomeFallback = false;
     });
     try {
       final bool useVpn =
           forceWebVpn ?? await HttpPool.instance.detector.shouldUseWebVpn();
       _useWebVpn = useVpn;
-      final Uri origin = CampusHosts.peTestLoginUri;
-      final Uri target = PeTestPage.resolveEntryUri(useWebVpn: useVpn);
+      final Uri origin = useHomeFallback
+          ? CampusHosts.peTestLoginUri.replace(path: '/Home/')
+          : CampusHosts.peTestLoginUri;
+      final Uri target = useHomeFallback
+          ? PeTestPage.resolveFallbackHomeUri(useWebVpn: useVpn)
+          : PeTestPage.resolveEntryUri(useWebVpn: useVpn);
+      _currentMainUrl = target.toString();
 
       if (useVpn) {
         await AhpuAuthEngine.instance.syncCookiesToWebView(
@@ -99,7 +170,10 @@ class _PeTestPageState extends State<PeTestPage> {
       _backTracker.resetForEntry(target.toString());
       _log.info(
         'pe_test.load.start',
-        fields: <String, Object?>{'useWebVpn': useVpn},
+        fields: <String, Object?>{
+          'useWebVpn': useVpn,
+          'homeFallback': useHomeFallback,
+        },
       );
 
       late final WebViewController ctrl;
@@ -112,6 +186,8 @@ class _PeTestPageState extends State<PeTestPage> {
               if (mounted) setState(() => _progress = p / 100.0);
             },
             onPageStarted: (String url) {
+              _pageStarted = true;
+              _currentMainUrl = url;
               _backTracker.onNavigated(url);
               if (mounted && _error != null) setState(() => _error = null);
               unawaited(_refreshBackState());
@@ -119,12 +195,14 @@ class _PeTestPageState extends State<PeTestPage> {
             onUrlChange: (UrlChange change) {
               final String? url = change.url;
               if (url != null) {
+                _currentMainUrl = url;
                 _backTracker.onNavigated(url);
               }
               unawaited(_refreshBackState());
             },
             onPageFinished: (String url) {
               _loadTimeoutTimer?.cancel();
+              _currentMainUrl = url;
               _backTracker.onPageFinished(url);
               unawaited(NativeBridge.instance.flushWebViewCookies());
               unawaited(_refreshBackState());
@@ -159,27 +237,36 @@ class _PeTestPageState extends State<PeTestPage> {
               return NavigationDecision.navigate;
             },
             onHttpError: (HttpResponseError err) {
-              _loadTimeoutTimer?.cancel();
               final int status = err.response?.statusCode ?? 0;
+              final String errUrl = err.request?.uri.toString() ?? '';
+              final bool isFatal = PeTestPage.isFatalMainFrameHttpError(
+                statusCode: status,
+                errorUrl: errUrl,
+                currentMainUrl: _currentMainUrl,
+                useWebVpn: _useWebVpn,
+              );
+              if (!isFatal) return;
+
+              _loadTimeoutTimer?.cancel();
               _log.warning(
                 'pe_test.http_error',
                 fields: <String, Object?>{
                   'status': status,
                   'useWebVpn': _useWebVpn,
+                  'url': errUrl,
                 },
               );
               if (!mounted) return;
-              if ((_useWebVpn && status == 404) ||
-                  status == 403 ||
-                  status == 502 ||
-                  status == 503 ||
-                  status == 504) {
-                setState(() {
-                  _error = _useWebVpn
-                      ? '学校 WebVPN 暂未放行该体测内网服务（HTTP $status），且旧体测入口可能已下线或仅限特定时段校园网内访问。建议在校园 Wi-Fi 下或通过「安徽工程大学体育学院团委」公众号查询。'
-                      : '体测系统暂不可用（HTTP $status），该内网入口可能已调整，建议关注体育学院官方通知查询成绩。';
-                });
+              if (status == 404 && !_triedHomeFallback) {
+                _triedHomeFallback = true;
+                unawaited(_load(forceWebVpn: _useWebVpn, useHomeFallback: true));
+                return;
               }
+              setState(() {
+                _error = _useWebVpn
+                    ? '经校外 WebVPN 访问体测内网返回 HTTP $status。可点击下方切换校园网直连，或完成统一认证网页补签后重试。'
+                    : '体测系统暂不可用（HTTP $status），请确认已连接校园网或尝试切换 WebVPN。';
+              });
             },
             onWebResourceError: (WebResourceError err) {
               if (err.isForMainFrame == false || !mounted) return;
@@ -207,12 +294,14 @@ class _PeTestPageState extends State<PeTestPage> {
         ..loadRequest(target);
 
       if (!mounted) return;
-      _loadTimeoutTimer = Timer(const Duration(seconds: 6), () {
-        if (!mounted || _error != null || _progress >= 0.99) return;
+      _loadTimeoutTimer = Timer(const Duration(seconds: 15), () {
+        if (!mounted || _error != null || (_pageStarted && _progress >= 0.35)) {
+          return;
+        }
         setState(() {
           _error = _useWebVpn
-              ? '体测内网连接超时，学校 WebVPN 暂未放行该服务。请连接校园 Wi-Fi 或通过体育学院官方渠道查询。'
-              : '直连校园内网体测服务器超时，请确认已连接校园 Wi-Fi（若该内网服务已停用，请通过体育学院官方渠道查询）。';
+              ? '体测内网连接超时，请点击下方重新尝试 WebVPN 或连接校园 Wi-Fi 直连。'
+              : '直连校园内网体测服务器超时，请确认已连接校园 Wi-Fi，或点击下方尝试校外 WebVPN。';
         });
       });
       setState(() {
@@ -388,14 +477,22 @@ class _PeTestPageState extends State<PeTestPage> {
                                     child: FilledButton(
                                       onPressed: () =>
                                           _load(forceWebVpn: false),
-                                      child: const Text('校内直连重试'),
+                                      child: const Text(
+                                        '校内直连重试',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
                                     ),
                                   ),
                                   const SizedBox(width: 10),
                                   Expanded(
                                     child: OutlinedButton(
                                       onPressed: () => _load(forceWebVpn: true),
-                                      child: const Text('尝试 WebVPN'),
+                                      child: const Text(
+                                        '尝试 WebVPN',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
                                     ),
                                   ),
                                 ],
