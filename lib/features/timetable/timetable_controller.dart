@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
@@ -7,11 +10,16 @@ import '../../core/auth/campus_services.dart';
 import '../../core/calendar/ahpu_calendar.dart';
 import '../../core/config/campus_config.dart';
 import '../../core/logging/app_log.dart';
+import '../../core/native/native_bridge.dart';
 import '../../core/storage/hot_cache.dart';
 import 'eams_parser.dart';
 import 'timetable_models.dart';
 
-/// 12 节次轻量课表与考试控制器（SWR 首帧直出 + 树维 EAMS 多学期同步 + 手动加课）。
+/// 12 节次完整课表与考试控制器。
+///
+/// 覆盖：SWR 首帧直出、树维 EAMS 多学期同步与限流退避、多时段课程精准编辑与单周删除、
+/// 整天调课映射、同步/本地变动日志、官方教务课表一键无损恢复、JSON/ICS 导入导出、
+/// 外观/首页/小组件全量配置及原生上课/次日提醒下发。
 class TimetableController extends ChangeNotifier {
   TimetableController({
     AhpuAuthEngine? auth,
@@ -44,26 +52,59 @@ class TimetableController extends ChangeNotifier {
   final HotCache _cache;
 
   TimetableSnapshot? _snapshot;
+  TimetableSnapshot? _officialBackup;
   List<EamsTermOption> _terms = <EamsTermOption>[];
-  bool _showWeekend = true;
-  bool _showNonCurrentWeek = false;
+  TimetableSettings _settings = const TimetableSettings();
+  List<TimetableDaySwap> _daySwaps = <TimetableDaySwap>[];
+  List<TimetableChangeLog> _changeLogs = <TimetableChangeLog>[];
   bool _loading = false;
   String? _error;
 
   TimetableSnapshot? get snapshot => _snapshot;
+  TimetableSnapshot? get officialBackup => _officialBackup;
   List<EamsTermOption> get terms => List<EamsTermOption>.unmodifiable(_terms);
-  bool get showWeekend => _showWeekend;
-  bool get showNonCurrentWeek => _showNonCurrentWeek;
+  TimetableSettings get settings => _settings;
+  List<TimetableDaySwap> get daySwaps =>
+      List<TimetableDaySwap>.unmodifiable(_daySwaps);
+  List<TimetableChangeLog> get changeLogs =>
+      List<TimetableChangeLog>.unmodifiable(_changeLogs);
+  bool get showWeekend => _settings.showWeekend;
+  bool get showNonCurrentWeek => _settings.showNonCurrentWeek;
   bool get loading => _loading;
   String? get error => _error;
 
-  /// 从热缓存同步预热课表与考试快照（同时自动清洗历史遗留脏教师名）。
+  /// 读取二课模块同步到热缓存的钉选日程（解耦跨模块 import）。
+  List<TimetablePinnedEvent> get pinnedSecondClassEvents {
+    final bool enabled =
+        _cache.getSync<bool>('second_class', 'sync_timetable') ?? false;
+    if (!enabled) return const <TimetablePinnedEvent>[];
+    final Object? raw = _cache.getSync<Object>('second_class', 'pinned_events');
+    if (raw is! List) return const <TimetablePinnedEvent>[];
+    return <TimetablePinnedEvent>[
+      for (final Object? item in raw)
+        if (item is Map)
+          TimetablePinnedEvent.fromJson(Map<String, dynamic>.from(item)),
+    ];
+  }
+
+  /// 从热缓存同步预热课表、官方备份、设置、整天调课与变动日志。
   void hydrateSync() {
     final Object? rawSnap = _cache.getSync<Object>('timetable', 'snapshot');
     if (rawSnap is Map) {
       try {
         _snapshot = TimetableSnapshot.fromJson(
           Map<String, dynamic>.from(rawSnap),
+        );
+      } catch (_) {}
+    }
+    final Object? rawBackup = _cache.getSync<Object>(
+      'timetable',
+      'official_backup',
+    );
+    if (rawBackup is Map) {
+      try {
+        _officialBackup = TimetableSnapshot.fromJson(
+          Map<String, dynamic>.from(rawBackup),
         );
       } catch (_) {}
     }
@@ -74,37 +115,169 @@ class TimetableController extends ChangeNotifier {
           if (t is Map) EamsTermOption.fromJson(Map<String, dynamic>.from(t)),
       ];
     }
-    final bool? savedWeekend = _cache.getSync<bool>('timetable', 'show_weekend');
-    if (savedWeekend != null) _showWeekend = savedWeekend;
-    final bool? savedNonCur = _cache.getSync<bool>(
-      'timetable',
-      'show_non_current',
-    );
-    if (savedNonCur != null) _showNonCurrentWeek = savedNonCur;
+    final Object? rawCfg = _cache.getSync<Object>('timetable', 'settings_v2');
+    if (rawCfg is Map) {
+      try {
+        _settings = TimetableSettings.fromJson(
+          Map<String, dynamic>.from(rawCfg),
+        );
+      } catch (_) {}
+    } else {
+      final bool? legacyWeekend = _cache.getSync<bool>(
+        'timetable',
+        'show_weekend',
+      );
+      final bool? legacyNonCur = _cache.getSync<bool>(
+        'timetable',
+        'show_non_current',
+      );
+      if (legacyWeekend != null || legacyNonCur != null) {
+        _settings = _settings.copyWith(
+          showWeekend: legacyWeekend,
+          showNonCurrentWeek: legacyNonCur,
+        );
+      }
+    }
+    final Object? rawSwaps = _cache.getSync<Object>('timetable', 'day_swaps');
+    if (rawSwaps is List) {
+      _daySwaps = <TimetableDaySwap>[
+        for (final Object? s in rawSwaps)
+          if (s is Map) TimetableDaySwap.fromJson(Map<String, dynamic>.from(s)),
+      ];
+    }
+    final Object? rawLogs = _cache.getSync<Object>('timetable', 'change_logs');
+    if (rawLogs is List) {
+      _changeLogs = <TimetableChangeLog>[
+        for (final Object? l in rawLogs)
+          if (l is Map)
+            TimetableChangeLog.fromJson(Map<String, dynamic>.from(l)),
+      ];
+    }
   }
 
-  Future<void> setShowWeekend(bool value) async {
-    if (_showWeekend == value) return;
-    _showWeekend = value;
+  /// 更新全量课表设置并持久化，必要时同步原生提醒调度。
+  Future<void> updateSettings(TimetableSettings next) async {
+    final bool reminderChanged =
+        next.classReminderEnabled != _settings.classReminderEnabled ||
+        next.classReminderLeadMinutes != _settings.classReminderLeadMinutes ||
+        next.nextDayReminderEnabled != _settings.nextDayReminderEnabled ||
+        next.nextDayReminderMinute != _settings.nextDayReminderMinute;
+    _settings = next;
     notifyListeners();
-    await _cache.put('timetable', 'show_weekend', value);
+    await _cache.put('timetable', 'settings_v2', next.toJson());
+    if (reminderChanged) {
+      unawaited(pushReminderSchedule());
+    }
   }
 
-  Future<void> setShowNonCurrentWeek(bool value) async {
-    if (_showNonCurrentWeek == value) return;
-    _showNonCurrentWeek = value;
-    notifyListeners();
-    await _cache.put('timetable', 'show_non_current', value);
-  }
+  Future<void> setShowWeekend(bool value) =>
+      updateSettings(_settings.copyWith(showWeekend: value));
 
-  /// 获取某自然日的全部排课列表。
+  Future<void> setShowNonCurrentWeek(bool value) =>
+      updateSettings(_settings.copyWith(showNonCurrentWeek: value));
+
+  /// 返回指定自然日实际应上的排课列表（自动应用「整天调课」规则）。
   List<ScheduledClass> classesForDate(DateTime date) {
     final TimetableSnapshot? snap = _snapshot;
     if (snap == null) return const <ScheduledClass>[];
-    final AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(date);
-    final int week = sem.weekOf(date);
+    final DateTime? effectiveDate = _resolveSwappedSourceDate(date);
+    if (effectiveDate == null) return const <ScheduledClass>[];
+    final AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(effectiveDate);
+    final int week = sem.weekOf(effectiveDate);
     if (week < 1 || week > sem.maxWeeks) return const <ScheduledClass>[];
-    return snap.classesOn(week: week, dayOfWeek: date.weekday);
+    return snap.classesOn(week: week, dayOfWeek: effectiveDate.weekday);
+  }
+
+  /// 查询某自然日是否受「整天调课」影响（返回提示标签，无则返回 null）。
+  String? swapHintForDate(DateTime date) {
+    final String iso = _isoDate(date);
+    for (final TimetableDaySwap s in _daySwaps) {
+      if (s.toDateIso == iso) {
+        return '补 ${s.fromDateIso.substring(5)} 的课';
+      }
+      if (s.fromDateIso == iso) {
+        return '调至 ${s.toDateIso.substring(5)}';
+      }
+    }
+    return null;
+  }
+
+  DateTime? _resolveSwappedSourceDate(DateTime date) {
+    final String iso = _isoDate(date);
+    // 若当天是调课目标日（补课日），改取来源日的课
+    for (final TimetableDaySwap s in _daySwaps) {
+      if (s.toDateIso == iso) {
+        return DateTime.tryParse(s.fromDateIso);
+      }
+    }
+    // 若当天是调课来源日（放假被调走日），当天无课
+    for (final TimetableDaySwap s in _daySwaps) {
+      if (s.fromDateIso == iso) {
+        return null;
+      }
+    }
+    return date;
+  }
+
+  /// 新增一条整天调课规则（把 `fromDate` 当天的课整体搬到 `toDate`）。
+  Future<void> addDaySwap({
+    required DateTime fromDate,
+    required DateTime toDate,
+    String note = '',
+  }) async {
+    final String fromIso = _isoDate(fromDate);
+    final String toIso = _isoDate(toDate);
+    if (fromIso == toIso) return;
+    final TimetableDaySwap swap = TimetableDaySwap(
+      id: 'swap_${DateTime.now().millisecondsSinceEpoch}',
+      fromDateIso: fromIso,
+      toDateIso: toIso,
+      note: note.trim(),
+    );
+    _daySwaps = <TimetableDaySwap>[
+      ..._daySwaps.where(
+        (TimetableDaySwap e) =>
+            e.fromDateIso != fromIso && e.toDateIso != toIso,
+      ),
+      swap,
+    ];
+    await _appendLog(
+      title: '整天调课',
+      detail: '将 $fromIso 的课程调整至 $toIso${note.trim().isEmpty ? '' : '（${note.trim()}）'}',
+      kind: 'swap',
+    );
+    await _cache.put(
+      'timetable',
+      'day_swaps',
+      _daySwaps.map((TimetableDaySwap e) => e.toJson()).toList(),
+    );
+    notifyListeners();
+    unawaited(pushReminderSchedule());
+  }
+
+  /// 撤销一条整天调课规则。
+  Future<void> removeDaySwap(String swapId) async {
+    TimetableDaySwap? removed;
+    for (final TimetableDaySwap s in _daySwaps) {
+      if (s.id == swapId) removed = s;
+    }
+    _daySwaps = _daySwaps
+        .where((TimetableDaySwap e) => e.id != swapId)
+        .toList(growable: false);
+    if (removed != null) {
+      await _appendLog(
+        title: '撤销整天调课',
+        detail: '已撤销 ${removed.fromDateIso} → ${removed.toDateIso} 调课',
+        kind: 'swap',
+      );
+    }
+    await _cache.put(
+      'timetable',
+      'day_swaps',
+      _daySwaps.map((TimetableDaySwap e) => e.toJson()).toList(),
+    );
+    notifyListeners();
+    unawaited(pushReminderSchedule());
   }
 
   /// 为天气出行轻提示构造指定日期的课程时间窗口列表。
@@ -121,20 +294,31 @@ class TimetableController extends ChangeNotifier {
         0,
         AhpuCalendar.standardPeriods.length - 1,
       );
-      final DateTime start = _parseTimeOn(
-        date,
-        AhpuCalendar.standardPeriods[sIdx].start,
-      );
-      final DateTime end = _parseTimeOn(
-        date,
-        AhpuCalendar.standardPeriods[eIdx].end,
-      );
-      windows.add((start: start, end: end));
+      windows.add((
+        start: _parseTimeOn(date, AhpuCalendar.standardPeriods[sIdx].start),
+        end: _parseTimeOn(date, AhpuCalendar.standardPeriods[eIdx].end),
+      ));
     }
     return windows;
   }
 
-  /// 从教务系统同步指定学期（默认当前学期）的课表与考试安排，保留本地手动添加的课程。
+  /// 返回某自然日剩余未结束的排课（用于首页「显示明天的课」切换判定）。
+  List<ScheduledClass> remainingClassesForDate(DateTime now) {
+    final List<ScheduledClass> all = classesForDate(now);
+    return all.where((ScheduledClass sc) {
+      final int eIdx = (sc.slot.endNode - 1).clamp(
+        0,
+        AhpuCalendar.standardPeriods.length - 1,
+      );
+      final DateTime end = _parseTimeOn(
+        now,
+        AhpuCalendar.standardPeriods[eIdx].end,
+      );
+      return end.isAfter(now);
+    }).toList(growable: false);
+  }
+
+  /// 从教务系统同步指定学期（默认当前学期）的课表与考试安排，保留手动课程并记录同步变动。
   Future<void> sync({String? termCode}) async {
     if (_loading) return;
     _loading = true;
@@ -164,7 +348,6 @@ class TimetableController extends ChangeNotifier {
         if (ctx.ids.isNotEmpty && !_isRateLimitedHtml(html)) {
           break;
         }
-        // 树维 EAMS 约 1 秒点击频率保护，退避后自动重试一次
         await Future<void>.delayed(const Duration(milliseconds: 1300));
       }
 
@@ -217,7 +400,6 @@ class TimetableController extends ChangeNotifier {
         }
       }
 
-      // 拉取课表主数据（遇到 EAMS 限流或偶发 500 自动退避重试一次）
       Response<dynamic> tableRes = await _fetchCourseTableOnce(
         base: base,
         targetSemId: targetSemId,
@@ -241,11 +423,11 @@ class TimetableController extends ChangeNotifier {
       final List<CourseItem> remoteCourses = EamsParser.parseCourseTableHtml(
         '${tableRes.data ?? ''}',
       );
-      final List<CourseItem> manualCourses = (_snapshot?.termCode == effectiveTerm)
+      final List<CourseItem> manualCourses =
+          (_snapshot?.termCode == effectiveTerm)
           ? _snapshot!.courses.where((CourseItem c) => c.isManual).toList()
           : const <CourseItem>[];
 
-      // 顺带同步考试安排（容错降级，不影响主课表）
       List<ExamItem> exams = _snapshot?.exams ?? const <ExamItem>[];
       List<UnscheduledExam> unscheduled =
           _snapshot?.unscheduledExams ?? const <UnscheduledExam>[];
@@ -257,16 +439,46 @@ class TimetableController extends ChangeNotifier {
         _log.warning('exams.sync_degraded', error: e);
       }
 
-      _snapshot = TimetableSnapshot(
+      final DateTime now = DateTime.now();
+      final TimetableSnapshot official = TimetableSnapshot(
         termCode: effectiveTerm,
+        courses: List<CourseItem>.unmodifiable(remoteCourses),
+        exams: List<ExamItem>.unmodifiable(exams),
+        unscheduledExams: List<UnscheduledExam>.unmodifiable(unscheduled),
+        fetchedAt: now,
+      );
+
+      // 记录教务课表同步差异日志
+      if (_officialBackup != null && _officialBackup!.termCode == effectiveTerm) {
+        final Set<String> oldNames = _officialBackup!.courses
+            .map((CourseItem c) => c.name)
+            .toSet();
+        final Set<String> newNames = remoteCourses
+            .map((CourseItem c) => c.name)
+            .toSet();
+        final Set<String> added = newNames.difference(oldNames);
+        final Set<String> removed = oldNames.difference(newNames);
+        if (added.isNotEmpty || removed.isNotEmpty) {
+          final List<String> parts = <String>[
+            if (added.isNotEmpty) '新增：${added.join('、')}',
+            if (removed.isNotEmpty) '移除：${removed.join('、')}',
+          ];
+          await _appendLog(
+            title: '教务课表同步变动',
+            detail: parts.join('；'),
+            kind: 'sync',
+          );
+        }
+      }
+
+      _officialBackup = official;
+      _snapshot = official.copyWith(
         courses: List<CourseItem>.unmodifiable(<CourseItem>[
           ...remoteCourses,
           ...manualCourses,
         ]),
-        exams: List<ExamItem>.unmodifiable(exams),
-        unscheduledExams: List<UnscheduledExam>.unmodifiable(unscheduled),
-        fetchedAt: DateTime.now(),
       );
+      await _cache.put('timetable', 'official_backup', official.toJson());
       await _cache.put('timetable', 'snapshot', _snapshot!.toJson());
       _log.info(
         'timetable.synced',
@@ -276,6 +488,7 @@ class TimetableController extends ChangeNotifier {
           'exams': exams.length,
         },
       );
+      unawaited(pushReminderSchedule());
     } on CampusException catch (e, st) {
       _error = e.message;
       _log.warning(
@@ -316,35 +529,168 @@ class TimetableController extends ChangeNotifier {
       courses: <CourseItem>[...base.courses, course],
       fetchedAt: DateTime.now(),
     );
+    await _appendLog(
+      title: '手动加课',
+      detail: '新增课程「${course.name}」',
+      kind: 'edit',
+    );
     await _cache.put('timetable', 'snapshot', _snapshot!.toJson());
     notifyListeners();
+    unawaited(pushReminderSchedule());
   }
 
-  /// 编辑已有课程并持久化。
-  Future<void> updateCourse(CourseItem updated) async {
+  /// 编辑已有课程（兼容多时段课程：传入 [slotIndex] 仅替换目标时间槽，不丢弃该课其他时间段）。
+  Future<void> updateCourse(
+    CourseItem updated, {
+    int? slotIndex,
+    CourseSlot? updatedSlot,
+  }) async {
     final TimetableSnapshot? snap = _snapshot;
     if (snap == null) return;
     _snapshot = snap.copyWith(
       courses: snap.courses
-          .map((CourseItem c) => c.id == updated.id ? updated : c)
+          .map((CourseItem c) {
+            if (c.id != updated.id) return c;
+            if (slotIndex != null &&
+                updatedSlot != null &&
+                slotIndex >= 0 &&
+                slotIndex < c.slots.length) {
+              final List<CourseSlot> nextSlots = List<CourseSlot>.from(c.slots);
+              nextSlots[slotIndex] = updatedSlot;
+              return CourseItem(
+                id: c.id,
+                name: updated.name,
+                code: c.code,
+                credit: c.credit,
+                isManual: c.isManual,
+                slots: nextSlots,
+              );
+            }
+            return updated;
+          })
           .toList(growable: false),
       fetchedAt: DateTime.now(),
     );
+    await _appendLog(
+      title: '编辑课程',
+      detail: '修改了「${updated.name}」的上课安排',
+      kind: 'edit',
+    );
     await _cache.put('timetable', 'snapshot', _snapshot!.toJson());
     notifyListeners();
+    unawaited(pushReminderSchedule());
   }
 
-  /// 删除课程。
+  /// 删除整门课程。
   Future<void> removeCourse(String courseId) async {
     final TimetableSnapshot? snap = _snapshot;
     if (snap == null) return;
+    String removedName = '';
+    for (final CourseItem c in snap.courses) {
+      if (c.id == courseId) removedName = c.name;
+    }
     _snapshot = snap.copyWith(
       courses: snap.courses
           .where((CourseItem c) => c.id != courseId)
           .toList(growable: false),
     );
+    if (removedName.isNotEmpty) {
+      await _appendLog(
+        title: '删除整门课程',
+        detail: '已删除「$removedName」的全部周次安排',
+        kind: 'edit',
+      );
+    }
     await _cache.put('timetable', 'snapshot', _snapshot!.toJson());
     notifyListeners();
+    unawaited(pushReminderSchedule());
+  }
+
+  /// 仅删除某课程在指定教学周的某个时段（保留其余周次与其他时段）。
+  Future<void> removeSlotInWeek({
+    required String courseId,
+    required CourseSlot targetSlot,
+    required int week,
+  }) async {
+    final TimetableSnapshot? snap = _snapshot;
+    if (snap == null) return;
+    String courseName = '';
+    final List<CourseItem> nextCourses = <CourseItem>[];
+    for (final CourseItem c in snap.courses) {
+      if (c.id != courseId) {
+        nextCourses.add(c);
+        continue;
+      }
+      courseName = c.name;
+      final List<CourseSlot> nextSlots = <CourseSlot>[];
+      for (final CourseSlot s in c.slots) {
+        final bool matched =
+            s.dayOfWeek == targetSlot.dayOfWeek &&
+            s.startNode == targetSlot.startNode &&
+            s.endNode == targetSlot.endNode;
+        if (!matched) {
+          nextSlots.add(s);
+          continue;
+        }
+        final List<int> remainingWeeks = s.weeks
+            .where((int w) => w != week)
+            .toList(growable: false);
+        if (remainingWeeks.isNotEmpty) {
+          nextSlots.add(
+            CourseSlot(
+              dayOfWeek: s.dayOfWeek,
+              startNode: s.startNode,
+              endNode: s.endNode,
+              weeks: remainingWeeks,
+              teacher: s.teacher,
+              room: s.room,
+              remark: s.remark,
+            ),
+          );
+        }
+      }
+      if (nextSlots.isNotEmpty) {
+        nextCourses.add(
+          CourseItem(
+            id: c.id,
+            name: c.name,
+            code: c.code,
+            credit: c.credit,
+            isManual: c.isManual,
+            slots: nextSlots,
+          ),
+        );
+      }
+    }
+    _snapshot = snap.copyWith(courses: nextCourses, fetchedAt: DateTime.now());
+    if (courseName.isNotEmpty) {
+      await _appendLog(
+        title: '单周删课',
+        detail: '移除了第 $week 周的「$courseName」',
+        kind: 'edit',
+      );
+    }
+    await _cache.put('timetable', 'snapshot', _snapshot!.toJson());
+    notifyListeners();
+    unawaited(pushReminderSchedule());
+  }
+
+  /// 一键恢复所有教务官方课程与考试（清除所有本地删除、修改、手动加课与整天调课）。
+  Future<bool> restoreOfficialTimetable() async {
+    final TimetableSnapshot? backup = _officialBackup;
+    if (backup == null) return false;
+    _snapshot = backup;
+    _daySwaps = <TimetableDaySwap>[];
+    await _appendLog(
+      title: '恢复教务课程',
+      detail: '已清除所有本地修改与整天调课，恢复 ${backup.termCode} 官方课表',
+      kind: 'restore',
+    );
+    await _cache.put('timetable', 'snapshot', backup.toJson());
+    await _cache.put('timetable', 'day_swaps', const <Object>[]);
+    notifyListeners();
+    unawaited(pushReminderSchedule());
+    return true;
   }
 
   /// 手动新增一条考试日程并持久化。
@@ -363,6 +709,115 @@ class TimetableController extends ChangeNotifier {
     _snapshot = base.copyWith(exams: next, fetchedAt: DateTime.now());
     await _cache.put('timetable', 'snapshot', _snapshot!.toJson());
     notifyListeners();
+  }
+
+  /// 导出当前课表快照为 JSON 文本（便于备份或分享给同学导入）。
+  String exportJsonString() {
+    final TimetableSnapshot? snap = _snapshot;
+    if (snap == null) return '';
+    return const JsonEncoder.withIndent('  ').convert(<String, dynamic>{
+      'schema': 'ahpu_next_timetable_v1',
+      'snapshot': snap.toJson(),
+    });
+  }
+
+  /// 导入由本应用导出的 JSON 课表文本。
+  Future<int> importJsonString(String raw) async {
+    final Object? decoded = jsonDecode(raw.trim());
+    if (decoded is! Map) {
+      throw const FormatException('课表 JSON 格式无效');
+    }
+    final Map<String, dynamic> snapMap = decoded['snapshot'] is Map
+        ? Map<String, dynamic>.from(decoded['snapshot'] as Map)
+        : Map<String, dynamic>.from(decoded);
+    final TimetableSnapshot imported = TimetableSnapshot.fromJson(snapMap);
+    _snapshot = imported;
+    await _appendLog(
+      title: '导入课表',
+      detail: '已导入 ${imported.termCode} 课表（共 ${imported.courses.length} 门课）',
+      kind: 'edit',
+    );
+    await _cache.put('timetable', 'snapshot', imported.toJson());
+    notifyListeners();
+    unawaited(pushReminderSchedule());
+    return imported.courses.length;
+  }
+
+  /// 构造并下发未来 7 天的上课提醒与次日课表提醒计划到 Android 原生端。
+  Future<void> pushReminderSchedule({DateTime? now}) async {
+    final DateTime clock = now ?? DateTime.now();
+    final List<Map<String, dynamic>> alarms = <Map<String, dynamic>>[];
+
+    if (_settings.classReminderEnabled && _snapshot != null) {
+      final int lead = _settings.classReminderLeadMinutes;
+      for (int offset = 0; offset < 7; offset++) {
+        final DateTime day = DateTime(
+          clock.year,
+          clock.month,
+          clock.day,
+        ).add(Duration(days: offset));
+        for (final ScheduledClass sc in classesForDate(day)) {
+          final int sIdx = (sc.slot.startNode - 1).clamp(
+            0,
+            AhpuCalendar.standardPeriods.length - 1,
+          );
+          final DateTime start = _parseTimeOn(
+            day,
+            AhpuCalendar.standardPeriods[sIdx].start,
+          );
+          final DateTime fireAt = start.subtract(Duration(minutes: lead));
+          if (!fireAt.isAfter(clock)) continue;
+          alarms.add(<String, dynamic>{
+            'id': 'cls_${_isoDate(day)}_${sc.slot.startNode}_${sc.course.id.hashCode}'
+                .hashCode
+                .abs(),
+            'triggerAtMs': fireAt.millisecondsSinceEpoch,
+            'title': '上课提醒 · ${sc.course.name}',
+            'body':
+                '$lead 分钟后上课（第${sc.slot.startNode}-${sc.slot.endNode}节 ${AhpuCalendar.standardPeriods[sIdx].start}）'
+                '${sc.slot.room.isEmpty ? '' : ' · ${sc.slot.room}'}',
+          });
+        }
+      }
+    }
+
+    if (_settings.nextDayReminderEnabled && _snapshot != null) {
+      final int hour = _settings.nextDayReminderMinute ~/ 60;
+      final int minute = _settings.nextDayReminderMinute % 60;
+      for (int offset = 0; offset < 7; offset++) {
+        final DateTime eve = DateTime(
+          clock.year,
+          clock.month,
+          clock.day,
+          hour,
+          minute,
+        ).add(Duration(days: offset));
+        if (!eve.isAfter(clock)) continue;
+        final DateTime nextDay = DateTime(
+          eve.year,
+          eve.month,
+          eve.day,
+        ).add(const Duration(days: 1));
+        final List<ScheduledClass> nextClasses = classesForDate(nextDay);
+        final String summary = nextClasses.isEmpty
+            ? '明天没有课程安排，好好休息'
+            : '明天共 ${nextClasses.length} 节：${nextClasses.take(3).map((ScheduledClass e) => '第${e.slot.startNode}节 ${e.course.name}').join('、')}';
+        alarms.add(<String, dynamic>{
+          'id': 'nextday_${_isoDate(nextDay)}'.hashCode.abs(),
+          'triggerAtMs': eve.millisecondsSinceEpoch,
+          'title': '明日课表提醒',
+          'body': summary,
+        });
+      }
+    }
+
+    await NativeBridge.instance.syncReminders(
+      jsonEncode(<String, dynamic>{
+        'enabled':
+            _settings.classReminderEnabled || _settings.nextDayReminderEnabled,
+        'alarms': alarms,
+      }),
+    );
   }
 
   /// 生成当前学期课表的标准 iCalendar (`.ics`) 文本，便于导入系统日历。
@@ -420,6 +875,27 @@ class TimetableController extends ChangeNotifier {
     return sb.toString();
   }
 
+  Future<void> _appendLog({
+    required String title,
+    required String detail,
+    required String kind,
+  }) async {
+    _changeLogs = <TimetableChangeLog>[
+      TimetableChangeLog(
+        timestamp: DateTime.now(),
+        title: title,
+        detail: detail,
+        kind: kind,
+      ),
+      ..._changeLogs.take(49),
+    ];
+    await _cache.put(
+      'timetable',
+      'change_logs',
+      _changeLogs.map((TimetableChangeLog e) => e.toJson()).toList(),
+    );
+  }
+
   Future<Response<dynamic>> _fetchCourseTableOnce({
     required String base,
     required String targetSemId,
@@ -449,6 +925,11 @@ class TimetableController extends ChangeNotifier {
         html.contains('操作过于频繁');
   }
 
+  static String _isoDate(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-'
+      '${d.month.toString().padLeft(2, '0')}-'
+      '${d.day.toString().padLeft(2, '0')}';
+
   static String _icsTime(DateTime d) =>
       '${d.year.toString().padLeft(4, '0')}'
       '${d.month.toString().padLeft(2, '0')}'
@@ -461,7 +942,6 @@ class TimetableController extends ChangeNotifier {
 
   Future<({List<ExamItem> exams, List<UnscheduledExam> unscheduled})>
   _fetchExams(String semesterId) async {
-    // 避开树维 EAMS 约 1 秒的连续点击限流窗口
     await Future<void>.delayed(const Duration(milliseconds: 1100));
     final String base = 'http://${CampusHosts.jwxt}';
     Response<dynamic> entryRes = await _auth.execute(

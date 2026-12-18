@@ -15,8 +15,11 @@ import 'second_class_models.dart';
 
 /// 安徽工程大学第二课堂（`2ndc`）全原生控制器。
 ///
-/// 严格对齐实测 `2ndc` 全部 REST 接口：学分总览、五育预警、成绩单 PDF、
-/// 活动广场（5 榜单 + 课程分类 + 搜索）、报名/退报/收藏、课程记录、评价与审批中心。
+/// 完整对齐实测 `2ndc` 全部 REST 接口：
+/// - 学分总览、个人画像、基础/发展学时拆分、五育预警与官方学年/毕业双预警（`getStuYjsh`）；
+/// - 活动广场（5 官方榜单 + 课程分类 + 搜索 + 分页加载更多）；
+/// - 完整活动详情（含多档 `credit` 认定表、预计成果、15项活动属性、课表日程钉选、收藏、报名/退报）；
+/// - 课程记录（报名名单按姓名/学号搜索、签到记录、成绩公示）、10星课程评价、审批中心与官方 PDF 成绩单。
 class SecondClassController extends ChangeNotifier {
   SecondClassController({
     AhpuAuthEngine? auth,
@@ -38,12 +41,20 @@ class SecondClassController extends ChangeNotifier {
   List<SecondClassActivity> _myActivities = <SecondClassActivity>[];
   List<SecondClassTopic> _topics = <SecondClassTopic>[];
   List<SecondClassApproval> _approvals = <SecondClassApproval>[];
+  List<SecondClassSchedulePin> _pinnedEvents = <SecondClassSchedulePin>[];
   SecondClassWarningConfig _warningConfig = const SecondClassWarningConfig();
   bool _syncToTimetable = false;
   bool _loadingOverview = false;
   bool _loadingSquare = false;
+  bool _loadingMoreSquare = false;
+  bool _hasMoreSquare = true;
+  int _squarePage = 0;
+  SecondClassChannel _squareChannel = SecondClassChannel.latest;
+  String _squareKeyword = '';
+  String _squareTopic = '';
   bool _loadingMine = false;
   bool _loadingApprovals = false;
+  bool _recounting = false;
   String? _error;
 
   SecondClassOverview? get overview => _overview;
@@ -55,15 +66,20 @@ class SecondClassController extends ChangeNotifier {
       List<SecondClassTopic>.unmodifiable(_topics);
   List<SecondClassApproval> get approvals =>
       List<SecondClassApproval>.unmodifiable(_approvals);
+  List<SecondClassSchedulePin> get pinnedEvents =>
+      List<SecondClassSchedulePin>.unmodifiable(_pinnedEvents);
   SecondClassWarningConfig get warningConfig => _warningConfig;
   bool get syncToTimetable => _syncToTimetable;
   bool get loadingOverview => _loadingOverview;
   bool get loadingSquare => _loadingSquare;
+  bool get loadingMoreSquare => _loadingMoreSquare;
+  bool get hasMoreSquare => _hasMoreSquare;
   bool get loadingMine => _loadingMine;
   bool get loadingApprovals => _loadingApprovals;
+  bool get recounting => _recounting;
   String? get error => _error;
 
-  /// 从热缓存同步预热学分总览与预警配置。
+  /// 从热缓存同步预热学分总览、预警配置与已钉选课表的二课日程。
   void hydrateSync() {
     final Object? rawOv = _cache.getSync<Object>('second_class', 'overview');
     if (rawOv is Map) {
@@ -89,6 +105,18 @@ class SecondClassController extends ChangeNotifier {
       'sync_timetable',
     );
     if (savedSync != null) _syncToTimetable = savedSync;
+
+    final Object? rawPins = _cache.getSync<Object>(
+      'second_class',
+      'pinned_events',
+    );
+    if (rawPins is List) {
+      _pinnedEvents = <SecondClassSchedulePin>[
+        for (final Object? p in rawPins)
+          if (p is Map)
+            SecondClassSchedulePin.fromJson(Map<String, dynamic>.from(p)),
+      ];
+    }
   }
 
   /// 更新自定义毕业与学期预警标准。
@@ -98,14 +126,57 @@ class SecondClassController extends ChangeNotifier {
     await _cache.put('second_class', 'warning_config', next.toJson());
   }
 
-  /// 开关：是否将已报名二课活动同步至课表（默认关闭，不破坏原课表）。
+  /// 开关：是否将已报名/钉选二课活动在课表轻量展示（默认关闭，绝不破坏正课格）。
   Future<void> setSyncToTimetable(bool enabled) async {
     _syncToTimetable = enabled;
     notifyListeners();
     await _cache.put('second_class', 'sync_timetable', enabled);
   }
 
-  /// 刷新学分总览、个人画像、五育明细、系统通知、待办审批数与官方预警。
+  /// 检查某条活动是否已加入课表日程。
+  bool isPinnedToTimetable(String activityId) =>
+      _pinnedEvents.any((SecondClassSchedulePin e) => e.id == activityId);
+
+  /// 切换单条二课活动加入/移出课表日程（自动开启课表日程展示）。
+  Future<bool> togglePinToTimetable(SecondClassActivity activity) async {
+    if (activity.id.isEmpty) return false;
+    final int idx = _pinnedEvents.indexWhere(
+      (SecondClassSchedulePin e) => e.id == activity.id,
+    );
+    final bool added;
+    if (idx >= 0) {
+      _pinnedEvents = <SecondClassSchedulePin>[
+        ..._pinnedEvents.sublist(0, idx),
+        ..._pinnedEvents.sublist(idx + 1),
+      ];
+      added = false;
+    } else {
+      _pinnedEvents = <SecondClassSchedulePin>[
+        ..._pinnedEvents,
+        SecondClassSchedulePin(
+          id: activity.id,
+          title: activity.title,
+          startTime: activity.startTime,
+          endTime: activity.endTime,
+          location: activity.location,
+          category: activity.category?.shortLabel ?? activity.categoryName,
+          isLongTerm: activity.isLongTerm,
+        ),
+      ];
+      _syncToTimetable = true;
+      added = true;
+    }
+    notifyListeners();
+    await _cache.put(
+      'second_class',
+      'pinned_events',
+      _pinnedEvents.map((SecondClassSchedulePin e) => e.toJson()).toList(),
+    );
+    await _cache.put('second_class', 'sync_timetable', _syncToTimetable);
+    return added;
+  }
+
+  /// 刷新学分总览、个人画像、五育明细、系统通知、待办审批数与官方学年/毕业双预警。
   Future<void> refreshOverview() async {
     if (_loadingOverview) return;
     _loadingOverview = true;
@@ -173,6 +244,8 @@ class SecondClassController extends ChangeNotifier {
       }
 
       final List<String> serverWarnings = <String>[];
+      final List<SecondClassStageWarning> stageWarnings =
+          <SecondClassStageWarning>[];
       try {
         final Object? warnRaw = await _send(
           path: '/userService/getStuYjsh',
@@ -181,11 +254,28 @@ class SecondClassController extends ChangeNotifier {
         );
         if (warnRaw is List) {
           for (final Object? item in warnRaw) {
-            if (item is Map) {
-              final String msg =
-                  '${item['YJNR'] ?? item['yjnr'] ?? item['BZ'] ?? item['bz'] ?? ''}'
-                      .trim();
-              if (msg.isNotEmpty) serverWarnings.add(msg);
+            if (item is! Map) continue;
+            final String msg =
+                '${item['REMARK'] ?? item['remark'] ?? item['YJNR'] ?? item['yjnr'] ?? item['BZ'] ?? ''}'
+                    .trim();
+            if (msg.isNotEmpty && msg != 'null') serverWarnings.add(msg);
+            final Object? detailField = item['DETAIL'] ?? item['detail'];
+            Object? decodedDetail = detailField;
+            if (detailField is String && detailField.trim().startsWith('[')) {
+              try {
+                decodedDetail = jsonDecode(detailField);
+              } catch (_) {}
+            }
+            if (decodedDetail is List) {
+              for (final Object? seg in decodedDetail) {
+                if (seg is Map) {
+                  stageWarnings.add(
+                    SecondClassStageWarning.fromJson(
+                      Map<String, dynamic>.from(seg),
+                    ),
+                  );
+                }
+              }
             }
           }
         }
@@ -197,6 +287,7 @@ class SecondClassController extends ChangeNotifier {
         notices: List<SecondClassNotice>.unmodifiable(notices),
         pendingApprovals: pendingApprovals,
         serverWarnings: List<String>.unmodifiable(serverWarnings),
+        stageWarnings: List<SecondClassStageWarning>.unmodifiable(stageWarnings),
         fetchedAt: DateTime.now(),
       );
       await _cache.put('second_class', 'overview', _overview!.toJson());
@@ -207,6 +298,7 @@ class SecondClassController extends ChangeNotifier {
           'totalHours': _overview!.totalHours,
           'notices': notices.length,
           'pendingApprovals': pendingApprovals,
+          'stageWarnings': stageWarnings.length,
         },
       );
     } on CampusException catch (e, st) {
@@ -232,12 +324,20 @@ class SecondClassController extends ChangeNotifier {
 
   /// 触发服务端重算第二课堂成绩单学分，并刷新总览。
   Future<void> recountScore() async {
-    await _send(
-      path: '/userService/countScore',
-      method: 'GET',
-      studentIdParam: 'xh',
-    );
-    await refreshOverview();
+    if (_recounting) return;
+    _recounting = true;
+    notifyListeners();
+    try {
+      await _send(
+        path: '/userService/countScore',
+        method: 'GET',
+        studentIdParam: 'xh',
+      );
+      await refreshOverview();
+    } finally {
+      _recounting = false;
+      notifyListeners();
+    }
   }
 
   /// 加载活动广场官方课程内容分类（`/CylEnumService/getKcnr?flag=1`）。
@@ -256,7 +356,9 @@ class SecondClassController extends ChangeNotifier {
               (Map<dynamic, dynamic> m) =>
                   SecondClassTopic.fromJson(Map<String, dynamic>.from(m)),
             )
-            .where((SecondClassTopic t) => t.value.isNotEmpty && t.label.isNotEmpty)
+            .where(
+              (SecondClassTopic t) => t.value.isNotEmpty && t.label.isNotEmpty,
+            )
             .toList(growable: false);
         notifyListeners();
       }
@@ -265,7 +367,7 @@ class SecondClassController extends ChangeNotifier {
     }
   }
 
-  /// 加载活动广场（支持 5 个官方榜单、官方分类与关键词全校搜索）。
+  /// 加载活动广场首页（支持 5 个官方榜单、官方分类与关键词全校搜索）。
   Future<void> loadSquare({
     SecondClassChannel channel = SecondClassChannel.latest,
     String keyword = '',
@@ -274,50 +376,23 @@ class SecondClassController extends ChangeNotifier {
   }) async {
     if (_loadingSquare) return;
     _loadingSquare = true;
+    _squareChannel = channel;
+    _squareKeyword = keyword.trim();
+    _squareTopic = topicValue.trim();
+    _squarePage = pageIndex;
+    _hasMoreSquare = true;
     _error = null;
     notifyListeners();
 
     try {
-      final Object? raw;
-      if (keyword.trim().isNotEmpty) {
-        raw = await _send(
-          path: '/acinfoService/searchAcByName',
-          method: 'POST',
-          data: <String, dynamic>{
-            'lb': '1',
-            'page': '${pageIndex + 1}',
-            'mk': '',
-            'submk': '',
-            'name': keyword.trim(),
-          },
-        );
-      } else if (topicValue.trim().isNotEmpty) {
-        raw = await _send(
-          path: '/kcrepoController/getHdByKcnr',
-          method: 'GET',
-          query: <String, String>{
-            'page': '${pageIndex + 1}',
-            'rows': '30',
-            'kcnr': topicValue.trim(),
-          },
-        );
-      } else {
-        final String edt = channel == SecondClassChannel.enrolling
-            ? _formatEdt(DateTime.now())
-            : '';
-        raw = await _send(
-          path: '/wxController/ActivityForStu',
-          method: 'GET',
-          query: <String, String>{
-            'pageIndex': '$pageIndex',
-            'type': channel.typeCode,
-            'hdxs': '20',
-            'edt': edt,
-          },
-          userIdParam: 'userId',
-        );
-      }
-      _squareActivities = parseActivityList(raw);
+      final List<SecondClassActivity> parsed = await _fetchSquarePage(
+        channel: _squareChannel,
+        keyword: _squareKeyword,
+        topicValue: _squareTopic,
+        pageIndex: pageIndex,
+      );
+      _squareActivities = parsed;
+      _hasMoreSquare = parsed.length >= 10;
     } on CampusException catch (e, st) {
       _error = e.message;
       _log.warning(
@@ -337,6 +412,91 @@ class SecondClassController extends ChangeNotifier {
       _loadingSquare = false;
       notifyListeners();
     }
+  }
+
+  /// 活动广场加载下一页并去重追加。
+  Future<void> loadMoreSquare() async {
+    if (_loadingSquare || _loadingMoreSquare || !_hasMoreSquare) return;
+    _loadingMoreSquare = true;
+    notifyListeners();
+    try {
+      final int nextPage = _squarePage + 1;
+      final List<SecondClassActivity> more = await _fetchSquarePage(
+        channel: _squareChannel,
+        keyword: _squareKeyword,
+        topicValue: _squareTopic,
+        pageIndex: nextPage,
+      );
+      final Set<String> seen = <String>{
+        for (final SecondClassActivity a in _squareActivities) a.id,
+      };
+      final List<SecondClassActivity> added = more
+          .where((SecondClassActivity a) => a.id.isNotEmpty && seen.add(a.id))
+          .toList(growable: false);
+      if (added.isEmpty) {
+        _hasMoreSquare = false;
+      } else {
+        _squarePage = nextPage;
+        _squareActivities = <SecondClassActivity>[
+          ..._squareActivities,
+          ...added,
+        ];
+        _hasMoreSquare = more.length >= 10;
+      }
+    } catch (_) {
+      _hasMoreSquare = false;
+    } finally {
+      _loadingMoreSquare = false;
+      notifyListeners();
+    }
+  }
+
+  Future<List<SecondClassActivity>> _fetchSquarePage({
+    required SecondClassChannel channel,
+    required String keyword,
+    required String topicValue,
+    required int pageIndex,
+  }) async {
+    final Object? raw;
+    if (keyword.isNotEmpty) {
+      raw = await _send(
+        path: '/acinfoService/searchAcByName',
+        method: 'POST',
+        data: <String, dynamic>{
+          'lb': '1',
+          'page': '${pageIndex + 1}',
+          'mk': '',
+          'submk': '',
+          'name': keyword,
+        },
+      );
+    } else if (topicValue.isNotEmpty) {
+      raw = await _send(
+        path: '/kcrepoController/getHdByKcnr',
+        method: 'GET',
+        query: <String, String>{
+          'page': '${pageIndex + 1}',
+          'rows': '30',
+          'kcnr': topicValue,
+        },
+      );
+    } else {
+      final String edt = channel == SecondClassChannel.enrolling
+          ? _formatEdt(DateTime.now())
+          : '';
+      raw = await _send(
+        path: '/wxController/ActivityForStu',
+        method: 'GET',
+        query: <String, String>{
+          'pageIndex': '$pageIndex',
+          'type': channel.typeCode,
+          'hdxs': '20',
+          'edt': edt,
+        },
+        userIdParam: 'userId',
+      );
+    }
+    return parseActivityList(raw);
   }
 
   /// 加载我的活动（`POST /acinfoService/MyActivity`，`isTeam`: `0` 个人 / `1` 团队）。
@@ -373,7 +533,7 @@ class SecondClassController extends ChangeNotifier {
     }
   }
 
-  /// 获取单条活动完整详情（`/wxController/getActivity`）。
+  /// 获取单条活动完整详情（`/wxController/getActivity`，合并 `data` 与 `data.ac`、多档 `credit` 与评价资格）。
   Future<SecondClassActivity> fetchActivityDetail(
     SecondClassActivity base,
   ) async {
@@ -391,6 +551,22 @@ class SecondClassController extends ChangeNotifier {
     final Map<String, dynamic> merged = <String, dynamic>{...map, ...inner};
     final String plainId = '${inner['ACIDS'] ?? inner['acids'] ?? ''}'.trim();
     merged['ACIDS'] = plainId.isNotEmpty ? plainId : base.id;
+    // 确保顶层 credit / target / zdls / fqr / bmclinfo / star / canEnroll 不被 inner 空值覆盖
+    for (final String k in const <String>[
+      'credit',
+      'target',
+      'zdls',
+      'fqr',
+      'bmclinfo',
+      'star',
+      'canEnroll',
+      'SUBSCRIBE',
+      'subscribe',
+    ]) {
+      if (map[k] != null && (merged[k] == null || '${merged[k]}'.isEmpty)) {
+        merged[k] = map[k];
+      }
+    }
 
     final String mySid = _auth.credential.value?.studentId ?? '';
     final Object? members = map['member'];
@@ -413,14 +589,17 @@ class SecondClassController extends ChangeNotifier {
         break;
       }
     }
-    final SecondClassActivity parsed = SecondClassActivity.fromServerJson(merged);
+    final SecondClassActivity parsed = SecondClassActivity.fromServerJson(
+      merged,
+    );
     return SecondClassActivity(
       id: parsed.id.isNotEmpty ? parsed.id : base.id,
       title: parsed.title.isNotEmpty ? parsed.title : base.title,
       orgCode: parsed.orgCode.isNotEmpty ? parsed.orgCode : base.orgCode,
       organizer: parsed.organizer.isNotEmpty ? parsed.organizer : base.organizer,
-      categoryName:
-          parsed.categoryName.isNotEmpty ? parsed.categoryName : base.categoryName,
+      categoryName: parsed.categoryName.isNotEmpty
+          ? parsed.categoryName
+          : base.categoryName,
       level: parsed.level.isNotEmpty ? parsed.level : base.level,
       startTime: parsed.startTime.isNotEmpty ? parsed.startTime : base.startTime,
       endTime: parsed.endTime.isNotEmpty ? parsed.endTime : base.endTime,
@@ -430,6 +609,7 @@ class SecondClassController extends ChangeNotifier {
       location: parsed.location.isNotEmpty ? parsed.location : base.location,
       campus: parsed.campus.isNotEmpty ? parsed.campus : base.campus,
       audience: parsed.audience.isNotEmpty ? parsed.audience : base.audience,
+      statusCode: parsed.statusCode ?? base.statusCode,
       statusText:
           parsed.statusText.isNotEmpty ? parsed.statusText : base.statusText,
       hoursText: parsed.hoursText.isNotEmpty ? parsed.hoursText : base.hoursText,
@@ -443,9 +623,37 @@ class SecondClassController extends ChangeNotifier {
       collected: parsed.collected,
       canEvaluate: parsed.canEvaluate || parsed.isEnrolled,
       signType: parsed.signType.isNotEmpty ? parsed.signType : base.signType,
+      signInLimit: parsed.signInLimit ?? base.signInLimit,
+      activityForm: parsed.activityForm.isNotEmpty
+          ? parsed.activityForm
+          : base.activityForm,
+      activityFormCode: parsed.activityFormCode ?? base.activityFormCode,
+      courseTypeText: parsed.courseTypeText.isNotEmpty
+          ? parsed.courseTypeText
+          : base.courseTypeText,
+      topicLabel:
+          parsed.topicLabel.isNotEmpty ? parsed.topicLabel : base.topicLabel,
+      requiredPoints: parsed.requiredPoints.isNotEmpty
+          ? parsed.requiredPoints
+          : base.requiredPoints,
       advisor: parsed.advisor.isNotEmpty ? parsed.advisor : base.advisor,
+      initiators:
+          parsed.initiators.isNotEmpty ? parsed.initiators : base.initiators,
+      contact: parsed.contact.isNotEmpty ? parsed.contact : base.contact,
+      contactPhone: parsed.contactPhone.isNotEmpty
+          ? parsed.contactPhone
+          : base.contactPhone,
       description:
           parsed.description.isNotEmpty ? parsed.description : base.description,
+      expectedOutcome: parsed.expectedOutcome.isNotEmpty
+          ? parsed.expectedOutcome
+          : base.expectedOutcome,
+      coverUrl: parsed.coverUrl.isNotEmpty ? parsed.coverUrl : base.coverUrl,
+      requiresMaterial: parsed.requiresMaterial || base.requiresMaterial,
+      canEnrollMessage: parsed.canEnrollMessage.isNotEmpty
+          ? parsed.canEnrollMessage
+          : base.canEnrollMessage,
+      starRating: parsed.starRating > 0 ? parsed.starRating : base.starRating,
       creditTiers:
           parsed.creditTiers.isNotEmpty ? parsed.creditTiers : base.creditTiers,
     );
@@ -536,11 +744,12 @@ class SecondClassController extends ChangeNotifier {
     return status == 1 ? '已同意该审批' : '已退回该审批';
   }
 
-  /// 查询课程记录（`tab`: `0` 报名名单、`1` 签到记录、`2` 成绩公示）。
+  /// 查询课程记录（`tab`: `0` 报名名单[支持关键字]、`1` 签到记录、`2` 成绩公示）。
   Future<List<SecondClassActivityRecord>> fetchActivityRecords({
     required String acid,
     required String orgCode,
     required int tab,
+    String query = '',
   }) async {
     if (tab == 0) {
       final Object? raw = await _send(
@@ -549,8 +758,8 @@ class SecondClassController extends ChangeNotifier {
         data: <String, dynamic>{
           'hdbh': acid,
           'pageIndex': '0',
-          'rows': '30',
-          'xmxh': '',
+          'rows': '50',
+          'xmxh': query.trim(),
         },
         userIdParam: 'userId',
       );
@@ -559,9 +768,17 @@ class SecondClassController extends ChangeNotifier {
           .whereType<Map<dynamic, dynamic>>()
           .map(
             (Map<dynamic, dynamic> m) => SecondClassActivityRecord(
-              title: '${m['XM'] ?? m['xm'] ?? m['NAME'] ?? '学生'}'.trim(),
-              subtitle: '${m['BJ'] ?? m['bj'] ?? m['XY'] ?? m['BMSJ'] ?? ''}'.trim(),
-              badge: '${m['SPZTMC'] ?? m['spztmc'] ?? '已报名'}'.trim(),
+              // 真实返回结构：{"SPZT":"同意","VALUE":"姓名","INLINEDESC":null}
+              title:
+                  '${m['VALUE'] ?? m['value'] ?? m['XM'] ?? m['xm'] ?? m['NAME'] ?? '学生'}'
+                      .trim(),
+              subtitle:
+                  '${m['INLINEDESC'] ?? m['BJ'] ?? m['bj'] ?? m['XY'] ?? m['BMSJ'] ?? ''}'
+                      .replaceAll('null', '')
+                      .trim(),
+              badge:
+                  '${m['SPZT'] ?? m['spzt'] ?? m['SPZTMC'] ?? m['spztmc'] ?? '已报名'}'
+                      .trim(),
             ),
           )
           .toList(growable: false);
@@ -579,7 +796,7 @@ class SecondClassController extends ChangeNotifier {
           .whereType<Map<dynamic, dynamic>>()
           .map(
             (Map<dynamic, dynamic> m) => SecondClassActivityRecord(
-              title: '${m['XM'] ?? m['xm'] ?? '签到记录'}'.trim(),
+              title: '${m['XM'] ?? m['xm'] ?? m['VALUE'] ?? '签到记录'}'.trim(),
               subtitle: '${m['QDSJ'] ?? m['qdsj'] ?? m['TIME'] ?? ''}'.trim(),
               badge: '${m['QDFS'] ?? m['qdfs'] ?? '已签到'}'.trim(),
             ),
@@ -592,8 +809,8 @@ class SecondClassController extends ChangeNotifier {
       data: <String, dynamic>{
         'hdbh': acid,
         'pageIndex': '0',
-        'rows': '30',
-        'xmxh': '',
+        'rows': '50',
+        'xmxh': query.trim(),
       },
       userIdParam: 'userId',
     );
@@ -602,7 +819,7 @@ class SecondClassController extends ChangeNotifier {
         .whereType<Map<dynamic, dynamic>>()
         .map(
           (Map<dynamic, dynamic> m) => SecondClassActivityRecord(
-            title: '${m['XM'] ?? m['xm'] ?? '公示项'}'.trim(),
+            title: '${m['XM'] ?? m['xm'] ?? m['VALUE'] ?? '公示项'}'.trim(),
             subtitle: '${m['JX'] ?? m['jx'] ?? m['NAME'] ?? ''}'.trim(),
             badge: '${m['XS'] ?? m['xs'] ?? m['ALLXS'] ?? ''} 学时'.trim(),
           ),
@@ -647,7 +864,9 @@ class SecondClassController extends ChangeNotifier {
               (Map<dynamic, dynamic> m) =>
                   SecondClassEvalTag.fromJson(Map<String, dynamic>.from(m)),
             )
-            .where((SecondClassEvalTag t) => t.key.isNotEmpty && t.label.isNotEmpty)
+            .where(
+              (SecondClassEvalTag t) => t.key.isNotEmpty && t.label.isNotEmpty,
+            )
             .toList(growable: false);
       }
     } catch (_) {}
@@ -809,13 +1028,11 @@ class SecondClassController extends ChangeNotifier {
         .toList(growable: false);
   }
 
-  /// 解析活动列表响应（支持直接 List 或 `{rows/list: [...]}`）。
   static List<SecondClassActivity> parseActivityList(Object? raw) {
     final List<dynamic> list = raw is List
         ? raw
-        : (raw is Map
-              ? (raw['rows'] ?? raw['list'] ?? const <dynamic>[])
-                    as List<dynamic>
+        : (raw is Map && raw['rows'] is List
+              ? raw['rows'] as List<dynamic>
               : const <dynamic>[]);
     return list
         .whereType<Map<dynamic, dynamic>>()
@@ -827,10 +1044,8 @@ class SecondClassController extends ChangeNotifier {
         .toList(growable: false);
   }
 
-  static String _formatEdt(DateTime dt) =>
-      '${dt.year.toString().padLeft(4, '0')}-'
-      '${dt.month.toString().padLeft(2, '0')}-'
-      '${dt.day.toString().padLeft(2, '0')} '
-      '${dt.hour.toString().padLeft(2, '0')}:'
-      '${dt.minute.toString().padLeft(2, '0')}:00';
+  static String _formatEdt(DateTime dt) {
+    String p2(int n) => n.toString().padLeft(2, '0');
+    return '${dt.year}-${p2(dt.month)}-${p2(dt.day)} ${p2(dt.hour)}:${p2(dt.minute)}:00';
+  }
 }

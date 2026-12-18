@@ -139,4 +139,80 @@ class NativeBridge {
       await _channel.invokeMethod<bool>('flushWebViewCookies');
     } catch (_) {}
   }
+
+  /// 一键请求将指定尺寸（`2x2` / `4x2` / `4x4` / `4x6`）的课表桌面小组件固定到系统桌面。
+  ///
+  /// 返回 `requested`（已唤起系统固定弹窗）或 `manual`（当前 ROM 需长按桌面手动添加）。
+  Future<String> pinWidget(String sizeKey) async {
+    try {
+      final String? res = await _channel.invokeMethod<String>(
+        'pinWidget',
+        <String, Object?>{'size': sizeKey},
+      );
+      return res ?? 'manual';
+    } on MissingPluginException {
+      return 'manual';
+    } catch (error, stackTrace) {
+      _log.warning(
+        'widgets.pin_failed',
+        fields: <String, Object?>{'size': sizeKey},
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return 'manual';
+    }
+  }
+
+  /// 下发上课提醒与次日课表提醒计划至 Android 原生 AlarmManager。
+  Future<bool> syncReminders(String payloadJson) async {
+    try {
+      final bool? ok = await _channel.invokeMethod<bool>(
+        'syncReminders',
+        <String, Object?>{'payloadJson': payloadJson},
+      );
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } catch (error, stackTrace) {
+      _log.warning(
+        'reminders.sync_failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return false;
+    }
+  }
+
+  /// 请求 Android 13+ 通知权限（返回当前是否已授权）。
+  Future<bool> requestNotificationPermission() async {
+    try {
+      final bool? granted = await _channel.invokeMethod<bool>(
+        'requestNotificationPermission',
+      );
+      return granted ?? true;
+    } on MissingPluginException {
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 打开系统应用通知管理页。
+  Future<bool> openNotificationSettings() async {
+    try {
+      return await _channel.invokeMethod<bool>('openNotificationSettings') ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 打开系统电池优化 / 后台运行设置页。
+  Future<bool> openBatterySettings() async {
+    try {
+      return await _channel.invokeMethod<bool>('openBatterySettings') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
 }

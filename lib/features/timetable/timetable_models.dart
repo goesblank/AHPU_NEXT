@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 
 /// 清洗可能混入的树维 EAMS JS 表达式残留（如 `actTeacherName.join(,)`）。
 String sanitizeTeacherName(String raw) {
@@ -334,5 +334,350 @@ class TimetableSnapshot {
               UnscheduledExam.fromJson(Map<String, dynamic>.from(u)),
         ],
         fetchedAt: DateTime.parse('${json['fetchedAt']}'),
+      );
+}
+
+/// 课表内置 4 套精选课程配色方案。
+enum TimetablePalettePreset {
+  ocean('经典海韵', <Color>[
+    Color(0xFF0082EF),
+    Color(0xFF0D9488),
+    Color(0xFFEA580C),
+    Color(0xFF7C3AED),
+    Color(0xFFDC2655),
+    Color(0xFF2563EB),
+    Color(0xFF059669),
+    Color(0xFFD97706),
+  ]),
+  morandi('莫兰迪柔彩', <Color>[
+    Color(0xFF5B8FB9),
+    Color(0xFF6B9E8A),
+    Color(0xFFC87D64),
+    Color(0xFF8B7AA8),
+    Color(0xFFB86B77),
+    Color(0xFF6A8EAE),
+    Color(0xFF7FA67C),
+    Color(0xFFC29B61),
+  ]),
+  candy('活力糖果', <Color>[
+    Color(0xFF0EA5E9),
+    Color(0xFFEC4899),
+    Color(0xFFF59E0B),
+    Color(0xFF8B5CF6),
+    Color(0xFF10B981),
+    Color(0xFFF43F5E),
+    Color(0xFF6366F1),
+    Color(0xFF14B8A6),
+  ]),
+  forest('深邃森林', <Color>[
+    Color(0xFF047857),
+    Color(0xFF1D4ED8),
+    Color(0xFFB45309),
+    Color(0xFF6D28D9),
+    Color(0xFFBE123C),
+    Color(0xFF0F766E),
+    Color(0xFF4338CA),
+    Color(0xFF15803D),
+  ]);
+
+  const TimetablePalettePreset(this.label, this.colors);
+  final String label;
+  final List<Color> colors;
+
+  static TimetablePalettePreset fromIndex(int index) {
+    if (index < 0 || index >= values.length) return TimetablePalettePreset.ocean;
+    return values[index];
+  }
+}
+
+/// 课表全量个性化设置（外观 / 首页与桌面 / 小组件 / 上课与次日提醒）。
+@immutable
+class TimetableSettings {
+  const TimetableSettings({
+    this.showWeekend = true,
+    this.showNonCurrentWeek = false,
+    this.showPeriodTime = true,
+    this.cellHeight = 58.0,
+    this.cellOpacity = 0.94,
+    this.fontScaleIndex = 1,
+    this.paletteIndex = 0,
+    this.homeMaxItems = 2,
+    this.homeMaxExams = 2,
+    this.showTomorrowOnHome = true,
+    this.widgetDualColumn = true,
+    this.widgetShowTeacher = true,
+    this.widgetShowRoom = true,
+    this.widgetShowNodes = true,
+    this.widgetShowRemaining = true,
+    this.classReminderEnabled = false,
+    this.classReminderLeadMinutes = 15,
+    this.nextDayReminderEnabled = false,
+    this.nextDayReminderMinute = 22 * 60,
+  });
+
+  static const List<int> leadMinuteOptions = <int>[5, 10, 15, 20, 30];
+  static const List<int> nextDayMinuteOptions = <int>[
+    20 * 60,
+    20 * 60 + 30,
+    21 * 60,
+    21 * 60 + 30,
+    22 * 60,
+    22 * 60 + 30,
+    23 * 60,
+  ];
+
+  // 外观
+  final bool showWeekend;
+  final bool showNonCurrentWeek;
+  final bool showPeriodTime;
+  final double cellHeight;
+  final double cellOpacity;
+  final int fontScaleIndex; // 0 小, 1 标准, 2 大
+  final int paletteIndex;
+
+  // 首页与桌面
+  final int homeMaxItems;
+  final int homeMaxExams;
+  final bool showTomorrowOnHome;
+
+  // 桌面小组件
+  final bool widgetDualColumn;
+  final bool widgetShowTeacher;
+  final bool widgetShowRoom;
+  final bool widgetShowNodes;
+  final bool widgetShowRemaining;
+
+  // 提醒
+  final bool classReminderEnabled;
+  final int classReminderLeadMinutes;
+  final bool nextDayReminderEnabled;
+  final int nextDayReminderMinute;
+
+  TimetablePalettePreset get palette =>
+      TimetablePalettePreset.fromIndex(paletteIndex);
+
+  double get fontScaleFactor => switch (fontScaleIndex) {
+    0 => 0.88,
+    2 => 1.12,
+    _ => 1.0,
+  };
+
+  String get fontScaleLabel => switch (fontScaleIndex) {
+    0 => '小',
+    2 => '大',
+    _ => '标准',
+  };
+
+  String get nextDayTimeLabel =>
+      '${(nextDayReminderMinute ~/ 60).toString().padLeft(2, '0')}:'
+      '${(nextDayReminderMinute % 60).toString().padLeft(2, '0')}';
+
+  TimetableSettings copyWith({
+    bool? showWeekend,
+    bool? showNonCurrentWeek,
+    bool? showPeriodTime,
+    double? cellHeight,
+    double? cellOpacity,
+    int? fontScaleIndex,
+    int? paletteIndex,
+    int? homeMaxItems,
+    int? homeMaxExams,
+    bool? showTomorrowOnHome,
+    bool? widgetDualColumn,
+    bool? widgetShowTeacher,
+    bool? widgetShowRoom,
+    bool? widgetShowNodes,
+    bool? widgetShowRemaining,
+    bool? classReminderEnabled,
+    int? classReminderLeadMinutes,
+    bool? nextDayReminderEnabled,
+    int? nextDayReminderMinute,
+  }) {
+    return TimetableSettings(
+      showWeekend: showWeekend ?? this.showWeekend,
+      showNonCurrentWeek: showNonCurrentWeek ?? this.showNonCurrentWeek,
+      showPeriodTime: showPeriodTime ?? this.showPeriodTime,
+      cellHeight: (cellHeight ?? this.cellHeight).clamp(46.0, 76.0),
+      cellOpacity: (cellOpacity ?? this.cellOpacity).clamp(0.60, 1.0),
+      fontScaleIndex: (fontScaleIndex ?? this.fontScaleIndex).clamp(0, 2),
+      paletteIndex: (paletteIndex ?? this.paletteIndex).clamp(
+        0,
+        TimetablePalettePreset.values.length - 1,
+      ),
+      homeMaxItems: (homeMaxItems ?? this.homeMaxItems).clamp(1, 99),
+      homeMaxExams: (homeMaxExams ?? this.homeMaxExams).clamp(1, 99),
+      showTomorrowOnHome: showTomorrowOnHome ?? this.showTomorrowOnHome,
+      widgetDualColumn: widgetDualColumn ?? this.widgetDualColumn,
+      widgetShowTeacher: widgetShowTeacher ?? this.widgetShowTeacher,
+      widgetShowRoom: widgetShowRoom ?? this.widgetShowRoom,
+      widgetShowNodes: widgetShowNodes ?? this.widgetShowNodes,
+      widgetShowRemaining: widgetShowRemaining ?? this.widgetShowRemaining,
+      classReminderEnabled: classReminderEnabled ?? this.classReminderEnabled,
+      classReminderLeadMinutes:
+          classReminderLeadMinutes ?? this.classReminderLeadMinutes,
+      nextDayReminderEnabled:
+          nextDayReminderEnabled ?? this.nextDayReminderEnabled,
+      nextDayReminderMinute:
+          nextDayReminderMinute ?? this.nextDayReminderMinute,
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'showWeekend': showWeekend,
+    'showNonCurrentWeek': showNonCurrentWeek,
+    'showPeriodTime': showPeriodTime,
+    'cellHeight': cellHeight,
+    'cellOpacity': cellOpacity,
+    'fontScaleIndex': fontScaleIndex,
+    'paletteIndex': paletteIndex,
+    'homeMaxItems': homeMaxItems,
+    'homeMaxExams': homeMaxExams,
+    'showTomorrowOnHome': showTomorrowOnHome,
+    'widgetDualColumn': widgetDualColumn,
+    'widgetShowTeacher': widgetShowTeacher,
+    'widgetShowRoom': widgetShowRoom,
+    'widgetShowNodes': widgetShowNodes,
+    'widgetShowRemaining': widgetShowRemaining,
+    'classReminderEnabled': classReminderEnabled,
+    'classReminderLeadMinutes': classReminderLeadMinutes,
+    'nextDayReminderEnabled': nextDayReminderEnabled,
+    'nextDayReminderMinute': nextDayReminderMinute,
+  };
+
+  factory TimetableSettings.fromJson(Map<String, dynamic> json) =>
+      TimetableSettings(
+        showWeekend: json['showWeekend'] as bool? ?? true,
+        showNonCurrentWeek: json['showNonCurrentWeek'] as bool? ?? false,
+        showPeriodTime: json['showPeriodTime'] as bool? ?? true,
+        cellHeight: (json['cellHeight'] as num?)?.toDouble() ?? 58.0,
+        cellOpacity: (json['cellOpacity'] as num?)?.toDouble() ?? 0.94,
+        fontScaleIndex: (json['fontScaleIndex'] as num?)?.toInt() ?? 1,
+        paletteIndex: (json['paletteIndex'] as num?)?.toInt() ?? 0,
+        homeMaxItems: (json['homeMaxItems'] as num?)?.toInt() ?? 2,
+        homeMaxExams: (json['homeMaxExams'] as num?)?.toInt() ?? 2,
+        showTomorrowOnHome: json['showTomorrowOnHome'] as bool? ?? true,
+        widgetDualColumn: json['widgetDualColumn'] as bool? ?? true,
+        widgetShowTeacher: json['widgetShowTeacher'] as bool? ?? true,
+        widgetShowRoom: json['widgetShowRoom'] as bool? ?? true,
+        widgetShowNodes: json['widgetShowNodes'] as bool? ?? true,
+        widgetShowRemaining: json['widgetShowRemaining'] as bool? ?? true,
+        classReminderEnabled: json['classReminderEnabled'] as bool? ?? false,
+        classReminderLeadMinutes:
+            (json['classReminderLeadMinutes'] as num?)?.toInt() ?? 15,
+        nextDayReminderEnabled:
+            json['nextDayReminderEnabled'] as bool? ?? false,
+        nextDayReminderMinute:
+            (json['nextDayReminderMinute'] as num?)?.toInt() ?? 22 * 60,
+      );
+}
+
+/// 整天调课规则（例如放假调休：将 `fromDateIso` 当天全部课程调至 `toDateIso`）。
+@immutable
+class TimetableDaySwap {
+  const TimetableDaySwap({
+    required this.id,
+    required this.fromDateIso,
+    required this.toDateIso,
+    this.note = '',
+  });
+
+  final String id;
+  final String fromDateIso; // yyyy-MM-dd
+  final String toDateIso; // yyyy-MM-dd
+  final String note;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'id': id,
+    'fromDateIso': fromDateIso,
+    'toDateIso': toDateIso,
+    'note': note,
+  };
+
+  factory TimetableDaySwap.fromJson(Map<String, dynamic> json) =>
+      TimetableDaySwap(
+        id: '${json['id'] ?? ''}',
+        fromDateIso: '${json['fromDateIso'] ?? ''}',
+        toDateIso: '${json['toDateIso'] ?? ''}',
+        note: '${json['note'] ?? ''}',
+      );
+}
+
+/// 课表变动历史记录（记录教务同步差异、手动改课、整天调课与恢复）。
+@immutable
+class TimetableChangeLog {
+  const TimetableChangeLog({
+    required this.timestamp,
+    required this.title,
+    required this.detail,
+    this.kind = 'edit',
+  });
+
+  final DateTime timestamp;
+  final String title;
+  final String detail;
+  final String kind; // sync / edit / swap / restore
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'timestamp': timestamp.toIso8601String(),
+    'title': title,
+    'detail': detail,
+    'kind': kind,
+  };
+
+  factory TimetableChangeLog.fromJson(Map<String, dynamic> json) =>
+      TimetableChangeLog(
+        timestamp:
+            DateTime.tryParse('${json['timestamp'] ?? ''}') ?? DateTime.now(),
+        title: '${json['title'] ?? ''}',
+        detail: '${json['detail'] ?? ''}',
+        kind: '${json['kind'] ?? 'edit'}',
+      );
+}
+
+/// 从缓存中读取的轻量二课钉选日程（解耦跨 feature 依赖）。
+@immutable
+class TimetablePinnedEvent {
+  const TimetablePinnedEvent({
+    required this.id,
+    required this.title,
+    required this.startTime,
+    required this.endTime,
+    this.location = '',
+    this.category = '',
+    this.isLongTerm = false,
+  });
+
+  final String id;
+  final String title;
+  final String startTime;
+  final String endTime;
+  final String location;
+  final String category;
+  final bool isLongTerm;
+
+  DateTime? get startDateTime =>
+      DateTime.tryParse(startTime.replaceAll('/', '-').replaceFirst(' ', 'T'));
+  DateTime? get endDateTime =>
+      DateTime.tryParse(endTime.replaceAll('/', '-').replaceFirst(' ', 'T'));
+
+  bool coversDate(DateTime date) {
+    final DateTime? s = startDateTime;
+    if (s == null) return false;
+    final DateTime d0 = DateTime(date.year, date.month, date.day);
+    final DateTime s0 = DateTime(s.year, s.month, s.day);
+    final DateTime? e = endDateTime;
+    final DateTime e0 = e == null ? s0 : DateTime(e.year, e.month, e.day);
+    return !d0.isBefore(s0) && !d0.isAfter(e0);
+  }
+
+  factory TimetablePinnedEvent.fromJson(Map<String, dynamic> json) =>
+      TimetablePinnedEvent(
+        id: '${json['id'] ?? ''}',
+        title: '${json['title'] ?? ''}',
+        startTime: '${json['startTime'] ?? ''}',
+        endTime: '${json['endTime'] ?? ''}',
+        location: '${json['location'] ?? ''}',
+        category: '${json['category'] ?? ''}',
+        isLongTerm: json['isLongTerm'] == true,
       );
 }

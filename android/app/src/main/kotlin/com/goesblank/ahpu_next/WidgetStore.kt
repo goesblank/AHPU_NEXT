@@ -29,12 +29,21 @@ data class WidgetWeather(
     val isSevere: Boolean,
 )
 
+data class WidgetPrefs(
+    val dualColumn: Boolean = true,
+    val showTeacher: Boolean = true,
+    val showRoom: Boolean = true,
+    val showNodes: Boolean = true,
+    val showRemaining: Boolean = true,
+)
+
 data class WidgetPayload(
     val termCode: String,
     val weekLabel: String,
     val todayTitle: String,
     val tomorrowTitle: String,
     val accentArgb: Long,
+    val prefs: WidgetPrefs,
     val weather: WidgetWeather,
     val today: List<WidgetCourse>,
     val tomorrow: List<WidgetCourse>,
@@ -82,12 +91,21 @@ object WidgetStore {
             tip = weatherObj?.optString("tip", "").orEmpty(),
             isSevere = weatherObj?.optBoolean("isSevere", false) ?: false,
         )
+        val prefsObj = root.optJSONObject("prefs")
+        val prefs = WidgetPrefs(
+            dualColumn = prefsObj?.optBoolean("dualColumn", true) ?: true,
+            showTeacher = prefsObj?.optBoolean("showTeacher", true) ?: true,
+            showRoom = prefsObj?.optBoolean("showRoom", true) ?: true,
+            showNodes = prefsObj?.optBoolean("showNodes", true) ?: true,
+            showRemaining = prefsObj?.optBoolean("showRemaining", true) ?: true,
+        )
         return WidgetPayload(
             termCode = root.optString("termCode", ""),
             weekLabel = root.optString("weekLabel", "AHPU Next"),
             todayTitle = root.optString("todayTitle", "今天"),
             tomorrowTitle = root.optString("tomorrowTitle", "明天"),
             accentArgb = root.optLong("accentArgb", DEFAULT_ACCENT),
+            prefs = prefs,
             weather = weather,
             today = parseCourses(root.optJSONArray("today")),
             tomorrow = parseCourses(root.optJSONArray("tomorrow")),
@@ -138,6 +156,7 @@ object WidgetStore {
         todayTitle = "今天",
         tomorrowTitle = "明天",
         accentArgb = DEFAULT_ACCENT,
+        prefs = WidgetPrefs(),
         weather = WidgetWeather(
             enabled = false,
             tempText = "",

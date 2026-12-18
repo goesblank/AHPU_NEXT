@@ -1,14 +1,13 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/calendar/ahpu_calendar.dart';
 import '../../core/design/prism.dart';
 import 'timetable_controller.dart';
 import 'timetable_models.dart';
+import 'timetable_settings_page.dart';
 
 /// 12 节次安工程周课表页（左右滑动切周、考试卡片叠显、多学期切换、加课/改课、ICS 日历导出与设置）。
 class TimetablePage extends StatefulWidget {
@@ -21,7 +20,6 @@ class TimetablePage extends StatefulWidget {
 }
 
 class _TimetablePageState extends State<TimetablePage> {
-  static const double _rowHeight = 58.0;
   static const double _axisWidth = 44.0;
   static const List<String> _dayHeaders = <String>[
     '一',
@@ -31,16 +29,6 @@ class _TimetablePageState extends State<TimetablePage> {
     '五',
     '六',
     '日',
-  ];
-  static const List<Color> _courseTints = <Color>[
-    Color(0xFF0082EF),
-    Color(0xFF0D9488),
-    Color(0xFFEA580C),
-    Color(0xFF7C3AED),
-    Color(0xFFDC2655),
-    Color(0xFF2563EB),
-    Color(0xFF059669),
-    Color(0xFFD97706),
   ];
 
   late int _selectedWeek;
@@ -80,30 +68,77 @@ class _TimetablePageState extends State<TimetablePage> {
   }
 
   Color _colorForCourse(String name) {
+    final List<Color> palette = widget.controller.settings.palette.colors;
     final int hash = name.codeUnits.fold<int>(0, (int a, int b) => a + b * 31);
-    return _courseTints[hash.abs() % _courseTints.length];
+    return palette[hash.abs() % palette.length];
   }
 
-  Future<void> _exportIcs() async {
-    try {
-      final String ics = widget.controller.buildIcsContent();
-      final Directory dir = await getApplicationCacheDirectory();
-      final File file = File(
-        '${dir.path}${Platform.pathSeparator}ahpu-next-timetable.ics',
-      );
-      await file.writeAsString(ics, flush: true);
-      await SharePlus.instance.share(
-        ShareParams(
-          files: <XFile>[XFile(file.path, mimeType: 'text/calendar')],
-          subject: 'AHPU Next 学期课表 (.ics)',
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('导出课表失败：$e')));
-    }
+  void _openSettingsPage() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => TimetableSettingsPage(controller: widget.controller),
+      ),
+    );
+  }
+
+  void _showPinnedEventsSheet(DateTime date, List<TimetablePinnedEvent> events) {
+    showPrismSheet<void>(
+      context: context,
+      title: '${date.month}月${date.day}日 · 二课活动日程',
+      builder: (BuildContext ctx) {
+        final PrismPalette p = PrismPalette.of(ctx);
+        return ListView.separated(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+          itemCount: events.length,
+          separatorBuilder: (_, _) => const SizedBox(height: 8),
+          itemBuilder: (_, int i) {
+            final TimetablePinnedEvent e = events[i];
+            return PrismCard(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      if (e.category.isNotEmpty) ...<Widget>[
+                        PrismStatusChip(
+                          label: e.category,
+                          backgroundColor: p.accentContainer,
+                          foregroundColor: p.onAccentContainer,
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      if (e.isLongTerm)
+                        PrismStatusChip(
+                          label: '长期活动',
+                          backgroundColor: p.surfaceBlock,
+                          foregroundColor: p.textSecondary,
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    e.title,
+                    style: PrismTypography.headline.copyWith(
+                      color: p.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${e.startTime}${e.endTime.isEmpty ? '' : ' ～ ${e.endTime}'}'
+                    '${e.location.isEmpty ? '' : '\n地点：${e.location}'}',
+                    style: PrismTypography.caption1.copyWith(
+                      color: p.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   void _showWeekPicker(AhpuSemesterCalendar sem, TimetableSnapshot? snap) {
@@ -189,70 +224,44 @@ class _TimetablePageState extends State<TimetablePage> {
     );
   }
 
-  void _showSettingsSheet() {
+  void _showDeleteScopeSheet(ScheduledClass sc) {
     showPrismSheet<void>(
       context: context,
-      title: '课表设置',
+      title: '删除「${sc.course.name}」',
       builder: (BuildContext ctx) {
-        return ListenableBuilder(
-          listenable: widget.controller,
-          builder: (BuildContext ctx, _) {
-            final PrismPalette p = PrismPalette.of(ctx);
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  PrismListGroup(
-                    children: <Widget>[
-                      PrismListTile(
-                        title: '显示周末列（周六 / 周日）',
-                        subtitle: '关闭后仅展示周一至周五，每列更宽敞',
-                        showChevron: false,
-                        trailing: Switch.adaptive(
-                          value: widget.controller.showWeekend,
-                          onChanged: (bool v) =>
-                              unawaited(widget.controller.setShowWeekend(v)),
-                        ),
-                      ),
-                      PrismListTile(
-                        title: '显示非本周课程（淡色提示）',
-                        subtitle: '方便提前预知单双周或下周课程',
-                        showChevron: false,
-                        trailing: Switch.adaptive(
-                          value: widget.controller.showNonCurrentWeek,
-                          onChanged: (bool v) => unawaited(
-                            widget.controller.setShowNonCurrentWeek(v),
-                          ),
-                        ),
-                      ),
-                      PrismListTile(
-                        title: '切换教务学期',
-                        subtitle:
-                            widget.controller.snapshot?.termCode ?? '同步后可选全部学期',
-                        leadingIcon: Icons.calendar_month_outlined,
-                        leadingTint: p.accent,
-                        onTap: () {
-                          Navigator.of(ctx).pop();
-                          _showTermPicker();
-                        },
-                      ),
-                      PrismListTile(
-                        title: '导出课表为 .ics 日历文件',
-                        subtitle: '可导入手机系统日历并开启课前提醒',
-                        leadingIcon: Icons.ios_share_rounded,
-                        leadingTint: p.accent,
-                        onTap: () {
-                          Navigator.of(ctx).pop();
-                          unawaited(_exportIcs());
-                        },
-                      ),
-                    ],
-                  ),
-                ],
+        final PrismPalette p = PrismPalette.of(ctx);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
+          child: PrismListGroup(
+            children: <Widget>[
+              PrismListTile(
+                title: '仅删除第 $_selectedWeek 周的这一节',
+                subtitle: '保留其他教学周与该课其余上课时间',
+                leadingIcon: Icons.event_busy_outlined,
+                leadingTint: p.warning,
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  unawaited(
+                    widget.controller.removeSlotInWeek(
+                      courseId: sc.course.id,
+                      targetSlot: sc.slot,
+                      week: _selectedWeek,
+                    ),
+                  );
+                },
               ),
-            );
-          },
+              PrismListTile(
+                title: '删除整门课程（全部周次）',
+                subtitle: '彻底移除该课程的所有上课时段（可在课表管理恢复教务课程）',
+                leadingIcon: Icons.delete_forever_outlined,
+                leadingTint: p.danger,
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  unawaited(widget.controller.removeCourse(sc.course.id));
+                },
+              ),
+            ],
+          ),
         );
       },
     );
@@ -332,7 +341,12 @@ class _TimetablePageState extends State<TimetablePage> {
                     child: OutlinedButton.icon(
                       onPressed: () {
                         Navigator.of(ctx).pop();
-                        _showCourseFormSheet(editing: c);
+                        final int slotIdx = c.slots.indexOf(s);
+                        _showCourseFormSheet(
+                          editing: c,
+                          editingSlot: s,
+                          editingSlotIndex: slotIdx >= 0 ? slotIdx : 0,
+                        );
                       },
                       icon: const Icon(Icons.edit_outlined, size: 18),
                       label: const Text('编辑课程'),
@@ -346,7 +360,7 @@ class _TimetablePageState extends State<TimetablePage> {
                       ),
                       onPressed: () {
                         Navigator.of(ctx).pop();
-                        unawaited(widget.controller.removeCourse(c.id));
+                        _showDeleteScopeSheet(sc);
                       },
                       icon: const Icon(Icons.delete_outline_rounded, size: 18),
                       label: const Text('删除课程'),
@@ -404,9 +418,14 @@ class _TimetablePageState extends State<TimetablePage> {
     );
   }
 
-  void _showCourseFormSheet({CourseItem? editing}) {
+  void _showCourseFormSheet({
+    CourseItem? editing,
+    CourseSlot? editingSlot,
+    int? editingSlotIndex,
+  }) {
     final CourseSlot? firstSlot =
-        editing != null && editing.slots.isNotEmpty ? editing.slots.first : null;
+        editingSlot ??
+        (editing != null && editing.slots.isNotEmpty ? editing.slots.first : null);
     final TextEditingController nameCtrl = TextEditingController(
       text: editing?.name ?? '',
     );
@@ -591,6 +610,14 @@ class _TimetablePageState extends State<TimetablePage> {
                               (weekParity == 2 && w.isEven))
                             w,
                       ];
+                      final CourseSlot nextSlot = CourseSlot(
+                        dayOfWeek: day,
+                        startNode: startNode,
+                        endNode: endNode,
+                        weeks: weeks,
+                        teacher: teacherCtrl.text.trim(),
+                        room: roomCtrl.text.trim(),
+                      );
                       final CourseItem next = CourseItem(
                         id:
                             editing?.id ??
@@ -599,22 +626,19 @@ class _TimetablePageState extends State<TimetablePage> {
                         code: editing?.code ?? '',
                         credit: editing?.credit,
                         isManual: editing?.isManual ?? true,
-                        slots: <CourseSlot>[
-                          CourseSlot(
-                            dayOfWeek: day,
-                            startNode: startNode,
-                            endNode: endNode,
-                            weeks: weeks,
-                            teacher: teacherCtrl.text.trim(),
-                            room: roomCtrl.text.trim(),
-                          ),
-                        ],
+                        slots: <CourseSlot>[nextSlot],
                       );
                       Navigator.of(ctx).pop();
                       if (editing == null) {
                         unawaited(widget.controller.addManualCourse(next));
                       } else {
-                        unawaited(widget.controller.updateCourse(next));
+                        unawaited(
+                          widget.controller.updateCourse(
+                            next,
+                            slotIndex: editingSlotIndex,
+                            updatedSlot: nextSlot,
+                          ),
+                        );
                       }
                     },
                     child: Text(editing == null ? '保存到课表' : '保存修改'),
@@ -714,6 +738,11 @@ class _TimetablePageState extends State<TimetablePage> {
         ),
         actions: <Widget>[
           IconButton(
+            tooltip: '切换学期',
+            onPressed: _showTermPicker,
+            icon: const Icon(Icons.swap_horiz_rounded),
+          ),
+          IconButton(
             tooltip: '手动加课',
             onPressed: () => _showCourseFormSheet(),
             icon: const Icon(Icons.add_rounded),
@@ -727,7 +756,7 @@ class _TimetablePageState extends State<TimetablePage> {
           ),
           IconButton(
             tooltip: '课表设置',
-            onPressed: _showSettingsSheet,
+            onPressed: _openSettingsPage,
             icon: const Icon(Icons.settings_outlined),
           ),
         ],
@@ -763,6 +792,13 @@ class _TimetablePageState extends State<TimetablePage> {
                             ),
                           ),
                         ),
+                        if (widget.controller.error!.contains('验证码') ||
+                            widget.controller.error!.contains('网页'))
+                          TextButton(
+                            onPressed: () =>
+                                context.push('/settings/portal?web=1'),
+                            child: const Text('网页补签'),
+                          ),
                         TextButton(
                           onPressed: () => widget.controller.sync(),
                           child: const Text('重试'),
@@ -807,11 +843,17 @@ class _TimetablePageState extends State<TimetablePage> {
     required DateTime now,
   }) {
     final List<DateTime> weekDates = sem.datesOfWeek(weekNum);
-    final bool showNonCur = widget.controller.showNonCurrentWeek;
+    final TimetableSettings cfg = widget.controller.settings;
+    final bool showNonCur = cfg.showNonCurrentWeek;
+    final double rowHeight = cfg.cellHeight;
+    final double fontScale = cfg.fontScaleFactor;
+    final double opacity = cfg.cellOpacity;
+    final List<TimetablePinnedEvent> pinnedEvents =
+        widget.controller.pinnedSecondClassEvents;
 
     return Column(
       children: <Widget>[
-        // 星期与日期表头
+        // 星期与日期表头（支持整天调课角标 + 二课日程表头圆点）
         Container(
           padding: const EdgeInsets.symmetric(vertical: 8),
           decoration: BoxDecoration(
@@ -840,35 +882,65 @@ class _TimetablePageState extends State<TimetablePage> {
                           dt.year == now.year &&
                           dt.month == now.month &&
                           dt.day == now.day;
-                      return Container(
-                        padding: const EdgeInsets.symmetric(vertical: 2),
-                        decoration: isToday
-                            ? BoxDecoration(
-                                color: p.accentContainer,
-                                borderRadius: BorderRadius.circular(10),
-                              )
+                      final String? swapHint =
+                          widget.controller.swapHintForDate(dt);
+                      final List<TimetablePinnedEvent> dayPins = pinnedEvents
+                          .where((TimetablePinnedEvent e) => e.coversDate(dt))
+                          .toList(growable: false);
+                      return GestureDetector(
+                        onTap: dayPins.isNotEmpty
+                            ? () => _showPinnedEventsSheet(dt, dayPins)
                             : null,
-                        child: Column(
-                          children: <Widget>[
-                            Text(
-                              _dayHeaders[d],
-                              style: PrismTypography.caption1.copyWith(
-                                color: isToday
-                                    ? p.onAccentContainer
-                                    : p.textPrimary,
-                                fontWeight:
-                                    isToday ? FontWeight.w700 : FontWeight.w500,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          decoration: isToday
+                              ? BoxDecoration(
+                                  color: p.accentContainer,
+                                  borderRadius: BorderRadius.circular(10),
+                                )
+                              : null,
+                          child: Column(
+                            children: <Widget>[
+                              Text(
+                                _dayHeaders[d],
+                                style: PrismTypography.caption1.copyWith(
+                                  color: isToday
+                                      ? p.onAccentContainer
+                                      : p.textPrimary,
+                                  fontWeight: isToday
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                ),
                               ),
-                            ),
-                            Text(
-                              '${dt.day}',
-                              style: PrismTypography.caption2.copyWith(
-                                color: isToday
-                                    ? p.onAccentContainer
-                                    : p.textTertiary,
+                              Text(
+                                '${dt.day}',
+                                style: PrismTypography.caption2.copyWith(
+                                  color: isToday
+                                      ? p.onAccentContainer
+                                      : p.textTertiary,
+                                ),
                               ),
-                            ),
-                          ],
+                              if (swapHint != null)
+                                Text(
+                                  '调',
+                                  style: TextStyle(
+                                    fontSize: 8.5,
+                                    color: p.warning,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                )
+                              else if (dayPins.isNotEmpty)
+                                Container(
+                                  margin: const EdgeInsets.only(top: 2),
+                                  width: 5,
+                                  height: 5,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFEA580C),
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
                       );
                     },
@@ -885,7 +957,7 @@ class _TimetablePageState extends State<TimetablePage> {
               builder: (BuildContext context, BoxConstraints constraints) {
                 final double colWidth =
                     (constraints.maxWidth - _axisWidth) / dayCount;
-                final double totalHeight = _rowHeight * 12;
+                final double totalHeight = rowHeight * 12;
 
                 final List<Widget> cells = <Widget>[];
                 if (snap != null) {
@@ -896,8 +968,8 @@ class _TimetablePageState extends State<TimetablePage> {
                         if (s.dayOfWeek > dayCount || s.occursInWeek(weekNum)) {
                           continue;
                         }
-                        final double top = (s.startNode - 1) * _rowHeight + 2;
-                        final double height = s.span * _rowHeight - 4;
+                        final double top = (s.startNode - 1) * rowHeight + 2;
+                        final double height = s.span * rowHeight - 4;
                         final double left =
                             _axisWidth + (s.dayOfWeek - 1) * colWidth + 2;
                         cells.add(
@@ -925,7 +997,7 @@ class _TimetablePageState extends State<TimetablePage> {
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     color: p.textTertiary,
-                                    fontSize: 9.5,
+                                    fontSize: 9.5 * fontScale,
                                     height: 1.2,
                                   ),
                                 ),
@@ -937,17 +1009,18 @@ class _TimetablePageState extends State<TimetablePage> {
                     }
                   }
 
-                  // 本周正常排课卡片
+                  // 本周正常排课卡片（自动应用整天调课映射）
                   for (int d = 1; d <= dayCount; d++) {
-                    final List<ScheduledClass> classes = snap.classesOn(
-                      week: weekNum,
-                      dayOfWeek: d,
-                    );
+                    final DateTime dt = weekDates[d - 1];
+                    final List<ScheduledClass> classes =
+                        widget.controller.daySwaps.isEmpty
+                        ? snap.classesOn(week: weekNum, dayOfWeek: d)
+                        : widget.controller.classesForDate(dt);
                     for (final ScheduledClass sc in classes) {
                       final Color tint = _colorForCourse(sc.course.name);
                       final double top =
-                          (sc.slot.startNode - 1) * _rowHeight + 2;
-                      final double height = sc.slot.span * _rowHeight - 4;
+                          (sc.slot.startNode - 1) * rowHeight + 2;
+                      final double height = sc.slot.span * rowHeight - 4;
                       final double left = _axisWidth + (d - 1) * colWidth + 2;
                       cells.add(
                         Positioned(
@@ -962,13 +1035,13 @@ class _TimetablePageState extends State<TimetablePage> {
                               padding: const EdgeInsets.all(4.5),
                               decoration: ShapeDecoration(
                                 color: tint.withValues(
-                                  alpha: p.isDark ? 0.28 : 0.14,
+                                  alpha: (p.isDark ? 0.30 : 0.16) * opacity,
                                 ),
                                 shape: PrismShape.rounded(
                                   PrismRadius.xs,
                                   side: BorderSide(
                                     color: tint.withValues(
-                                      alpha: p.isDark ? 0.50 : 0.35,
+                                      alpha: (p.isDark ? 0.52 : 0.38) * opacity,
                                     ),
                                   ),
                                 ),
@@ -982,7 +1055,7 @@ class _TimetablePageState extends State<TimetablePage> {
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       color: p.isDark ? Colors.white : tint,
-                                      fontSize: 10.5,
+                                      fontSize: 10.5 * fontScale,
                                       fontWeight: FontWeight.w700,
                                       height: 1.18,
                                     ),
@@ -999,7 +1072,7 @@ class _TimetablePageState extends State<TimetablePage> {
                                                 alpha: 0.85,
                                               )
                                             : tint.withValues(alpha: 0.90),
-                                        fontSize: 9.5,
+                                        fontSize: 9.5 * fontScale,
                                         height: 1.15,
                                       ),
                                     ),
@@ -1017,7 +1090,7 @@ class _TimetablePageState extends State<TimetablePage> {
                                                 alpha: 0.68,
                                               )
                                             : tint.withValues(alpha: 0.72),
-                                        fontSize: 9,
+                                        fontSize: 9 * fontScale,
                                       ),
                                     ),
                                   ],
@@ -1042,8 +1115,8 @@ class _TimetablePageState extends State<TimetablePage> {
                       final span = _examNodeSpan(exam.timeRange);
                       final int count = (span.endNode - span.startNode + 1)
                           .clamp(2, 4);
-                      final double top = (span.startNode - 1) * _rowHeight + 2;
-                      final double height = count * _rowHeight - 4;
+                      final double top = (span.startNode - 1) * rowHeight + 2;
+                      final double height = count * rowHeight - 4;
                       final double left = _axisWidth + d * colWidth + 2;
                       cells.add(
                         Positioned(
@@ -1069,9 +1142,9 @@ class _TimetablePageState extends State<TimetablePage> {
                                     exam.courseName,
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       color: Colors.white,
-                                      fontSize: 10.5,
+                                      fontSize: 10.5 * fontScale,
                                       fontWeight: FontWeight.w700,
                                       height: 1.15,
                                     ),
@@ -1085,7 +1158,7 @@ class _TimetablePageState extends State<TimetablePage> {
                                       color: Colors.white.withValues(
                                         alpha: 0.9,
                                       ),
-                                      fontSize: 9,
+                                      fontSize: 9 * fontScale,
                                     ),
                                   ),
                                   const Spacer(),
@@ -1127,10 +1200,10 @@ class _TimetablePageState extends State<TimetablePage> {
                     children: <Widget>[
                       for (int r = 0; r < 12; r++)
                         Positioned(
-                          top: r * _rowHeight,
+                          top: r * rowHeight,
                           left: 0,
                           right: 0,
-                          height: _rowHeight,
+                          height: rowHeight,
                           child: Container(
                             decoration: BoxDecoration(
                               border: Border(
@@ -1154,24 +1227,26 @@ class _TimetablePageState extends State<TimetablePage> {
                                               fontWeight: FontWeight.w600,
                                             ),
                                       ),
-                                      Text(
-                                        AhpuCalendar.standardPeriods[r].start,
-                                        style: TextStyle(
-                                          fontSize: 8.5,
-                                          color: p.textTertiary,
+                                      if (cfg.showPeriodTime) ...<Widget>[
+                                        Text(
+                                          AhpuCalendar.standardPeriods[r].start,
+                                          style: TextStyle(
+                                            fontSize: 8.5,
+                                            color: p.textTertiary,
+                                          ),
                                         ),
-                                      ),
-                                      Text(
-                                        AhpuCalendar.standardPeriods[r].end,
-                                        style: TextStyle(
-                                          fontSize: 8.5,
-                                          color: p.textTertiary,
+                                        Text(
+                                          AhpuCalendar.standardPeriods[r].end,
+                                          style: TextStyle(
+                                            fontSize: 8.5,
+                                            color: p.textTertiary,
+                                          ),
                                         ),
-                                      ),
+                                      ],
                                     ],
                                   ),
                                 ),
-                                Expanded(child: const SizedBox.shrink()),
+                                const Expanded(child: SizedBox.shrink()),
                               ],
                             ),
                           ),

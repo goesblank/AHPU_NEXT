@@ -38,18 +38,25 @@ class CasFormParams {
   final String rmShown;
 }
 
-/// 统一身份认证本地凭据模型。
+/// 统一身份认证本地凭据模型（支持账密模式与纯网页会话补签模式）。
 @immutable
 class PortalCredential {
   const PortalCredential({
     required this.studentId,
     required this.password,
     this.displayName,
+    this.isWebSession = false,
   });
 
   final String studentId;
   final String password;
   final String? displayName;
+
+  /// 是否为仅通过官方网页登录同步会话的纯网页模式（不含本地明文密码）。
+  final bool isWebSession;
+
+  /// 是否具备可用的本地账密凭据（用于自动重登与导出通行密钥）。
+  bool get hasPassword => !isWebSession && password.isNotEmpty;
 
   /// 脱敏展示学号（例如 `2025****0001`）。
   String get maskedStudentId {
@@ -121,11 +128,13 @@ class AhpuAuthEngine {
         final String sid = '${decoded['sid'] ?? ''}'.trim();
         final String pwd = '${decoded['pwd'] ?? ''}';
         final String? name = decoded['name']?.toString().trim();
-        if (sid.isNotEmpty && pwd.isNotEmpty) {
+        final bool isWeb = decoded['webSession'] == true || pwd.isEmpty;
+        if (sid.isNotEmpty && (pwd.isNotEmpty || isWeb)) {
           credential.value = PortalCredential(
             studentId: sid,
             password: pwd,
             displayName: (name == null || name.isEmpty) ? null : name,
+            isWebSession: isWeb,
           );
           status.value = AuthStatus.bound;
           return;
@@ -172,7 +181,8 @@ class AhpuAuthEngine {
         jsonEncode(<String, Object?>{
           'sid': next.studentId,
           'pwd': next.password,
-          if (next.displayName != null) 'name': next.displayName,
+          'webSession': next.isWebSession,
+          'name': ?next.displayName,
         }),
       );
       status.value = AuthStatus.bound;
@@ -189,11 +199,191 @@ class AhpuAuthEngine {
     }
   }
 
+  /// 从官方统一身份认证 WebView 登录结果同步会话 Cookie（含 HttpOnly `CASTGC` 与 WebVPN 票据），
+  /// 同时支持「纯网页认证」和「验证码风控网页补签」。
+  Future<({int cookieCount, String studentId})> bindWebSessionFromWebView({
+    String? studentIdHint,
+    String? passwordHint,
+  }) async {
+    final List<({Uri uri, Map<String, String> pathOverrides})> sources =
+        <({Uri uri, Map<String, String> pathOverrides})>[
+          (
+            uri: Uri.parse('$_authBase$_loginPath'),
+            pathOverrides: const <String, String>{'CASTGC': '/authserver'},
+          ),
+          (
+            uri: Uri.parse('$_authBase/'),
+            pathOverrides: const <String, String>{'CASTGC': '/authserver'},
+          ),
+          (
+            uri: Uri.parse('https://${CampusHosts.webvpn}/'),
+            pathOverrides: const <String, String>{
+              'access_token': '/',
+              'GUESTSESSIONID': '/',
+              'entoken': '/',
+            },
+          ),
+          (
+            uri: Uri.parse('https://${CampusHosts.webvpn}:10443/'),
+            pathOverrides: const <String, String>{
+              'access_token': '/',
+              'GUESTSESSIONID': '/',
+              'entoken': '/',
+            },
+          ),
+        ];
+
+    bool hasCastgc = false;
+    bool hasWebVpn = false;
+    int syncedCount = 0;
+
+    for (final src in sources) {
+      final String raw = await NativeBridge.instance.getWebViewCookies(
+        src.uri.toString(),
+      );
+      if (raw.trim().isEmpty) continue;
+      final List<Cookie> parsed = parseRawCookieHeader(raw);
+      if (parsed.isEmpty) continue;
+      for (final Cookie c in parsed) {
+        final String upper = c.name.toUpperCase();
+        if (upper == 'CASTGC' && c.value.trim().isNotEmpty) {
+          hasCastgc = true;
+        }
+        if ((upper == 'ACCESS_TOKEN' ||
+                upper == 'GUESTSESSIONID' ||
+                upper == 'ENTOKEN') &&
+            c.value.trim().isNotEmpty) {
+          hasWebVpn = true;
+        }
+        for (final MapEntry<String, String> ov in src.pathOverrides.entries) {
+          if (ov.key.toLowerCase() == c.name.toLowerCase()) {
+            c.path = ov.value;
+          }
+        }
+      }
+      await pool.cookieJar.saveFromResponse(src.uri, parsed);
+      syncedCount += parsed.length;
+    }
+
+    if (!hasCastgc && !hasWebVpn) {
+      throw const CampusAuthError(
+        '尚未检测到统一身份认证登录会话，请先在下方官方网页完成登录',
+        code: 'web_session_missing',
+        stage: 'web_auth.sync',
+      );
+    }
+
+    // 清理旧子系统会话标记，确保后续请求全部使用刚补签的新鲜票根
+    _serviceSessions.clear();
+
+    // 尝试预热 WebVPN 并从教务学籍页自动提取学号，减少手动输入
+    String resolvedSid = (studentIdHint ?? '').trim();
+    if (resolvedSid.isEmpty && credential.value != null) {
+      resolvedSid = credential.value!.studentId;
+    }
+    try {
+      if (await pool.detector.shouldUseWebVpn()) {
+        await _ensureWebVpnReady().timeout(const Duration(seconds: 10));
+      }
+      if (resolvedSid.isEmpty) {
+        resolvedSid = await _tryFetchStudentIdFromJwxt() ?? '';
+      }
+    } catch (_) {
+      // 预热失败不阻断网页同步成功
+    }
+
+    final PortalCredential? prev = credential.value;
+    final String pwdHint = passwordHint ?? '';
+    final PortalCredential next;
+    if (resolvedSid.isNotEmpty && pwdHint.isNotEmpty) {
+      next = PortalCredential(
+        studentId: resolvedSid,
+        password: pwdHint,
+        displayName: prev?.displayName,
+        isWebSession: false,
+      );
+    } else if (prev != null && prev.hasPassword) {
+      // 已有账密凭据时执行网页补签：保留原账密以便后续自动免密续期
+      next = prev;
+    } else {
+      next = PortalCredential(
+        studentId: resolvedSid.isNotEmpty ? resolvedSid : '网页认证用户',
+        password: '',
+        displayName: prev?.displayName,
+        isWebSession: true,
+      );
+    }
+
+    credential.value = next;
+    status.value = AuthStatus.bound;
+    await vault.write(
+      _credKey,
+      jsonEncode(<String, Object?>{
+        'sid': next.studentId,
+        'pwd': next.password,
+        'webSession': next.isWebSession,
+        if (next.displayName != null) 'name': next.displayName,
+      }),
+    );
+    _log.info(
+      'auth.web_session_synced',
+      fields: <String, Object?>{
+        'cookieCount': syncedCount,
+        'hasCastgc': hasCastgc,
+        'hasWebVpn': hasWebVpn,
+        'isWebSession': next.isWebSession,
+      },
+    );
+    return (cookieCount: syncedCount, studentId: next.studentId);
+  }
+
+  /// 解析系统 WebView 返回的分号分隔原始 `Cookie` 串。
+  static List<Cookie> parseRawCookieHeader(String raw) {
+    final List<Cookie> out = <Cookie>[];
+    for (final String part in raw.split(';')) {
+      final String trimmed = part.trim();
+      if (trimmed.isEmpty) continue;
+      final int eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+      final String name = trimmed.substring(0, eq).trim();
+      final String value = trimmed.substring(eq + 1).trim();
+      if (name.isEmpty) continue;
+      try {
+        out.add(Cookie(name, value));
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  Future<String?> _tryFetchStudentIdFromJwxt() async {
+    try {
+      final Response<dynamic> res = await execute(
+        const JwxtContract(moduleId: 'web_auth_probe'),
+        () => RequestOptions(
+          path: 'http://${CampusHosts.jwxt}/ahpu/stdDetail.action',
+          method: 'GET',
+        ),
+      ).timeout(const Duration(seconds: 8));
+      final String html = '${res.data ?? ''}';
+      final RegExpMatch? m = RegExp(
+        r'学号[^0-9]{0,40}(\d{8,14})',
+      ).firstMatch(html);
+      return m?.group(1);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// 导出加密通行密钥（`ahpukey1:...`）。
   String exportPasskey() {
     final PortalCredential? cred = credential.value;
     if (cred == null) {
       throw const CampusCredentialError('尚未绑定统一门户，无法导出通行密钥');
+    }
+    if (!cred.hasPassword) {
+      throw const CampusCredentialError(
+        '当前为纯网页会话登录，暂不支持导出通行密钥，请改用学号密码绑定或在新设备使用网页认证',
+      );
     }
     return AhpuPasskeyVault.encode(
       studentId: cred.studentId,
@@ -251,7 +441,7 @@ class AhpuAuthEngine {
             (Cookie c) =>
                 c.name.toUpperCase() == 'CASTGC' && c.value.trim().isNotEmpty,
           );
-          if (!hasTgc) {
+          if (!hasTgc && cred.hasPassword) {
             await _casAcquireLanding(CampusServiceUrl.ehall, cred);
           }
         }
@@ -268,11 +458,13 @@ class AhpuAuthEngine {
       final WebViewCookieManager manager = WebViewCookieManager();
       final Set<Uri> targets = <Uri>{
         Uri.parse('$_authBase$_loginPath'),
+        Uri.parse('$_authBase/'),
         Uri.parse('https://${CampusHosts.webvpn}/'),
         Uri.parse('https://${CampusHosts.webvpn}:10443/'),
         Uri.parse('http://${CampusHosts.jwxt}/ahpu/'),
         Uri.parse('http://${CampusHosts.secondClass}/'),
         Uri.parse('http://${CampusHosts.wxsmart}/'),
+        Uri.parse('http://${CampusHosts.wxsmart}/microcampus/'),
         ...extraUris,
       };
       for (final Uri u in extraUris) {
@@ -546,6 +738,16 @@ class AhpuAuthEngine {
         return openLanded;
       }
 
+      // 需要密码表单登录时：纯网页会话模式无法自动填密，直接引导网页补签
+      if (!cred.hasPassword) {
+        status.value = AuthStatus.credentialError;
+        throw const CampusCredentialError(
+          '网页认证会话已过期，请前往「统一身份认证 → 网页认证」重新补签',
+          code: 'web_session_expired',
+          stage: 'cas.opening',
+        );
+      }
+
       // 需要密码表单登录时加单飞锁，避免并发提交多个 CAS 表单触发验证码风控
       if (_casWarmInflight != null) {
         await _casWarmInflight;
@@ -555,22 +757,51 @@ class AhpuAuthEngine {
       final Completer<void> gate = Completer<void>();
       _casWarmInflight = gate.future;
       try {
-        final String html = '${openRes.data}';
+        // 关键修复：若此前 CookieJar 残留失效 CASTGC / 冲突 SESSION，清理 authserver
+        // 域 Cookie 后重新拉取干净表单再提交，彻底避免双 SESSION 触发 401 打爆验证码风控。
+        Response<dynamic> formRes = openRes;
+        final List<Cookie> staleCasCookies = await pool.cookieJar
+            .loadForRequest(Uri.parse(loginUrl));
+        final bool hadStaleTgc = staleCasCookies.any(
+          (Cookie c) => c.name.toUpperCase() == 'CASTGC',
+        );
+        if (hadStaleTgc) {
+          await pool.clearHostCookies(CampusHosts.authserver);
+          final (Response<dynamic> freshRes, Uri freshLanded) =
+              await _followAuthOnlyRedirects(
+                await pool.sendCampus(
+                  RequestOptions(
+                    path: loginUrl,
+                    method: 'GET',
+                    headers: const <String, dynamic>{
+                      'Accept': 'text/html,application/xhtml+xml',
+                    },
+                  ),
+                  followRedirects: false,
+                ),
+              );
+          if (!freshLanded.path.contains(_loginPath)) {
+            return freshLanded;
+          }
+          formRes = freshRes;
+        }
+
+        final String html = '${formRes.data}';
         if (isUnauthorizedServiceHtml(html)) {
           throw CampusAuthError(
             '该校内服务暂未授权当前统一身份认证回调',
             code: 'cas_service_unauthorized',
             stage: 'cas.opening',
-            statusCode: openRes.statusCode,
+            statusCode: formRes.statusCode,
           );
         }
         final CasFormParams? formParams = parseCasLoginForm(html);
-        if (openRes.statusCode != 200 || formParams == null) {
+        if (formRes.statusCode != 200 || formParams == null) {
           throw CampusAuthError(
             '统一身份认证页面异常或正在维护，请稍后重试',
             code: 'cas_form_missing',
             stage: 'cas.opening',
-            statusCode: openRes.statusCode,
+            statusCode: formRes.statusCode,
           );
         }
 

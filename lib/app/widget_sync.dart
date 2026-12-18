@@ -72,6 +72,7 @@ Map<String, dynamic> buildWidgetSyncPayload({
     }
   }
 
+  final TimetableSettings ttCfg = timetable.settings;
   return <String, dynamic>{
     'generatedAt': clock.toIso8601String(),
     'termCode': snap?.termCode ?? sem.termCode,
@@ -80,6 +81,13 @@ Map<String, dynamic> buildWidgetSyncPayload({
     'todayTitle': '今天 · ${_weekdayLabel(today.weekday)}',
     'tomorrowTitle': '明天 · ${_weekdayLabel(tomorrow.weekday)}',
     'accentArgb': themeConfig.seedPreset.seedColor.toARGB32(),
+    'prefs': <String, dynamic>{
+      'dualColumn': ttCfg.widgetDualColumn,
+      'showTeacher': ttCfg.widgetShowTeacher,
+      'showRoom': ttCfg.widgetShowRoom,
+      'showNodes': ttCfg.widgetShowNodes,
+      'showRemaining': ttCfg.widgetShowRemaining,
+    },
     'weather': <String, dynamic>{
       'enabled': weather.enabled && weatherSnap != null,
       'tempText': weatherSnap == null

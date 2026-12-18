@@ -99,8 +99,10 @@ GoRouter buildAppRouter({
       ),
       GoRoute(
         path: '/settings/portal',
-        builder: (BuildContext context, GoRouterState state) =>
-            PortalBindPage(authEngine: authEngine),
+        builder: (BuildContext context, GoRouterState state) => PortalBindPage(
+          authEngine: authEngine,
+          initialWebTab: state.uri.queryParameters['web'] == '1',
+        ),
       ),
       GoRoute(
         path: '/settings/appearance',

@@ -351,13 +351,28 @@ class HomeTab extends StatelessWidget {
                       weatherController,
                     ]),
                     builder: (BuildContext context, _) {
+                      final TimetableSettings ttSettings =
+                          timetableController.settings;
                       final List<ScheduledClass> todayClasses =
                           timetableController.classesForDate(now);
+                      final List<ScheduledClass> todayRemaining =
+                          timetableController.remainingClassesForDate(now);
                       final DateTime tomorrow = now.add(
                         const Duration(days: 1),
                       );
                       final List<ScheduledClass> tomorrowClasses =
                           timetableController.classesForDate(tomorrow);
+                      final bool showingTomorrow =
+                          ttSettings.showTomorrowOnHome &&
+                          todayRemaining.isEmpty &&
+                          tomorrowClasses.isNotEmpty;
+                      final List<ScheduledClass> displayClasses =
+                          showingTomorrow
+                          ? tomorrowClasses
+                          : (todayRemaining.isNotEmpty
+                                ? todayRemaining
+                                : todayClasses);
+                      final int maxHomeItems = ttSettings.homeMaxItems;
                       final CampusWeatherSnapshot? weatherSnap =
                           weatherController.enabled
                           ? weatherController.current
@@ -397,7 +412,7 @@ class HomeTab extends StatelessWidget {
                                         CrossAxisAlignment.start,
                                     children: <Widget>[
                                       Text(
-                                        '今日课表',
+                                        showingTomorrow ? '明日课表' : '今日课表',
                                         style: PrismTypography.headline
                                             .copyWith(color: p.textPrimary),
                                       ),
@@ -445,7 +460,7 @@ class HomeTab extends StatelessWidget {
                                   ],
                                 ),
                               )
-                            else if (todayClasses.isEmpty)
+                            else if (displayClasses.isEmpty)
                               PrismBlock(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -473,14 +488,21 @@ class HomeTab extends StatelessWidget {
                               PrismBlock(
                                 child: Column(
                                   children: <Widget>[
-                                    for (int i = 0; i < todayClasses.length && i < 3; i++) ...<Widget>[
+                                    for (
+                                      int i = 0;
+                                      i < displayClasses.length &&
+                                          i < maxHomeItems;
+                                      i++
+                                    ) ...<Widget>[
                                       Row(
                                         children: <Widget>[
                                           Container(
                                             width: 4,
                                             height: 28,
                                             decoration: BoxDecoration(
-                                              color: p.accent,
+                                              color: showingTomorrow
+                                                  ? p.info
+                                                  : p.accent,
                                               borderRadius:
                                                   BorderRadius.circular(2),
                                             ),
@@ -492,7 +514,7 @@ class HomeTab extends StatelessWidget {
                                                   CrossAxisAlignment.start,
                                               children: <Widget>[
                                                 Text(
-                                                  todayClasses[i].course.name,
+                                                  displayClasses[i].course.name,
                                                   maxLines: 1,
                                                   overflow:
                                                       TextOverflow.ellipsis,
@@ -503,9 +525,9 @@ class HomeTab extends StatelessWidget {
                                                       ),
                                                 ),
                                                 Text(
-                                                  '第${todayClasses[i].slot.startNode}-${todayClasses[i].slot.endNode}节'
-                                                  '${todayClasses[i].slot.room.isEmpty ? '' : ' · ${todayClasses[i].slot.room}'}'
-                                                  '${todayClasses[i].slot.teacher.isEmpty ? '' : ' · ${todayClasses[i].slot.teacher}'}',
+                                                  '第${displayClasses[i].slot.startNode}-${displayClasses[i].slot.endNode}节'
+                                                  '${displayClasses[i].slot.room.isEmpty ? '' : ' · ${displayClasses[i].slot.room}'}'
+                                                  '${displayClasses[i].slot.teacher.isEmpty ? '' : ' · ${displayClasses[i].slot.teacher}'}',
                                                   maxLines: 1,
                                                   overflow:
                                                       TextOverflow.ellipsis,
@@ -520,7 +542,8 @@ class HomeTab extends StatelessWidget {
                                           ),
                                         ],
                                       ),
-                                      if (i < todayClasses.length - 1 && i < 2)
+                                      if (i < displayClasses.length - 1 &&
+                                          i < maxHomeItems - 1)
                                         Divider(height: 12, color: p.divider),
                                     ],
                                   ],

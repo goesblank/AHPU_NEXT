@@ -21,7 +21,9 @@ class _BulletinPageState extends State<BulletinPage> {
   void initState() {
     super.initState();
     if (widget.controller.items.isEmpty) {
-      widget.controller.refresh();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.controller.refresh();
+      });
     }
   }
 

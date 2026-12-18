@@ -504,6 +504,22 @@ class HttpPool {
   /// 清空全部持久化与内存 Cookie。
   Future<void> clearAllCookies() => cookieJar.deleteAll();
 
+  /// 精准清理指定主机在 CookieJar 中残留的失效会话（不误伤其他子系统）。
+  Future<void> clearHostCookies(String host) async {
+    final String h = host.trim();
+    if (h.isEmpty) return;
+    for (final Uri uri in <Uri>[
+      Uri.https(h, '/'),
+      Uri.https(h, '/authserver/'),
+      Uri.https(h, '/authserver/login'),
+      Uri.http(h, '/'),
+    ]) {
+      try {
+        await cookieJar.delete(uri, true);
+      } catch (_) {}
+    }
+  }
+
   Dio _createCampusDio({HttpClientAdapter? adapter}) {
     final Dio dio = Dio(
       BaseOptions(

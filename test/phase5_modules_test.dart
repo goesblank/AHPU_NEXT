@@ -1,7 +1,15 @@
+import 'package:ahpu_next/core/auth/ahpu_auth_engine.dart';
+import 'package:ahpu_next/core/config/campus_config.dart';
+import 'package:ahpu_next/core/net/webvpn_codec.dart';
+import 'package:ahpu_next/core/storage/hot_cache.dart';
+import 'package:ahpu_next/core/storage/secure_vault.dart';
 import 'package:ahpu_next/features/bulletin/bulletin_controller.dart';
 import 'package:ahpu_next/features/campus_map/campus_map_data.dart';
 import 'package:ahpu_next/features/library/library_controller.dart';
 import 'package:ahpu_next/features/second_class/second_class_models.dart';
+import 'package:ahpu_next/features/services/campus_webview_page.dart';
+import 'package:ahpu_next/features/timetable/timetable_controller.dart';
+import 'package:ahpu_next/features/timetable/timetable_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -102,20 +110,31 @@ void main() {
           'acid': 'ACT_1001',
           'name': '强化宿舍安全团日活动',
           'body': '安全用电科普',
+          'YJCG': '提升宿舍消防意识',
           'startdatetime': '2026-12-21 18:30:00',
+          'enddatetime': '2026-12-21 20:00:00',
           'location': '5j102',
           'ekey': '正 德',
-          'hdxs': 4,
+          'XFXS': '4',
           'bmcount': 22,
           'hdjbmc': '班级',
           'zzmc': '车辆264',
           'acstatus': 5,
+          'credit': <Map<String, dynamic>>[
+            <String, dynamic>{'NAME': '参与8小时', 'XS': 8, 'FZXS': 0},
+            <String, dynamic>{'NAME': '参与2小时', 'XS': 2, 'FZXS': 1},
+          ],
         },
       );
       expect(act.id, 'ACT_1001');
       expect(act.title, '强化宿舍安全团日活动');
       expect(act.category, FiveEduCategory.de);
       expect(act.hoursText, '4');
+      expect(act.expectedOutcome, '提升宿舍消防意识');
+      expect(act.creditTiers, hasLength(2));
+      expect(act.creditTiers.first.name, '参与8小时');
+      expect(act.creditTiers.first.baseHours, 8);
+      expect(act.creditSummaryBadge, '2 档认定 · 最高 8 学时');
       expect(act.enrolledCount, 22);
       expect(act.statusText, '报名中');
 
@@ -162,6 +181,134 @@ void main() {
       final String url = act.officialWebDetailUri.toString();
       expect(url, contains('/yb/#/page_hd/detail/detail?info='));
       expect(url, contains('ACT_9981'));
+    });
+  });
+
+  group('WebView SSO normalization & back-stack tracker', () {
+    test('unwraps WebVPN-proxied CAS authserver login back to direct HTTPS', () {
+      final Uri casLogin = Uri.parse(
+        'https://${CampusHosts.authserver}/authserver/login?service=http://yd.xjwxt.example/cas',
+      );
+      final Uri proxied = WebVpnCodec.instance.rewriteUri(casLogin);
+      final String? normalized = CampusWebViewPage.normalizeNavigationUrl(
+        proxied.toString(),
+        useWebVpn: true,
+      );
+      expect(normalized, isNotNull);
+      expect(Uri.parse(normalized!).host, CampusHosts.authserver);
+      expect(Uri.parse(normalized).scheme, 'https');
+      expect(Uri.parse(normalized).path, '/authserver/login');
+    });
+
+    test('rewrites bare off-campus internal hosts back to WebVPN :10443', () {
+      final String raw = 'http://${CampusHosts.jwxt}/ahpu/homeExt.action';
+      final String? rewritten = CampusWebViewPage.normalizeNavigationUrl(
+        raw,
+        useWebVpn: true,
+      );
+      expect(rewritten, isNotNull);
+      expect(WebVpnCodec.instance.isWebVpnUri(Uri.parse(rewritten!)), isTrue);
+    });
+
+    test('absorbs entry redirect and breaks goBack bounce loops', () {
+      final WebViewBackStackTracker tracker = WebViewBackStackTracker();
+      final DateTime t0 = DateTime(2026, 12, 18, 10, 0, 0);
+      tracker.resetForEntry('https://seat.local/index');
+      tracker.onPageFinished('https://seat.local/index', at: t0);
+      tracker.onNavigated(
+        'https://seat.local/notice',
+        at: t0.add(const Duration(milliseconds: 300)),
+      );
+      // 入口自动跳转不应形成虚假可回退层
+      expect(tracker.canGoBack, isFalse);
+
+      tracker.onPageFinished(
+        'https://seat.local/notice',
+        at: t0.add(const Duration(seconds: 1)),
+      );
+      tracker.onNavigated(
+        'https://seat.local/floor',
+        at: t0.add(const Duration(seconds: 5)),
+      );
+      expect(tracker.canGoBack, isTrue);
+
+      // 模拟两次极速返回反弹
+      expect(
+        tracker.recordBackAttempt(at: t0.add(const Duration(seconds: 6))),
+        isFalse,
+      );
+      expect(
+        tracker.recordBackAttempt(at: t0.add(const Duration(seconds: 7))),
+        isTrue,
+      );
+      expect(tracker.canGoBack, isFalse);
+    });
+  });
+
+  group('Timetable day-swap, single-week delete & settings', () {
+    test('applies day swap and single-week removal accurately', () async {
+      final HotCache cache = HotCache.inMemory();
+      final AhpuAuthEngine auth = AhpuAuthEngine(vault: SecureVault.inMemory());
+      final TimetableController ctrl = TimetableController(
+        auth: auth,
+        cache: cache,
+      );
+      await ctrl.addManualCourse(
+        const CourseItem(
+          id: 'c_swap',
+          name: '自动控制原理',
+          isManual: true,
+          slots: <CourseSlot>[
+            CourseSlot(
+              dayOfWeek: 1,
+              startNode: 1,
+              endNode: 2,
+              weeks: <int>[2, 3],
+              room: 'A201',
+            ),
+          ],
+        ),
+      );
+
+      // 2026-09-07 为第 2 周周一，2026-09-09 为第 2 周周三
+      final DateTime mon = DateTime(2026, 9, 7);
+      final DateTime wed = DateTime(2026, 9, 9);
+      expect(ctrl.classesForDate(mon), hasLength(1));
+      expect(ctrl.classesForDate(wed), isEmpty);
+
+      await ctrl.addDaySwap(fromDate: mon, toDate: wed, note: '调休');
+      expect(ctrl.classesForDate(mon), isEmpty);
+      expect(ctrl.classesForDate(wed), hasLength(1));
+      expect(ctrl.classesForDate(wed).first.course.name, '自动控制原理');
+
+      await ctrl.removeDaySwap(ctrl.daySwaps.first.id);
+      expect(ctrl.classesForDate(mon), hasLength(1));
+
+      // 仅删除第 2 周，保留第 3 周
+      await ctrl.removeSlotInWeek(
+        courseId: 'c_swap',
+        targetSlot: ctrl.snapshot!.courses.first.slots.first,
+        week: 2,
+      );
+      expect(ctrl.classesForDate(mon), isEmpty);
+      expect(ctrl.classesForDate(DateTime(2026, 9, 14)), hasLength(1));
+
+      // 设置序列化往返
+      final TimetableSettings updated = ctrl.settings.copyWith(
+        homeMaxItems: 4,
+        widgetDualColumn: false,
+        classReminderEnabled: true,
+        classReminderLeadMinutes: 20,
+      );
+      await ctrl.updateSettings(updated);
+      expect(
+        TimetableSettings.fromJson(ctrl.settings.toJson()).homeMaxItems,
+        4,
+      );
+      expect(
+        TimetableSettings.fromJson(ctrl.settings.toJson()).widgetDualColumn,
+        isFalse,
+      );
     });
   });
 }

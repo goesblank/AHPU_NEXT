@@ -1,9 +1,16 @@
 package com.goesblank.ahpu_next
 
+import android.Manifest
+import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.webkit.CookieManager
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.glance.appwidget.updateAll
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -84,6 +91,63 @@ class MainActivity : FlutterActivity() {
                         CookieManager.getInstance().flush()
                         result.success(true)
                     }
+                    "pinWidget" -> {
+                        val size = call.argument<String>("size") ?: "4x2"
+                        result.success(requestPinWidget(size))
+                    }
+                    "syncReminders" -> {
+                        val payloadJson = call.argument<String>("payloadJson")
+                        if (payloadJson.isNullOrBlank()) {
+                            result.success(false)
+                        } else {
+                            ReminderScheduler.sync(applicationContext, payloadJson)
+                            result.success(true)
+                        }
+                    }
+                    "requestNotificationPermission" -> {
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            val granted = ContextCompat.checkSelfPermission(
+                                this,
+                                Manifest.permission.POST_NOTIFICATIONS,
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!granted) {
+                                ActivityCompat.requestPermissions(
+                                    this,
+                                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                    10086,
+                                )
+                            }
+                            result.success(granted)
+                        } else {
+                            result.success(true)
+                        }
+                    }
+                    "openNotificationSettings" -> {
+                        val opened = runCatching {
+                            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                                }
+                            } else {
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                    data = Uri.parse("package:$packageName")
+                                }
+                            }
+                            startActivity(intent)
+                            true
+                        }.getOrDefault(false)
+                        result.success(opened)
+                    }
+                    "openBatterySettings" -> {
+                        val opened = runCatching {
+                            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.parse("package:$packageName")
+                            }
+                            startActivity(intent)
+                            true
+                        }.getOrDefault(false)
+                        result.success(opened)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -119,5 +183,20 @@ class MainActivity : FlutterActivity() {
                 PackageManager.DONT_KILL_APP,
             )
         }
+    }
+
+    private fun requestPinWidget(sizeKey: String): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return "manual"
+        val awm = AppWidgetManager.getInstance(applicationContext)
+        if (!awm.isRequestPinAppWidgetSupported) return "manual"
+        val cls: Class<*> = when (sizeKey) {
+            "2x2" -> TimetableWidget2x2Receiver::class.java
+            "4x4" -> TimetableWidget4x4Receiver::class.java
+            "4x6" -> TimetableWidget4x6Receiver::class.java
+            else -> TimetableWidget4x2Receiver::class.java
+        }
+        val provider = ComponentName(applicationContext, cls)
+        val ok = runCatching { awm.requestPinAppWidget(provider, null, null) }.getOrDefault(false)
+        return if (ok) "requested" else "manual"
     }
 }

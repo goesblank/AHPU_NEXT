@@ -2,18 +2,23 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:webview_flutter/webview_flutter.dart';
 
-import '../../core/auth/ahpu_auth_engine.dart';
-import '../../core/auth/campus_services.dart';
+import '../../core/auth/auth_exceptions.dart';
 import '../../core/design/prism.dart';
 import 'second_class_controller.dart';
+import 'second_class_detail_page.dart';
 import 'second_class_models.dart';
 
-enum _SecondClassTab { overview, square, mine }
-
-/// 安徽工程大学全原生第二课堂（完整对齐原生功能 + Prism 视觉动效）。
+/// 安徽工程大学第二课堂（`2ndc`）全原生主页面。
+///
+/// 完整对齐原项目全部功能模块：
+/// 1. 学分总览：累计学时/已获项目/组织清单、重算学分、三宫格（二课成绩单/审批中心/预警详情）、
+///    学年与毕业双预警卡片（含缺口一键寻课与自定义标准）、五育筛选、可折叠系统通知与学期明细；
+/// 2. 活动广场：5 官方榜单（最新/可报名/正在报名/最热/关注）、官方课程分类弹窗、全校搜索、
+///    五育筛选、隐藏已结束、分页加载更多与单条活动加入课表日程；
+/// 3. 我的活动：个人/团队切换、状态筛选、课表日程总开关与一键直达完整详情页。
 class SecondClassPage extends StatefulWidget {
   const SecondClassPage({super.key, required this.controller});
 
@@ -23,217 +28,174 @@ class SecondClassPage extends StatefulWidget {
   State<SecondClassPage> createState() => _SecondClassPageState();
 }
 
-class _SecondClassPageState extends State<SecondClassPage> {
-  _SecondClassTab _tab = _SecondClassTab.overview;
-  SecondClassChannel _channel = SecondClassChannel.latest;
-  FiveEduCategory? _categoryFilter;
-  String _selectedTopic = '';
-  bool _mineTeamMode = false;
+class _SecondClassPageState extends State<SecondClassPage>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabs = TabController(length: 3, vsync: this);
   final TextEditingController _searchCtrl = TextEditingController();
+
+  FiveEduCategory? _selectedCat;
+  String? _selectedTerm;
+  bool _noticesExpanded = false;
+
+  SecondClassChannel _channel = SecondClassChannel.latest;
+  String _topicValue = '';
+  String _topicLabel = '';
+  FiveEduCategory? _squareCatFilter;
+  bool _hideEndedSquare = false;
+
+  bool _myTeam = false;
+  SecondClassActivityStatus? _myStatusFilter;
 
   @override
   void initState() {
     super.initState();
+    _tabs.addListener(_onTabChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      unawaited(widget.controller.refreshOverview());
+      if (widget.controller.overview == null) {
+        unawaited(widget.controller.refreshOverview());
+      }
       unawaited(widget.controller.loadTopics());
     });
   }
 
+  void _onTabChanged() {
+    if (_tabs.indexIsChanging) return;
+    if (_tabs.index == 1 && widget.controller.squareActivities.isEmpty) {
+      unawaited(_reloadSquare());
+    } else if (_tabs.index == 2 && widget.controller.myActivities.isEmpty) {
+      unawaited(widget.controller.loadMyActivities(isTeam: _myTeam));
+    }
+  }
+
   @override
   void dispose() {
+    _tabs.removeListener(_onTabChanged);
+    _tabs.dispose();
     _searchCtrl.dispose();
     super.dispose();
   }
 
-  void _switchTab(_SecondClassTab next) {
-    setState(() => _tab = next);
-    if (next == _SecondClassTab.square &&
-        widget.controller.squareActivities.isEmpty) {
-      unawaited(widget.controller.loadSquare(channel: _channel));
-    } else if (next == _SecondClassTab.mine &&
-        widget.controller.myActivities.isEmpty) {
-      unawaited(widget.controller.loadMyActivities(isTeam: _mineTeamMode));
+  Future<void> _reloadSquare() {
+    return widget.controller.loadSquare(
+      channel: _channel,
+      keyword: _searchCtrl.text,
+      topicValue: _topicValue,
+    );
+  }
+
+  void _jumpToFindGapCategory(FiveEduCategory cat) {
+    setState(() {
+      _squareCatFilter = cat;
+      _hideEndedSquare = true;
+      _channel = SecondClassChannel.eligible;
+      _topicValue = '';
+      _topicLabel = '';
+      _searchCtrl.clear();
+    });
+    _tabs.animateTo(1);
+    unawaited(_reloadSquare());
+  }
+
+  void _openDetail(SecondClassActivity activity) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => SecondClassDetailPage(
+          controller: widget.controller,
+          activity: activity,
+        ),
+      ),
+    );
+  }
+
+  void _openWeb({String? hashRoute}) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => SecondClassWebPage(postLoginHashRoute: hashRoute),
+      ),
+    );
+  }
+
+  void _openTranscript() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            _SecondClassTranscriptPage(controller: widget.controller),
+      ),
+    );
+  }
+
+  void _openApprovals() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            _SecondClassApprovalPage(controller: widget.controller),
+      ),
+    );
+  }
+
+  void _openWarningDetail() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => _SecondClassWarningDetailPage(
+          controller: widget.controller,
+          onEditConfig: _showWarningConfigSheet,
+          onTapGap: (FiveEduCategory cat) {
+            Navigator.of(context).pop();
+            _jumpToFindGapCategory(cat);
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _recount() async {
+    try {
+      await widget.controller.recountScore();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已触发学分重算并刷新最新成绩单')),
+      );
+    } on CampusException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.message)));
+      }
     }
   }
 
-  void _openOfficialWeb(Uri uri, {String title = '第二课堂 · 网页版'}) {
-    Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => _SecondClassWebPage(title: title, uri: uri),
-      ),
-    );
-  }
-
-  void _openActivityDetail(SecondClassActivity act) {
-    Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => _SecondClassDetailPage(
-          controller: widget.controller,
-          initial: act,
-          onOpenWeb: _openOfficialWeb,
-        ),
-      ),
-    );
-  }
-
-  void _openTranscriptPage(SecondClassOverview ov) {
-    Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => _SecondClassTranscriptPage(
-          controller: widget.controller,
-          overview: ov,
-        ),
-      ),
-    );
-  }
-
-  void _openApprovalsPage() {
-    Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => _SecondClassApprovalsPage(
-          controller: widget.controller,
-        ),
-      ),
-    );
-  }
-
-  void _openWarningDetail(SecondClassOverview ov) {
-    final SecondClassWarningReport report = ov.evaluateWarning(
-      widget.controller.warningConfig,
-    );
-    showPrismSheet<void>(
-      context: context,
-      title: '学期与毕业预警详情',
-      builder: (BuildContext ctx) {
-        final PrismPalette p = PrismPalette.of(ctx);
-        return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              PrismBlock(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      '${report.currentTermLabel}：${report.currentTermHours.toStringAsFixed(1)} / ${report.termTarget.toStringAsFixed(0)} 学时',
-                      style: PrismTypography.headline.copyWith(
-                        color: p.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '毕业累计：${report.totalHours.toStringAsFixed(1)} / ${report.totalTarget.toStringAsFixed(0)} 学时（${(report.totalTarget <= 0 ? 100 : (report.totalHours / report.totalTarget * 100).clamp(0, 100)).toStringAsFixed(0)}%）',
-                      style: PrismTypography.footnote.copyWith(
-                        color: p.textSecondary,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      report.headline,
-                      style: PrismTypography.footnote.copyWith(
-                        color: report.isWarning ? p.danger : p.success,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (report.categoryGaps.isNotEmpty) ...<Widget>[
-                const SizedBox(height: PrismSpacing.md),
-                Text(
-                  '五育分项缺口（点击直达找活动）',
-                  style: PrismTypography.headline.copyWith(
-                    color: p.textPrimary,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: report.categoryGaps.entries
-                      .map((MapEntry<FiveEduCategory, double> e) {
-                        return ActionChip(
-                          label: Text(
-                            '${e.key.label}差 ${e.value.toStringAsFixed(0)} 学时 · 找活动',
-                          ),
-                          onPressed: () {
-                            Navigator.of(ctx).pop();
-                            setState(() {
-                              _tab = _SecondClassTab.square;
-                              _channel = SecondClassChannel.eligible;
-                              _selectedTopic = '';
-                            });
-                            unawaited(
-                              widget.controller.loadSquare(
-                                channel: SecondClassChannel.eligible,
-                              ),
-                            );
-                          },
-                        );
-                      })
-                      .toList(growable: false),
-                ),
-              ],
-              if (ov.serverWarnings.isNotEmpty) ...<Widget>[
-                const SizedBox(height: PrismSpacing.md),
-                Text(
-                  '官方系统预警消息',
-                  style: PrismTypography.headline.copyWith(
-                    color: p.textPrimary,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                for (final String w in ov.serverWarnings)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Text(
-                      '• $w',
-                      style: PrismTypography.footnote.copyWith(
-                        color: p.warning,
-                      ),
-                    ),
-                  ),
-              ],
-              const SizedBox(height: PrismSpacing.md),
-              OutlinedButton(
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  _openWarningConfigSheet();
-                },
-                child: const Text('自定义毕业与学期预警标准'),
-              ),
-            ],
+  Future<void> _togglePin(SecondClassActivity act) async {
+    final bool added = await widget.controller.togglePinToTimetable(act);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            added
+                ? (act.isLongTerm
+                      ? '已加入课表（长期活动仅显示在表头圆点，不占正课格）'
+                      : '已加入课表日程')
+                : '已从课表移出',
           ),
-        );
-      },
-    );
+        ),
+      );
   }
 
-  void _openOrgsSheet(SecondClassProfile profile) {
+  void _showOrgsSheet(List<SecondClassOrg> orgs) {
     showPrismSheet<void>(
       context: context,
-      title: '我加入的组织（${profile.orgs.length}）',
+      title: '已加入组织（${orgs.length}）',
       builder: (BuildContext ctx) {
         final PrismPalette p = PrismPalette.of(ctx);
-        if (profile.orgs.isEmpty) {
-          return Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(
-              '暂未同步到已加入的社团或组织',
-              style: PrismTypography.footnote.copyWith(color: p.textSecondary),
-            ),
-          );
-        }
         return ListView.separated(
           shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-          itemCount: profile.orgs.length,
+          itemCount: orgs.length,
           separatorBuilder: (_, _) => Divider(height: 12, color: p.divider),
           itemBuilder: (_, int i) {
-            final SecondClassOrg org = profile.orgs[i];
+            final SecondClassOrg org = orgs[i];
             return Row(
               children: <Widget>[
                 Expanded(
@@ -242,7 +204,7 @@ class _SecondClassPageState extends State<SecondClassPage> {
                     children: <Widget>[
                       Text(
                         org.name,
-                        style: PrismTypography.headline.copyWith(
+                        style: PrismTypography.subheadline.copyWith(
                           color: p.textPrimary,
                         ),
                       ),
@@ -270,123 +232,192 @@ class _SecondClassPageState extends State<SecondClassPage> {
     );
   }
 
-  void _openNoticeDetail(SecondClassNotice notice) {
+  void _showTopicPicker() {
+    final List<SecondClassTopic> topics = widget.controller.topics;
     showPrismSheet<void>(
       context: context,
-      title: notice.title,
+      title: '按课程内容分类筛选',
       builder: (BuildContext ctx) {
         final PrismPalette p = PrismPalette.of(ctx);
-        return FutureBuilder<String>(
-          future: widget.controller.fetchNoticeContent(notice),
-          builder: (BuildContext ctx, AsyncSnapshot<String> snap) {
-            return SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    <String>[
-                      if (notice.sender.isNotEmpty) notice.sender,
-                      if (notice.time.isNotEmpty) notice.time,
-                    ].join(' · '),
-                    style: PrismTypography.caption1.copyWith(
-                      color: p.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: PrismSpacing.md),
-                  if (snap.connectionState == ConnectionState.waiting)
-                    const Center(child: CircularProgressIndicator())
-                  else
-                    SelectableText(
-                      (snap.data ?? '').isEmpty ? '暂无更多正文内容' : snap.data!,
-                      style: PrismTypography.body.copyWith(
-                        color: p.textPrimary,
-                        height: 1.55,
-                      ),
-                    ),
-                ],
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              PrismStatusChip(
+                label: '全部分类',
+                backgroundColor: _topicValue.isEmpty
+                    ? p.accent
+                    : p.surfaceBlock,
+                foregroundColor: _topicValue.isEmpty
+                    ? p.onAccent
+                    : p.textPrimary,
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  setState(() {
+                    _topicValue = '';
+                    _topicLabel = '';
+                  });
+                  unawaited(_reloadSquare());
+                },
               ),
-            );
-          },
+              ...topics.map((SecondClassTopic t) {
+                final bool sel = _topicValue == t.value;
+                return PrismStatusChip(
+                  label: t.label,
+                  backgroundColor: sel ? p.accent : p.surfaceBlock,
+                  foregroundColor: sel ? p.onAccent : p.textPrimary,
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    setState(() {
+                      _topicValue = t.value;
+                      _topicLabel = t.label;
+                      _searchCtrl.clear();
+                    });
+                    unawaited(_reloadSquare());
+                  },
+                );
+              }),
+            ],
+          ),
         );
       },
     );
   }
 
-  void _openWarningConfigSheet() {
+  void _showWarningConfigSheet() {
     final SecondClassWarningConfig cur = widget.controller.warningConfig;
     final TextEditingController totalCtrl = TextEditingController(
-      text: cur.totalTarget.toStringAsFixed(0),
+      text: formatSecondClassHours(cur.totalTarget),
     );
     final TextEditingController termCtrl = TextEditingController(
-      text: cur.termTarget.toStringAsFixed(0),
+      text: formatSecondClassHours(cur.termTarget),
     );
     final Map<FiveEduCategory, TextEditingController> catCtrls =
         <FiveEduCategory, TextEditingController>{
           for (final FiveEduCategory c in FiveEduCategory.values)
             c: TextEditingController(
-              text: (cur.categoryTargets[c] ?? 0).toStringAsFixed(0),
+              text: formatSecondClassHours(cur.categoryTargets[c] ?? 0),
             ),
         };
+
     showPrismSheet<void>(
       context: context,
-      title: '自定义毕业与学期预警标准',
+      title: '自定义预警标准',
       builder: (BuildContext ctx) {
         return SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              TextField(
-                controller: totalCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: '毕业总学时标准'),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: TextField(
+                      controller: totalCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: '毕业总学时标准',
+                        suffixText: '学时',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextField(
+                      controller: termCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: '每学年学时标准',
+                        suffixText: '学时',
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: termCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: '本学年/学期建议学时'),
-              ),
-              const SizedBox(height: 8),
-              for (final FiveEduCategory c in FiveEduCategory.values) ...<Widget>[
-                TextField(
-                  controller: catCtrls[c],
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(labelText: '${c.label}最低学时'),
-                ),
-                const SizedBox(height: 8),
-              ],
-              const SizedBox(height: 10),
-              FilledButton(
-                onPressed: () {
-                  final double total =
-                      double.tryParse(totalCtrl.text.trim()) ?? cur.totalTarget;
-                  final double term =
-                      double.tryParse(termCtrl.text.trim()) ?? cur.termTarget;
-                  final Map<FiveEduCategory, double> map =
-                      <FiveEduCategory, double>{
-                        for (final FiveEduCategory c in FiveEduCategory.values)
-                          c: double.tryParse(catCtrls[c]!.text.trim()) ??
-                              (cur.categoryTargets[c] ?? 0),
-                      };
-                  Navigator.of(ctx).pop();
-                  unawaited(
-                    widget.controller.updateWarningConfig(
-                      SecondClassWarningConfig(
-                        totalTarget: total,
-                        termTarget: term,
-                        categoryTargets: map,
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: FiveEduCategory.values.map((FiveEduCategory c) {
+                  return SizedBox(
+                    width: 112,
+                    child: TextField(
+                      controller: catCtrls[c],
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: c.label,
+                        suffixText: '学时',
                       ),
                     ),
                   );
-                },
-                child: const Text('保存预警标准'),
+                }).toList(growable: false),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () {
+                        Navigator.of(ctx).pop();
+                        unawaited(
+                          widget.controller.updateWarningConfig(
+                            const SecondClassWarningConfig(),
+                          ),
+                        );
+                      },
+                      child: const Text('恢复默认'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () {
+                        final double total =
+                            double.tryParse(totalCtrl.text.trim()) ?? 160;
+                        final double term =
+                            double.tryParse(termCtrl.text.trim()) ?? 32;
+                        final Map<FiveEduCategory, double> cats =
+                            <FiveEduCategory, double>{
+                              for (final FiveEduCategory c
+                                  in FiveEduCategory.values)
+                                c:
+                                    double.tryParse(catCtrls[c]!.text.trim()) ??
+                                    (cur.categoryTargets[c] ?? 0),
+                            };
+                        Navigator.of(ctx).pop();
+                        unawaited(
+                          widget.controller.updateWarningConfig(
+                            SecondClassWarningConfig(
+                              totalTarget: total,
+                              termTarget: term,
+                              categoryTargets: cats,
+                            ),
+                          ),
+                        );
+                      },
+                      child: const Text('保存标准'),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
         );
       },
+    );
+  }
+
+  void _openNoticeDetail(SecondClassNotice notice) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => _SecondClassNoticeDetailPage(
+          controller: widget.controller,
+          notice: notice,
+        ),
+      ),
     );
   }
 
@@ -398,129 +429,132 @@ class _SecondClassPageState extends State<SecondClassPage> {
         title: const Text('第二课堂'),
         actions: <Widget>[
           IconButton(
-            tooltip: '刷新数据',
+            tooltip: '刷新当前页',
             onPressed: () {
-              if (_tab == _SecondClassTab.overview) {
+              if (_tabs.index == 0) {
                 unawaited(widget.controller.refreshOverview());
-              } else if (_tab == _SecondClassTab.square) {
-                unawaited(
-                  widget.controller.loadSquare(
-                    channel: _channel,
-                    keyword: _searchCtrl.text,
-                    topicValue: _selectedTopic,
-                  ),
-                );
+              } else if (_tabs.index == 1) {
+                unawaited(_reloadSquare());
               } else {
-                unawaited(
-                  widget.controller.loadMyActivities(isTeam: _mineTeamMode),
-                );
+                unawaited(widget.controller.loadMyActivities(isTeam: _myTeam));
               }
             },
             icon: const Icon(Icons.refresh_rounded),
           ),
-          TextButton(
-            onPressed: () => _openOfficialWeb(
-              Uri.parse('${SecondClassController.baseUrl}/login_ahpu.jsp'),
-            ),
-            child: const Text('网页版'),
-          ),
+          TextButton(onPressed: () => _openWeb(), child: const Text('网页版')),
         ],
+        bottom: TabBar(
+          controller: _tabs,
+          labelColor: p.accent,
+          unselectedLabelColor: p.textSecondary,
+          indicatorColor: p.accent,
+          tabs: const <Tab>[
+            Tab(text: '学分总览'),
+            Tab(text: '活动广场'),
+            Tab(text: '我的活动'),
+          ],
+        ),
       ),
-      body: Column(
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              PrismSpacing.pageHorizontal,
-              PrismSpacing.xs,
-              PrismSpacing.pageHorizontal,
-              PrismSpacing.sm,
-            ),
-            child: PrismSegmentedControl<_SecondClassTab>(
-              selected: _tab,
-              onChanged: _switchTab,
-              items: const <PrismSegmentItem<_SecondClassTab>>[
-                PrismSegmentItem<_SecondClassTab>(
-                  value: _SecondClassTab.overview,
-                  label: '学分总览',
+      body: ListenableBuilder(
+        listenable: widget.controller,
+        builder: (BuildContext context, _) {
+          return TabBarView(
+            controller: _tabs,
+            children: <Widget>[
+              _buildOverviewTab(p),
+              _buildSquareTab(p),
+              _buildMineTab(p),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildErrorBanner(PrismPalette p, VoidCallback onRetry) {
+    final String err = widget.controller.error!;
+    final bool needWebAuth =
+        err.contains('验证码') || err.contains('网页') || err.contains('认证');
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: PrismCard(
+        color: p.dangerContainer,
+        elevated: false,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                err,
+                style: PrismTypography.footnote.copyWith(
+                  color: p.onDangerContainer,
                 ),
-                PrismSegmentItem<_SecondClassTab>(
-                  value: _SecondClassTab.square,
-                  label: '活动广场',
-                ),
-                PrismSegmentItem<_SecondClassTab>(
-                  value: _SecondClassTab.mine,
-                  label: '我的活动',
-                ),
-              ],
+              ),
             ),
-          ),
-          Expanded(
-            child: ListenableBuilder(
-              listenable: widget.controller,
-              builder: (BuildContext context, _) {
-                return switch (_tab) {
-                  _SecondClassTab.overview => _buildOverviewTab(p),
-                  _SecondClassTab.square => _buildSquareTab(p),
-                  _SecondClassTab.mine => _buildMineTab(p),
-                };
-              },
-            ),
-          ),
-        ],
+            if (needWebAuth)
+              TextButton(
+                onPressed: () => context.push('/settings/portal?web=1'),
+                child: const Text('网页补签'),
+              ),
+            TextButton(onPressed: onRetry, child: const Text('重试')),
+          ],
+        ),
       ),
     );
   }
 
   Widget _buildOverviewTab(PrismPalette p) {
     final SecondClassOverview? ov = widget.controller.overview;
-    final SecondClassWarningReport? warn = ov?.evaluateWarning(
-      widget.controller.warningConfig,
-    );
-    final Map<FiveEduCategory, double> catHours =
-        ov?.byCategory ?? const <FiveEduCategory, double>{};
-    final List<SecondClassCreditItem> filteredItems = ov == null
-        ? const <SecondClassCreditItem>[]
-        : (_categoryFilter == null
-              ? ov.items
-              : ov.items
-                    .where((SecondClassCreditItem e) => e.category == _categoryFilter)
-                    .toList(growable: false));
+    final SecondClassWarningConfig cfg = widget.controller.warningConfig;
+    final Map<FiveEduCategory, double> byCat =
+        ov?.hoursByCategory ??
+        <FiveEduCategory, double>{
+          for (final FiveEduCategory c in FiveEduCategory.values) c: 0.0,
+        };
+    final Map<FiveEduCategory, double> gaps = ov?.gapsFor(cfg) ?? const {};
+    final List<String> terms = ov?.terms ?? const <String>[];
+    final String? activeTerm =
+        _selectedTerm != null && terms.contains(_selectedTerm)
+        ? _selectedTerm
+        : null;
+    final List<SecondClassCreditItem> filtered = (ov?.items ?? const [])
+        .where(
+          (SecondClassCreditItem e) =>
+              (_selectedCat == null || e.category == _selectedCat) &&
+              (activeTerm == null || e.term == activeTerm),
+        )
+        .toList(growable: false);
+    final bool hasWarn = ov != null && ov.hasWarning(cfg);
+    final progress = ov?.profile.academicProgressAt();
+    final SecondClassStageWarning? yearWarn = ov?.currentYearStageWarning;
 
     return RefreshIndicator(
       color: p.accent,
       onRefresh: widget.controller.refreshOverview,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(
-          PrismSpacing.pageHorizontal,
-          0,
-          PrismSpacing.pageHorizontal,
-          PrismSpacing.xxl,
-        ),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
         children: <Widget>[
+          if (widget.controller.loadingOverview) ...<Widget>[
+            LinearProgressIndicator(minHeight: 2, color: p.accent),
+            const SizedBox(height: 10),
+          ],
           if (widget.controller.error != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: PrismSpacing.sm),
-              child: PrismCard(
-                color: p.dangerContainer,
-                elevated: false,
-                child: Text(
-                  widget.controller.error!,
-                  style: PrismTypography.footnote.copyWith(
-                    color: p.onDangerContainer,
-                  ),
-                ),
-              ),
-            ),
+            _buildErrorBanner(p, widget.controller.refreshOverview),
 
-          // 1. 学分总览主卡
+          // 1. 学分总览主卡（累计学时 / 已获项目 / 加入组织 + 重算学分）
           PrismCard(
-            radius: PrismRadius.heroCard,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Row(
                   children: <Widget>[
+                    const Icon(
+                      Icons.school_outlined,
+                      size: 18,
+                      color: Color(0xFFEA580C),
+                    ),
+                    const SizedBox(width: 6),
                     Expanded(
                       child: Text(
                         '学分总览',
@@ -529,121 +563,110 @@ class _SecondClassPageState extends State<SecondClassPage> {
                         ),
                       ),
                     ),
-                    if (widget.controller.loadingOverview)
-                      const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    else
-                      TextButton.icon(
-                        onPressed: () async {
-                          try {
-                            await widget.controller.recountScore();
-                            if (!mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('已触发服务端重算学分并刷新')),
-                            );
-                          } catch (_) {}
-                        },
-                        icon: const Icon(Icons.sync_rounded, size: 16),
-                        label: const Text('重算学分'),
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
+                      onPressed: widget.controller.recounting ? null : _recount,
+                      icon: widget.controller.recounting
+                          ? const SizedBox(
+                              width: 13,
+                              height: 13,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.sync_rounded, size: 15),
+                      label: const Text('重算学分'),
+                    ),
                   ],
                 ),
-                const SizedBox(height: PrismSpacing.xs),
+                const SizedBox(height: 12),
                 Row(
                   children: <Widget>[
                     Expanded(
-                      child: _BigStat(
-                        value: ov == null ? '--' : ov.totalHours.toStringAsFixed(0),
+                      child: _MetricBlock(
+                        value: ov == null
+                            ? '--'
+                            : formatSecondClassHours(ov.totalHours),
                         label: '累计学时',
                       ),
                     ),
                     Expanded(
-                      child: _BigStat(
+                      child: _MetricBlock(
                         value: ov == null ? '--' : '${ov.items.length}',
                         label: '已获项目',
                       ),
                     ),
                     Expanded(
                       child: GestureDetector(
-                        onTap: ov == null
-                            ? null
-                            : () => _openOrgsSheet(ov.profile),
-                        child: _BigStat(
-                          value: ov == null ? '--' : '${ov.profile.orgs.length}',
-                          label: '加入组织 ›',
-                          highlightLabel: true,
+                        onTap: (ov?.profile.orgs.isNotEmpty ?? false)
+                            ? () => _showOrgsSheet(ov!.profile.orgs)
+                            : null,
+                        child: _MetricBlock(
+                          value: '${ov?.profile.orgs.length ?? 0}',
+                          label: (ov?.profile.orgs.isNotEmpty ?? false)
+                              ? '加入组织 ›'
+                              : '加入组织',
+                          labelColor: (ov?.profile.orgs.isNotEmpty ?? false)
+                              ? p.accent
+                              : null,
                         ),
                       ),
                     ),
                   ],
                 ),
                 if (ov != null && ov.profile.subtitle.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: PrismSpacing.sm),
+                  const SizedBox(height: 10),
                   Text(
                     ov.profile.subtitle,
-                    style: PrismTypography.footnote.copyWith(
+                    style: PrismTypography.caption1.copyWith(
                       color: p.textSecondary,
                     ),
                   ),
                 ],
-                const SizedBox(height: PrismSpacing.md),
-                PrismProportionBar(
-                  segments: FiveEduCategory.values
-                      .map(
-                        (FiveEduCategory c) => PrismProportionSegment(
-                          value: catHours[c] ?? 0,
-                          color: c.color,
-                        ),
-                      )
-                      .toList(growable: false),
-                ),
               ],
             ),
           ),
-          const SizedBox(height: PrismSpacing.cardGap),
+          const SizedBox(height: 12),
 
-          // 2. 三项核心原生入口（二课成绩单 / 审批中心 / 预警详情）
+          // 2. 快捷三宫格（二课成绩单 / 审批中心 / 预警详情）
           Row(
             children: <Widget>[
               Expanded(
-                child: _QuickActionCard(
+                child: _QuickGridBtn(
                   icon: Icons.description_outlined,
                   tint: p.accent,
                   label: '二课成绩单',
-                  onTap: ov == null ? null : () => _openTranscriptPage(ov),
+                  onTap: _openTranscript,
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: _QuickActionCard(
+                child: _QuickGridBtn(
                   icon: Icons.fact_check_outlined,
-                  tint: p.warning,
+                  tint: const Color(0xFFEA580C),
                   label: '审批中心',
-                  badge: ov != null && ov.pendingApprovals > 0
-                      ? '${ov.pendingApprovals}'
-                      : null,
-                  onTap: _openApprovalsPage,
+                  badgeCount: ov?.pendingApprovals ?? 0,
+                  onTap: _openApprovals,
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: _QuickActionCard(
+                child: _QuickGridBtn(
                   icon: Icons.shield_outlined,
-                  tint: warn?.isWarning == true ? p.danger : p.success,
+                  tint: hasWarn ? p.danger : p.success,
                   label: '预警详情',
-                  showDot: warn?.isWarning == true,
-                  onTap: ov == null ? null : () => _openWarningDetail(ov),
+                  showDot: hasWarn,
+                  onTap: _openWarningDetail,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: PrismSpacing.cardGap),
+          const SizedBox(height: 12),
 
-          // 3. 学期与毕业预警卡
-          if (warn != null && ov != null) ...<Widget>[
+          // 3. 学期与毕业双预警卡片（对齐原项目：本学年进度 + 毕业进度 + 缺口一键找活动）
+          if (ov != null) ...<Widget>[
             PrismCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -651,11 +674,11 @@ class _SecondClassPageState extends State<SecondClassPage> {
                   Row(
                     children: <Widget>[
                       Icon(
-                        warn.isWarning
+                        hasWarn
                             ? Icons.warning_amber_rounded
                             : Icons.verified_rounded,
-                        size: 20,
-                        color: warn.isWarning ? p.danger : p.success,
+                        size: 18,
+                        color: hasWarn ? p.danger : p.success,
                       ),
                       const SizedBox(width: 6),
                       Expanded(
@@ -668,96 +691,149 @@ class _SecondClassPageState extends State<SecondClassPage> {
                           ),
                         ),
                       ),
-                      TextButton(
-                        onPressed: _openWarningConfigSheet,
-                        child: const Text('设置标准'),
+                      if (hasWarn) ...<Widget>[
+                        PrismStatusChip(
+                          label: '毕业预警',
+                          backgroundColor: p.dangerContainer,
+                          foregroundColor: p.onDangerContainer,
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      GestureDetector(
+                        onTap: _showWarningConfigSheet,
+                        child: Text(
+                          '设置标准',
+                          style: PrismTypography.caption1.copyWith(
+                            color: p.accent,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
                     ],
                   ),
-                  PrismBlock(
-                    onTap: () => _openWarningDetail(ov),
-                    child: Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Text(
-                            '${warn.currentTermLabel}：${warn.currentTermHours.toStringAsFixed(1)} / ${warn.termTarget.toStringAsFixed(0)} 学时',
-                            style: PrismTypography.footnote.copyWith(
-                              color: p.textPrimary,
-                              fontWeight: FontWeight.w600,
+                  if (yearWarn != null) ...<Widget>[
+                    const SizedBox(height: 10),
+                    PrismBlock(
+                      onTap: _openWarningDetail,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: Text(
+                                  '本学年${progress != null ? '（${progress.termLabel}）' : ''}：'
+                                  '${formatSecondClassHours(yearWarn.totalHours)} / '
+                                  '${formatSecondClassHours(yearWarn.targetHours > 0 ? yearWarn.targetHours : cfg.termTarget)} 学时',
+                                  style: PrismTypography.subheadline.copyWith(
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '详情 ›',
+                                style: PrismTypography.caption1.copyWith(
+                                  color: p.accent,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (!yearWarn.qualified) ...<Widget>[
+                            const SizedBox(height: 4),
+                            Text(
+                              '本学年已修 ${formatSecondClassHours(yearWarn.totalHours)} 学时，距达标还差 '
+                              '${formatSecondClassHours((yearWarn.targetHours - yearWarn.totalHours).clamp(0, 999))} 学时，建议尽早报名活动',
+                              style: PrismTypography.caption1.copyWith(
+                                color: p.danger,
+                              ),
                             ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          '毕业累计 ${formatSecondClassHours(ov.totalHours)} / ${formatSecondClassHours(cfg.totalTarget)} 学时'
+                          '（${(ov.progressFor(cfg) * 100).round()}%）',
+                          style: PrismTypography.subheadline.copyWith(
+                            color: p.textPrimary,
                           ),
                         ),
+                      ),
+                      if (progress != null &&
+                          ov.profile.enrollmentYear != null)
                         Text(
-                          '详情 ›',
-                          style: PrismTypography.caption1.copyWith(
-                            color: p.accent,
+                          '${ov.profile.enrollmentYear} 级 · 距毕业约 ${progress.remainingTerms} 学期',
+                          style: PrismTypography.caption2.copyWith(
+                            color: p.textSecondary,
                           ),
                         ),
-                      ],
-                    ),
+                    ],
                   ),
-                  const SizedBox(height: PrismSpacing.sm),
-                  Text(
-                    '毕业累计 ${warn.totalHours.toStringAsFixed(0)} / ${warn.totalTarget.toStringAsFixed(0)} 学时',
-                    style: PrismTypography.footnote.copyWith(
-                      color: p.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 8),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(99),
                     child: LinearProgressIndicator(
-                      value: warn.totalTarget <= 0
-                          ? 1
-                          : (warn.totalHours / warn.totalTarget).clamp(0.0, 1.0),
+                      value: ov.progressFor(cfg),
                       minHeight: 7,
+                      color: hasWarn ? p.danger : p.success,
                       backgroundColor: p.surfaceBlock,
-                      color: warn.isWarning ? p.danger : p.success,
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    warn.headline,
-                    style: PrismTypography.footnote.copyWith(
-                      color: warn.isWarning ? p.danger : p.success,
-                      fontWeight: FontWeight.w600,
+                  if (gaps.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 10),
+                    Text(
+                      ov.remainingFor(cfg) <= 0
+                          ? '总学时已满，但五育分项存在缺口'
+                          : '总学时差 ${formatSecondClassHours(ov.remainingFor(cfg))} 学时，且五育分项存在缺口',
+                      style: PrismTypography.footnote.copyWith(
+                        color: p.danger,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
-                  if (warn.categoryGaps.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 4),
+                    Text(
+                      '分项缺口：${gaps.entries.map((MapEntry<FiveEduCategory, double> e) => '${e.key.label}差 ${formatSecondClassHours(e.value)}').join('、')}',
+                      style: PrismTypography.caption1.copyWith(
+                        color: p.textSecondary,
+                      ),
+                    ),
                     const SizedBox(height: 8),
                     Wrap(
                       spacing: 8,
-                      runSpacing: 6,
-                      children: warn.categoryGaps.entries
-                          .map((MapEntry<FiveEduCategory, double> e) {
-                            return ActionChip(
-                              label: Text(
-                                '${e.key.label}差 ${e.value.toStringAsFixed(0)} 学时 · 找活动 ›',
-                              ),
-                              onPressed: () {
-                                setState(() {
-                                  _tab = _SecondClassTab.square;
-                                  _channel = SecondClassChannel.eligible;
-                                  _selectedTopic = '';
-                                });
-                                unawaited(
-                                  widget.controller.loadSquare(
-                                    channel: SecondClassChannel.eligible,
-                                  ),
-                                );
-                              },
-                            );
-                          })
-                          .toList(growable: false),
+                      runSpacing: 8,
+                      children: gaps.entries.map((
+                        MapEntry<FiveEduCategory, double> e,
+                      ) {
+                        return PrismStatusChip(
+                          label:
+                              '${e.key.label}差 ${formatSecondClassHours(e.value)} 学时 · 找活动 ›',
+                          backgroundColor: p.dangerContainer,
+                          foregroundColor: p.onDangerContainer,
+                          onTap: () => _jumpToFindGapCategory(e.key),
+                        );
+                      }).toList(growable: false),
+                    ),
+                  ] else if (ov.remainingFor(cfg) <= 0) ...<Widget>[
+                    const SizedBox(height: 8),
+                    Text(
+                      '恭喜！总学时与五育分项均已达到毕业标准',
+                      style: PrismTypography.caption1.copyWith(
+                        color: p.success,
+                      ),
                     ),
                   ],
                 ],
               ),
             ),
-            const SizedBox(height: PrismSpacing.cardGap),
+            const SizedBox(height: 12),
           ],
 
-          // 4. 五育分项可点选筛选卡
+          // 4. 五育分项卡片（点选筛选明细）
           PrismCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -772,344 +848,699 @@ class _SecondClassPageState extends State<SecondClassPage> {
                         ),
                       ),
                     ),
-                    if (_categoryFilter != null)
-                      TextButton(
-                        onPressed: () => setState(() => _categoryFilter = null),
-                        child: const Text('全部'),
+                    if (_selectedCat != null)
+                      GestureDetector(
+                        onTap: () => setState(() => _selectedCat = null),
+                        child: Text(
+                          '显示全部',
+                          style: PrismTypography.caption1.copyWith(
+                            color: p.accent,
+                          ),
+                        ),
                       ),
                   ],
                 ),
-                const SizedBox(height: PrismSpacing.xs),
-                for (final FiveEduCategory c in FiveEduCategory.values)
-                  _CategoryProgressRow(
-                    category: c,
-                    earned: catHours[c] ?? 0,
-                    target: widget.controller.warningConfig.categoryTargets[c] ?? 30,
-                    selected: _categoryFilter == c,
-                    onTap: () => setState(
-                      () => _categoryFilter = _categoryFilter == c ? null : c,
+                const SizedBox(height: 12),
+                ...FiveEduCategory.values.map((FiveEduCategory c) {
+                  final double earned = byCat[c] ?? 0;
+                  final double target = cfg.categoryTargets[c] ?? 30;
+                  final double ratio = target <= 0
+                      ? 1
+                      : (earned / target).clamp(0.0, 1.0);
+                  final bool selected = _selectedCat == c;
+                  final bool lacking = earned < target;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => setState(() {
+                        _selectedCat = selected ? null : c;
+                      }),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? c.color.withValues(alpha: 0.12)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            Container(
+                              width: 26,
+                              height: 26,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: c.color.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(7),
+                              ),
+                              child: Text(
+                                c.shortLabel,
+                                style: PrismTypography.caption1.copyWith(
+                                  color: c.color,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(99),
+                                child: LinearProgressIndicator(
+                                  value: ratio,
+                                  minHeight: 7,
+                                  color: c.color,
+                                  backgroundColor: p.surfaceBlock,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            SizedBox(
+                              width: 58,
+                              child: Text(
+                                '${formatSecondClassHours(earned)}/${formatSecondClassHours(target)}',
+                                textAlign: TextAlign.right,
+                                style: PrismTypography.caption1.copyWith(
+                                  color: lacking ? p.warning : p.textPrimary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
+                  );
+                }),
               ],
             ),
           ),
 
-          // 5. 系统通知卡
+          // 5. 可折叠系统通知卡片
           if (ov != null && ov.notices.isNotEmpty) ...<Widget>[
-            const SizedBox(height: PrismSpacing.cardGap),
-            PrismListGroup(
-              header: '系统通知',
-              children: ov.notices
-                  .take(5)
-                  .map(
-                    (SecondClassNotice n) => PrismListTile(
-                      title: n.title,
-                      subtitle: <String>[
-                        if (n.sender.isNotEmpty) n.sender,
-                        if (n.time.isNotEmpty) n.time,
-                      ].join(' · '),
-                      leadingIcon: Icons.notifications_none_rounded,
-                      leadingTint: p.accent,
-                      onTap: () => _openNoticeDetail(n),
-                    ),
-                  )
-                  .toList(growable: false),
-            ),
-          ],
-
-          // 6. 已获学时明细（受五育筛选控制）
-          if (filteredItems.isNotEmpty) ...<Widget>[
-            const SizedBox(height: PrismSpacing.cardGap),
+            const SizedBox(height: 12),
             PrismCard(
-              padding: const EdgeInsets.all(14),
+              padding: EdgeInsets.zero,
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Text(
-                    _categoryFilter == null
-                        ? '已获学时明细（${filteredItems.length}）'
-                        : '${_categoryFilter!.label}已获明细（${filteredItems.length}）',
-                    style: PrismTypography.headline.copyWith(
-                      color: p.textPrimary,
+                  InkWell(
+                    onTap: () =>
+                        setState(() => _noticesExpanded = !_noticesExpanded),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+                      child: Row(
+                        children: <Widget>[
+                          Icon(
+                            Icons.campaign_outlined,
+                            size: 16,
+                            color: p.textSecondary,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            '系统通知（${ov.notices.length}）',
+                            style: PrismTypography.subheadline.copyWith(
+                              color: p.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _noticesExpanded
+                                ? const SizedBox.shrink()
+                                : Text(
+                                    ov.notices.first.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: PrismTypography.caption1.copyWith(
+                                      color: p.textSecondary,
+                                    ),
+                                  ),
+                          ),
+                          Icon(
+                            _noticesExpanded
+                                ? Icons.expand_less_rounded
+                                : Icons.expand_more_rounded,
+                            size: 20,
+                            color: p.textSecondary,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  const SizedBox(height: PrismSpacing.sm),
-                  for (int i = 0; i < filteredItems.length; i++) ...<Widget>[
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                filteredItems[i].title,
-                                style: PrismTypography.body.copyWith(
-                                  color: p.textPrimary,
-                                  fontWeight: FontWeight.w500,
-                                ),
+                  if (_noticesExpanded)
+                    ...ov.notices.take(6).map((SecondClassNotice n) {
+                      return Column(
+                        children: <Widget>[
+                          Divider(height: 1, indent: 16, color: p.divider),
+                          ListTile(
+                            dense: true,
+                            title: Text(
+                              n.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: PrismTypography.footnote.copyWith(
+                                color: p.textPrimary,
                               ),
-                              Text(
-                                <String>[
-                                  if (filteredItems[i].categoryName.isNotEmpty)
-                                    filteredItems[i].categoryName,
-                                  if (filteredItems[i].term.isNotEmpty)
-                                    filteredItems[i].term,
-                                  if (filteredItems[i].tierName.isNotEmpty)
-                                    filteredItems[i].tierName,
-                                  if (filteredItems[i].date.isNotEmpty)
-                                    filteredItems[i].date,
-                                ].join(' · '),
-                                style: PrismTypography.caption1.copyWith(
-                                  color: p.textSecondary,
-                                ),
+                            ),
+                            subtitle: Text(
+                              <String>[
+                                if (n.sender.isNotEmpty) n.sender,
+                                if (n.time.isNotEmpty) n.time,
+                              ].join(' · '),
+                              style: PrismTypography.caption2.copyWith(
+                                color: p.textTertiary,
                               ),
-                            ],
+                            ),
+                            trailing: Icon(
+                              Icons.chevron_right_rounded,
+                              size: 16,
+                              color: p.textTertiary,
+                            ),
+                            onTap: () => _openNoticeDetail(n),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '+${filteredItems[i].hours.toStringAsFixed(1)}',
-                          style: PrismTypography.metric(16, color: p.accent),
-                        ),
-                      ],
-                    ),
-                    if (i < filteredItems.length - 1)
-                      Divider(height: 16, color: p.divider),
-                  ],
+                        ],
+                      );
+                    }),
                 ],
               ),
             ),
           ],
+
+          // 6. 学时明细列表（带学期筛选条）
+          const SizedBox(height: 14),
+          Row(
+            children: <Widget>[
+              Text(
+                '学时明细（${filtered.length}）',
+                style: PrismTypography.headline.copyWith(color: p.textPrimary),
+              ),
+              const Spacer(),
+              if (terms.isNotEmpty)
+                GestureDetector(
+                  onTap: () {
+                    showPrismSheet<void>(
+                      context: context,
+                      title: '按学期筛选明细',
+                      builder: (BuildContext ctx) => ListView(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                        children: <Widget>[
+                          PrismListGroup(
+                            children: <Widget>[
+                              PrismListTile(
+                                title: '全部学期',
+                                showChevron: false,
+                                trailing: activeTerm == null
+                                    ? const Icon(Icons.check_rounded, size: 18)
+                                    : null,
+                                onTap: () {
+                                  Navigator.of(ctx).pop();
+                                  setState(() => _selectedTerm = null);
+                                },
+                              ),
+                              ...terms.map(
+                                (String t) => PrismListTile(
+                                  title: t,
+                                  showChevron: false,
+                                  trailing: activeTerm == t
+                                      ? const Icon(
+                                          Icons.check_rounded,
+                                          size: 18,
+                                        )
+                                      : null,
+                                  onTap: () {
+                                    Navigator.of(ctx).pop();
+                                    setState(() => _selectedTerm = t);
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                  child: PrismStatusChip(
+                    label: activeTerm ?? '全部学期 ▾',
+                    backgroundColor: p.surfaceCard,
+                    foregroundColor: p.accent,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (filtered.isEmpty)
+            PrismCard(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 22),
+                  child: Text(
+                    ov == null ? '下拉刷新同步第二课堂学分明细' : '当前筛选条件下暂无学时明细',
+                    style: PrismTypography.footnote.copyWith(
+                      color: p.textSecondary,
+                    ),
+                  ),
+                ),
+              ),
+            )
+          else
+            ...filtered.map((SecondClassCreditItem item) {
+              final FiveEduCategory? cat = item.category;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: PrismCard(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      if (cat != null)
+                        Container(
+                          width: 30,
+                          height: 30,
+                          alignment: Alignment.center,
+                          margin: const EdgeInsets.only(right: 10),
+                          decoration: BoxDecoration(
+                            color: cat.color.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            cat.shortLabel,
+                            style: PrismTypography.caption1.copyWith(
+                              color: cat.color,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              item.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: PrismTypography.subheadline.copyWith(
+                                color: p.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              <String>[
+                                if (item.term.isNotEmpty) item.term,
+                                if (item.organizer.isNotEmpty) item.organizer,
+                                if (item.date.isNotEmpty) item.date,
+                              ].join(' · '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: PrismTypography.caption2.copyWith(
+                                color: p.textTertiary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: <Widget>[
+                          Text(
+                            '+${formatSecondClassHours(item.hours)}',
+                            style: PrismTypography.headline.copyWith(
+                              color: p.accent,
+                            ),
+                          ),
+                          if (item.developmentHours > 0)
+                            Text(
+                              '含发展${formatSecondClassHours(item.developmentHours)}',
+                              style: PrismTypography.caption2.copyWith(
+                                color: p.textTertiary,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
         ],
       ),
     );
   }
 
   Widget _buildSquareTab(PrismPalette p) {
-    final List<SecondClassActivity> list = widget.controller.squareActivities;
-    return Column(
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: PrismSpacing.pageHorizontal,
-          ),
-          child: Row(
-            children: <Widget>[
-              Expanded(
-                child: TextField(
-                  controller: _searchCtrl,
-                  textInputAction: TextInputAction.search,
-                  onSubmitted: (String v) {
-                    setState(() => _selectedTopic = '');
-                    unawaited(
-                      widget.controller.loadSquare(
-                        channel: _channel,
-                        keyword: v,
-                      ),
-                    );
-                  },
-                  decoration: InputDecoration(
-                    hintText: '搜索全校第二课堂活动…',
-                    prefixIcon: const Icon(Icons.search_rounded),
-                    filled: true,
-                    fillColor: p.surfaceCard,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(PrismRadius.full),
-                      borderSide: BorderSide(color: p.hairline),
+    final List<SecondClassActivity> all = widget.controller.squareActivities;
+    final List<SecondClassActivity> list = all
+        .where((SecondClassActivity a) {
+          if (_squareCatFilter != null && a.category != _squareCatFilter) {
+            return false;
+          }
+          if (_hideEndedSquare &&
+              a.statusAt() == SecondClassActivityStatus.ended) {
+            return false;
+          }
+          return true;
+        })
+        .toList(growable: false);
+
+    return RefreshIndicator(
+      color: p.accent,
+      onRefresh: _reloadSquare,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
+        children: <Widget>[
+          // 搜索框
+          TextField(
+            controller: _searchCtrl,
+            textInputAction: TextInputAction.search,
+            onSubmitted: (_) {
+              setState(() {
+                _topicValue = '';
+                _topicLabel = '';
+              });
+              unawaited(_reloadSquare());
+            },
+            decoration: InputDecoration(
+              hintText: '搜索全校第二课堂活动',
+              prefixIcon: const Icon(Icons.search_rounded, size: 20),
+              suffixIcon: _searchCtrl.text.isNotEmpty
+                  ? IconButton(
+                      onPressed: () {
+                        _searchCtrl.clear();
+                        setState(() {});
+                        unawaited(_reloadSquare());
+                      },
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                    )
+                  : IconButton(
+                      onPressed: () => unawaited(_reloadSquare()),
+                      icon: const Icon(Icons.arrow_forward_rounded, size: 18),
                     ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(PrismRadius.full),
-                      borderSide: BorderSide(color: p.hairline),
-                    ),
-                  ),
-                ),
+              filled: true,
+              fillColor: p.surfaceCard,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(PrismRadius.md),
+                borderSide: BorderSide.none,
               ),
-            ],
+            ),
           ),
-        ),
-        const SizedBox(height: 8),
-        SizedBox(
-          height: 36,
-          child: ListView(
+          const SizedBox(height: 10),
+
+          // 5 官方频道榜单 + 官方分类按钮
+          SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(
-              horizontal: PrismSpacing.pageHorizontal,
-            ),
-            children: SecondClassChannel.values.map((SecondClassChannel ch) {
-              final bool sel =
-                  _selectedTopic.isEmpty &&
-                  _searchCtrl.text.trim().isEmpty &&
-                  _channel == ch;
-              return Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: ChoiceChip(
-                  label: Text(ch.label),
-                  selected: sel,
-                  onSelected: (_) {
-                    _searchCtrl.clear();
-                    setState(() {
-                      _channel = ch;
-                      _selectedTopic = '';
-                    });
-                    unawaited(widget.controller.loadSquare(channel: ch));
-                  },
-                ),
-              );
-            }).toList(growable: false),
-          ),
-        ),
-        if (widget.controller.topics.isNotEmpty) ...<Widget>[
-          const SizedBox(height: 6),
-          SizedBox(
-            height: 32,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(
-                horizontal: PrismSpacing.pageHorizontal,
-              ),
-              children: widget.controller.topics.map((SecondClassTopic t) {
-                final bool sel = _selectedTopic == t.value;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: FilterChip(
-                    label: Text(t.label, style: const TextStyle(fontSize: 12)),
-                    selected: sel,
-                    onSelected: (_) {
-                      _searchCtrl.clear();
-                      final String next = sel ? '' : t.value;
-                      setState(() => _selectedTopic = next);
-                      unawaited(
-                        widget.controller.loadSquare(
-                          channel: _channel,
-                          topicValue: next,
-                        ),
-                      );
-                    },
+            child: Row(
+              children: <Widget>[
+                ...SecondClassChannel.values.map((SecondClassChannel ch) {
+                  final bool sel =
+                      _topicValue.isEmpty &&
+                      _searchCtrl.text.trim().isEmpty &&
+                      _channel == ch;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: PrismStatusChip(
+                      label: ch.label,
+                      backgroundColor: sel ? p.accent : p.surfaceCard,
+                      foregroundColor: sel ? p.onAccent : p.textPrimary,
+                      onTap: () {
+                        setState(() {
+                          _channel = ch;
+                          _topicValue = '';
+                          _topicLabel = '';
+                          _searchCtrl.clear();
+                        });
+                        unawaited(_reloadSquare());
+                      },
+                    ),
+                  );
+                }),
+                if (widget.controller.topics.isNotEmpty)
+                  PrismStatusChip(
+                    label: _topicLabel.isEmpty ? '分类筛选 ▾' : '分类: $_topicLabel',
+                    backgroundColor: _topicValue.isNotEmpty
+                        ? p.accent
+                        : p.surfaceCard,
+                    foregroundColor: _topicValue.isNotEmpty
+                        ? p.onAccent
+                        : p.textPrimary,
+                    onTap: _showTopicPicker,
                   ),
-                );
-              }).toList(growable: false),
+              ],
             ),
           ),
-        ],
-        const SizedBox(height: 8),
-        Expanded(
-          child: widget.controller.loadingSquare && list.isEmpty
-              ? const Center(child: CircularProgressIndicator())
-              : list.isEmpty
-              ? Center(
+          const SizedBox(height: 8),
+
+          // 五育快筛 + 隐藏已结束
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: <Widget>[
+                PrismStatusChip(
+                  label: '全部五育',
+                  backgroundColor: _squareCatFilter == null
+                      ? p.accentContainer
+                      : p.surfaceBlock,
+                  foregroundColor: _squareCatFilter == null
+                      ? p.onAccentContainer
+                      : p.textSecondary,
+                  onTap: () => setState(() => _squareCatFilter = null),
+                ),
+                const SizedBox(width: 6),
+                ...FiveEduCategory.values.map((FiveEduCategory c) {
+                  final bool sel = _squareCatFilter == c;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: PrismStatusChip(
+                      label: c.label,
+                      backgroundColor: sel
+                          ? c.color.withValues(alpha: 0.2)
+                          : p.surfaceBlock,
+                      foregroundColor: sel ? c.color : p.textSecondary,
+                      onTap: () => setState(() {
+                        _squareCatFilter = sel ? null : c;
+                      }),
+                    ),
+                  );
+                }),
+                PrismStatusChip(
+                  label: _hideEndedSquare ? '✓ 仅看未结束' : '隐藏已结束',
+                  backgroundColor: _hideEndedSquare
+                      ? p.successContainer
+                      : p.surfaceBlock,
+                  foregroundColor: _hideEndedSquare
+                      ? p.onSuccessContainer
+                      : p.textSecondary,
+                  onTap: () =>
+                      setState(() => _hideEndedSquare = !_hideEndedSquare),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+
+          if (widget.controller.loadingSquare) ...<Widget>[
+            LinearProgressIndicator(minHeight: 2, color: p.accent),
+            const SizedBox(height: 10),
+          ],
+          if (widget.controller.error != null)
+            _buildErrorBanner(p, _reloadSquare),
+
+          if (list.isEmpty && !widget.controller.loadingSquare)
+            PrismCard(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 28),
                   child: Text(
-                    widget.controller.error ?? '暂无匹配的第二课堂活动',
+                    all.isEmpty ? '当前榜单暂无活动，试试切换「最新活动」或搜索关键词' : '当前五育/状态筛选下暂无匹配活动',
+                    textAlign: TextAlign.center,
                     style: PrismTypography.footnote.copyWith(
                       color: p.textSecondary,
                     ),
                   ),
-                )
-              : RefreshIndicator(
-                  color: p.accent,
-                  onRefresh: () => widget.controller.loadSquare(
-                    channel: _channel,
-                    keyword: _searchCtrl.text,
-                    topicValue: _selectedTopic,
-                  ),
-                  child: ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(
-                      PrismSpacing.pageHorizontal,
-                      0,
-                      PrismSpacing.pageHorizontal,
-                      PrismSpacing.xxl,
-                    ),
-                    itemCount: list.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 10),
-                    itemBuilder: (_, int i) => _ActivityCard(
-                      activity: list[i],
-                      onTap: () => _openActivityDetail(list[i]),
-                    ),
+                ),
+              ),
+            )
+          else ...<Widget>[
+            ...list.map(
+              (SecondClassActivity a) => Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: _ActivityCard(
+                  activity: a,
+                  pinned: widget.controller.isPinnedToTimetable(a.id),
+                  onTap: () => _openDetail(a),
+                  onTogglePin: () => _togglePin(a),
+                ),
+              ),
+            ),
+            if (widget.controller.hasMoreSquare)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: OutlinedButton(
+                  onPressed: widget.controller.loadingMoreSquare
+                      ? null
+                      : widget.controller.loadMoreSquare,
+                  child: Text(
+                    widget.controller.loadingMoreSquare ? '正在加载更多…' : '加载更多活动',
                   ),
                 ),
-        ),
-      ],
+              ),
+          ],
+        ],
+      ),
     );
   }
 
   Widget _buildMineTab(PrismPalette p) {
-    final List<SecondClassActivity> list = widget.controller.myActivities;
-    return Column(
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            PrismSpacing.pageHorizontal,
-            0,
-            PrismSpacing.pageHorizontal,
-            8,
-          ),
-          child: PrismSegmentedControl<bool>(
+    final List<SecondClassActivity> list = widget.controller.myActivities
+        .where((SecondClassActivity a) {
+          if (_myStatusFilter != null && a.statusAt() != _myStatusFilter) {
+            return false;
+          }
+          return true;
+        })
+        .toList(growable: false);
+
+    return RefreshIndicator(
+      color: p.accent,
+      onRefresh: () => widget.controller.loadMyActivities(isTeam: _myTeam),
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
+        children: <Widget>[
+          PrismSegmentedControl<bool>(
             height: 36,
-            selected: _mineTeamMode,
-            onChanged: (bool isTeam) {
-              setState(() => _mineTeamMode = isTeam);
-              unawaited(widget.controller.loadMyActivities(isTeam: isTeam));
+            selected: _myTeam,
+            onChanged: (bool v) {
+              setState(() => _myTeam = v);
+              unawaited(widget.controller.loadMyActivities(isTeam: v));
             },
             items: const <PrismSegmentItem<bool>>[
               PrismSegmentItem<bool>(value: false, label: '个人活动'),
               PrismSegmentItem<bool>(value: true, label: '团队活动'),
             ],
           ),
-        ),
-        Expanded(
-          child: widget.controller.loadingMine && list.isEmpty
-              ? const Center(child: CircularProgressIndicator())
-              : RefreshIndicator(
-                  color: p.accent,
-                  onRefresh: () =>
-                      widget.controller.loadMyActivities(isTeam: _mineTeamMode),
-                  child: list.isEmpty
-                      ? ListView(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          children: <Widget>[
-                            const SizedBox(height: 80),
-                            Center(
-                              child: Text(
-                                widget.controller.error ?? '暂无已报名的活动',
-                                style: PrismTypography.footnote.copyWith(
-                                  color: p.textSecondary,
-                                ),
-                              ),
-                            ),
-                          ],
-                        )
-                      : ListView.separated(
-                          padding: const EdgeInsets.fromLTRB(
-                            PrismSpacing.pageHorizontal,
-                            0,
-                            PrismSpacing.pageHorizontal,
-                            PrismSpacing.xxl,
-                          ),
-                          itemCount: list.length,
-                          separatorBuilder: (_, _) =>
-                              const SizedBox(height: 10),
-                          itemBuilder: (_, int i) => _ActivityCard(
-                            activity: list[i],
-                            onTap: () => _openActivityDetail(list[i]),
-                          ),
-                        ),
+          const SizedBox(height: 10),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: <Widget>[
+                PrismStatusChip(
+                  label: '全部状态',
+                  backgroundColor: _myStatusFilter == null
+                      ? p.accent
+                      : p.surfaceCard,
+                  foregroundColor: _myStatusFilter == null
+                      ? p.onAccent
+                      : p.textPrimary,
+                  onTap: () => setState(() => _myStatusFilter = null),
                 ),
-        ),
-      ],
+                const SizedBox(width: 6),
+                ...SecondClassActivityStatus.values.map((
+                  SecondClassActivityStatus st,
+                ) {
+                  final bool sel = _myStatusFilter == st;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: PrismStatusChip(
+                      label: st.label,
+                      backgroundColor: sel ? p.accent : p.surfaceCard,
+                      foregroundColor: sel ? p.onAccent : p.textPrimary,
+                      onTap: () => setState(() => _myStatusFilter = sel ? null : st),
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          PrismCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        '课表日程轻量展示二课活动',
+                        style: PrismTypography.subheadline.copyWith(
+                          color: p.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        '已钉选 ${widget.controller.pinnedEvents.length} 项活动，长跨度仅在表头提示，不破坏正课格',
+                        style: PrismTypography.caption2.copyWith(
+                          color: p.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Switch.adaptive(
+                  value: widget.controller.syncToTimetable,
+                  onChanged: (bool v) =>
+                      unawaited(widget.controller.setSyncToTimetable(v)),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          if (widget.controller.loadingMine) ...<Widget>[
+            LinearProgressIndicator(minHeight: 2, color: p.accent),
+            const SizedBox(height: 10),
+          ],
+          if (widget.controller.error != null)
+            _buildErrorBanner(
+              p,
+              () => widget.controller.loadMyActivities(isTeam: _myTeam),
+            ),
+          if (list.isEmpty && !widget.controller.loadingMine)
+            PrismCard(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 28),
+                  child: Text(
+                    '暂无报名记录，可前往「活动广场」发现可报名活动',
+                    style: PrismTypography.footnote.copyWith(
+                      color: p.textSecondary,
+                    ),
+                  ),
+                ),
+              ),
+            )
+          else
+            ...list.map(
+              (SecondClassActivity a) => Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: _ActivityCard(
+                  activity: a,
+                  pinned: widget.controller.isPinnedToTimetable(a.id),
+                  onTap: () => _openDetail(a),
+                  onTogglePin: () => _togglePin(a),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
 
-class _BigStat extends StatelessWidget {
-  const _BigStat({
+class _MetricBlock extends StatelessWidget {
+  const _MetricBlock({
     required this.value,
     required this.label,
-    this.highlightLabel = false,
+    this.labelColor,
   });
 
   final String value;
   final String label;
-  final bool highlightLabel;
+  final Color? labelColor;
 
   @override
   Widget build(BuildContext context) {
@@ -1117,12 +1548,12 @@ class _BigStat extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Text(value, style: PrismTypography.metric(28, color: p.textPrimary)),
+        Text(value, style: PrismTypography.metric(26, color: p.textPrimary)),
         const SizedBox(height: 2),
         Text(
           label,
           style: PrismTypography.caption1.copyWith(
-            color: highlightLabel ? p.accent : p.textSecondary,
+            color: labelColor ?? p.textSecondary,
           ),
         ),
       ],
@@ -1130,69 +1561,62 @@ class _BigStat extends StatelessWidget {
   }
 }
 
-class _QuickActionCard extends StatelessWidget {
-  const _QuickActionCard({
+class _QuickGridBtn extends StatelessWidget {
+  const _QuickGridBtn({
     required this.icon,
     required this.tint,
     required this.label,
-    this.badge,
+    required this.onTap,
+    this.badgeCount = 0,
     this.showDot = false,
-    this.onTap,
   });
 
   final IconData icon;
   final Color tint;
   final String label;
-  final String? badge;
+  final VoidCallback onTap;
+  final int badgeCount;
   final bool showDot;
-  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
     return PrismCard(
-      onTap: onTap,
       padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
+      onTap: onTap,
       child: Column(
         children: <Widget>[
           Stack(
             clipBehavior: Clip.none,
             children: <Widget>[
               Icon(icon, size: 22, color: tint),
-              if (badge != null)
+              if (badgeCount > 0 || showDot)
                 Positioned(
-                  right: -12,
-                  top: -6,
+                  right: -6,
+                  top: -4,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 5,
-                      vertical: 1,
+                    padding: badgeCount > 0
+                        ? const EdgeInsets.symmetric(horizontal: 4, vertical: 1)
+                        : EdgeInsets.zero,
+                    constraints: BoxConstraints(
+                      minWidth: badgeCount > 0 ? 15 : 8,
+                      minHeight: badgeCount > 0 ? 15 : 8,
                     ),
                     decoration: BoxDecoration(
                       color: p.danger,
                       borderRadius: BorderRadius.circular(99),
                     ),
-                    child: Text(
-                      badge!,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                )
-              else if (showDot)
-                Positioned(
-                  right: -3,
-                  top: -2,
-                  child: Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: p.danger,
-                      shape: BoxShape.circle,
-                    ),
+                    child: badgeCount > 0
+                        ? Text(
+                            '$badgeCount',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 9,
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          )
+                        : null,
                   ),
                 ),
             ],
@@ -1202,797 +1626,153 @@ class _QuickActionCard extends StatelessWidget {
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: PrismTypography.caption1.copyWith(
-              color: p.textPrimary,
-              fontWeight: FontWeight.w600,
-            ),
+            style: PrismTypography.caption1.copyWith(color: p.textPrimary),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _CategoryProgressRow extends StatelessWidget {
-  const _CategoryProgressRow({
-    required this.category,
-    required this.earned,
-    required this.target,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final FiveEduCategory category;
-  final double earned;
-  final double target;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final PrismPalette p = PrismPalette.of(context);
-    final double ratio = target <= 0 ? 1.0 : (earned / target).clamp(0.0, 1.0);
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(PrismRadius.sm),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-        decoration: selected
-            ? BoxDecoration(
-                color: category.color.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(PrismRadius.sm),
-              )
-            : null,
-        child: Row(
-          children: <Widget>[
-            Container(
-              width: 24,
-              height: 24,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: category.color.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(7),
-              ),
-              child: Text(
-                category.shortLabel,
-                style: TextStyle(
-                  color: category.color,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(99),
-                child: LinearProgressIndicator(
-                  value: ratio,
-                  minHeight: 7,
-                  backgroundColor: p.surfaceBlock,
-                  color: category.color,
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            SizedBox(
-              width: 58,
-              child: Text(
-                '${earned.toStringAsFixed(0)}/${target.toStringAsFixed(0)}',
-                textAlign: TextAlign.end,
-                style: PrismTypography.caption1.copyWith(
-                  color: earned >= target ? p.success : p.textSecondary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
 }
 
 class _ActivityCard extends StatelessWidget {
-  const _ActivityCard({required this.activity, required this.onTap});
+  const _ActivityCard({
+    required this.activity,
+    required this.pinned,
+    required this.onTap,
+    required this.onTogglePin,
+  });
 
   final SecondClassActivity activity;
+  final bool pinned;
   final VoidCallback onTap;
+  final VoidCallback onTogglePin;
 
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
+    final SecondClassActivityStatus st = activity.statusAt();
+    final bool ended = st == SecondClassActivityStatus.ended;
     final FiveEduCategory? cat = activity.category;
+
     return PrismCard(
-      onTap: onTap,
       padding: const EdgeInsets.all(14),
+      onTap: onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Wrap(
-            spacing: 6,
-            runSpacing: 4,
+          Row(
             children: <Widget>[
-              if (activity.statusText.isNotEmpty)
-                PrismStatusChip(label: activity.statusText),
-              if (cat != null)
-                PrismStatusChip(
-                  label: cat.label,
-                  backgroundColor: cat.color.withValues(alpha: 0.14),
-                  foregroundColor: cat.color,
-                ),
-              if (activity.level.isNotEmpty)
-                PrismStatusChip(label: activity.level),
-              if (activity.hoursText.isNotEmpty)
-                PrismStatusChip(
-                  label: '${activity.hoursText} 学时',
-                  backgroundColor: p.accentContainer,
-                  foregroundColor: p.onAccentContainer,
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            activity.title,
-            style: PrismTypography.headline.copyWith(color: p.textPrimary),
-          ),
-          const SizedBox(height: 4),
-          if (activity.organizer.isNotEmpty)
-            Text(
-              '主办：${activity.organizer}',
-              style: PrismTypography.caption1.copyWith(color: p.textSecondary),
-            ),
-          if (activity.startTime.isNotEmpty)
-            Text(
-              '时间：${activity.startTime}',
-              style: PrismTypography.caption1.copyWith(color: p.textSecondary),
-            ),
-          if (activity.location.isNotEmpty)
-            Text(
-              '地点：${activity.location}',
-              style: PrismTypography.caption1.copyWith(color: p.textSecondary),
-            ),
-          if (activity.enrolledCount > 0 || activity.capacity > 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 3),
-              child: Text(
-                activity.capacity > 0
-                    ? '已报名 ${activity.enrolledCount} / ${activity.capacity} 人'
-                    : '已报名 ${activity.enrolledCount} 人（不限人数）',
-                style: PrismTypography.caption2.copyWith(color: p.textTertiary),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 活动详情页（支持多重学时认定、报名/退报、收藏、课程记录、课程评价、同步课表开关与免登网页版）。
-class _SecondClassDetailPage extends StatefulWidget {
-  const _SecondClassDetailPage({
-    required this.controller,
-    required this.initial,
-    required this.onOpenWeb,
-  });
-
-  final SecondClassController controller;
-  final SecondClassActivity initial;
-  final void Function(Uri uri, {String title}) onOpenWeb;
-
-  @override
-  State<_SecondClassDetailPage> createState() => _SecondClassDetailPageState();
-}
-
-class _SecondClassDetailPageState extends State<_SecondClassDetailPage> {
-  late SecondClassActivity _act;
-  bool _loadingDetail = true;
-  bool _submitting = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _act = widget.initial;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadFullDetail());
-  }
-
-  Future<void> _loadFullDetail() async {
-    try {
-      final SecondClassActivity full = await widget.controller
-          .fetchActivityDetail(_act);
-      if (mounted) {
-        setState(() {
-          _act = full;
-          _loadingDetail = false;
-        });
-      }
-    } catch (_) {
-      if (mounted) setState(() => _loadingDetail = false);
-    }
-  }
-
-  Future<void> _toggleEnrol() async {
-    if (_submitting) return;
-    setState(() => _submitting = true);
-    try {
-      final String msg = _act.isEnrolled
-          ? await widget.controller.cancelEnrol(_act.id)
-          : await widget.controller.enrolActivity(_act.id);
-      if (!mounted) return;
-      setState(() => _act = _act.copyWith(isEnrolled: !_act.isEnrolled));
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('操作未成功：$e')));
-    } finally {
-      if (mounted) setState(() => _submitting = false);
-    }
-  }
-
-  Future<void> _toggleCollect() async {
-    final bool next = !_act.collected;
-    try {
-      await widget.controller.toggleCollect(_act.id, collect: next);
-      if (!mounted) return;
-      setState(() => _act = _act.copyWith(collected: next));
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(next ? '已收藏该活动' : '已取消收藏')),
-      );
-    } catch (_) {}
-  }
-
-  void _openRecordsSheet() {
-    int recordTab = 0;
-    showPrismSheet<void>(
-      context: context,
-      title: '课程记录',
-      builder: (BuildContext ctx) {
-        return StatefulBuilder(
-          builder: (BuildContext ctx, StateSetter setSheetState) {
-            final PrismPalette p = PrismPalette.of(ctx);
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  PrismSegmentedControl<int>(
-                    height: 36,
-                    selected: recordTab,
-                    onChanged: (int v) => setSheetState(() => recordTab = v),
-                    items: const <PrismSegmentItem<int>>[
-                      PrismSegmentItem<int>(value: 0, label: '报名名单'),
-                      PrismSegmentItem<int>(value: 1, label: '签到记录'),
-                      PrismSegmentItem<int>(value: 2, label: '成绩公示'),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    height: 300,
-                    child: FutureBuilder<List<SecondClassActivityRecord>>(
-                      key: ValueKey<int>(recordTab),
-                      future: widget.controller.fetchActivityRecords(
-                        acid: _act.id,
-                        orgCode: _act.orgCode,
-                        tab: recordTab,
-                      ),
-                      builder: (
-                        BuildContext ctx,
-                        AsyncSnapshot<List<SecondClassActivityRecord>> snap,
-                      ) {
-                        if (snap.connectionState == ConnectionState.waiting) {
-                          return const Center(
-                            child: CircularProgressIndicator(),
-                          );
-                        }
-                        final List<SecondClassActivityRecord> list =
-                            snap.data ?? const <SecondClassActivityRecord>[];
-                        if (list.isEmpty) {
-                          return Center(
-                            child: Text(
-                              '暂无相关记录',
-                              style: PrismTypography.footnote.copyWith(
-                                color: p.textSecondary,
-                              ),
-                            ),
-                          );
-                        }
-                        return ListView.separated(
-                          itemCount: list.length,
-                          separatorBuilder: (_, _) =>
-                              Divider(height: 12, color: p.divider),
-                          itemBuilder: (_, int i) {
-                            final SecondClassActivityRecord r = list[i];
-                            return Row(
-                              children: <Widget>[
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: <Widget>[
-                                      Text(
-                                        r.title,
-                                        style: PrismTypography.body.copyWith(
-                                          color: p.textPrimary,
-                                        ),
-                                      ),
-                                      if (r.subtitle.isNotEmpty)
-                                        Text(
-                                          r.subtitle,
-                                          style: PrismTypography.caption1
-                                              .copyWith(color: p.textSecondary),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                                if (r.badge.isNotEmpty)
-                                  PrismStatusChip(label: r.badge),
-                              ],
-                            );
-                          },
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  void _openEvaluationSheet() {
-    int stars = 10;
-    final TextEditingController contentCtrl = TextEditingController();
-    final Set<String> chosenTags = <String>{};
-    showPrismSheet<void>(
-      context: context,
-      title: '课程评价',
-      builder: (BuildContext ctx) {
-        return FutureBuilder<
-          ({List<SecondClassEvaluation> items, List<SecondClassEvalTag> tags})
-        >(
-          future: widget.controller.fetchEvaluationsAndTags(_act.id),
-          builder: (BuildContext ctx, snap) {
-            final PrismPalette p = PrismPalette.of(ctx);
-            final List<SecondClassEvaluation> items =
-                snap.data?.items ?? const <SecondClassEvaluation>[];
-            final List<SecondClassEvalTag> tags =
-                snap.data?.tags ?? const <SecondClassEvalTag>[];
-            return StatefulBuilder(
-              builder: (BuildContext ctx, StateSetter setSheetState) {
-                return SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      Text(
-                        '我的评分：$stars / 10 分',
-                        style: PrismTypography.headline.copyWith(
-                          color: p.textPrimary,
-                        ),
-                      ),
-                      Slider(
-                        value: stars.toDouble(),
-                        min: 2,
-                        max: 10,
-                        divisions: 8,
-                        label: '$stars 分',
-                        onChanged: (double v) =>
-                            setSheetState(() => stars = v.round()),
-                      ),
-                      if (tags.isNotEmpty) ...<Widget>[
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: tags.map((SecondClassEvalTag t) {
-                            final bool sel = chosenTags.contains(t.key);
-                            return FilterChip(
-                              label: Text(t.label),
-                              selected: sel,
-                              onSelected: (_) => setSheetState(() {
-                                if (sel) {
-                                  chosenTags.remove(t.key);
-                                } else {
-                                  chosenTags.add(t.key);
-                                }
-                              }),
-                            );
-                          }).toList(growable: false),
-                        ),
-                        const SizedBox(height: 10),
-                      ],
-                      TextField(
-                        controller: contentCtrl,
-                        maxLines: 3,
-                        decoration: const InputDecoration(
-                          labelText: '课程评价内容',
-                          hintText: '写下你的活动收获与建议…',
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      FilledButton(
-                        onPressed: () async {
-                          try {
-                            await widget.controller.submitEvaluation(
-                              acid: _act.id,
-                              star: stars,
-                              content: contentCtrl.text.trim().isEmpty
-                                  ? '活动很有收获'
-                                  : contentCtrl.text.trim(),
-                              tagKeys: chosenTags.toList(growable: false),
-                            );
-                            if (ctx.mounted) Navigator.of(ctx).pop();
-                            if (!mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('课程评价已提交')),
-                            );
-                          } catch (e) {
-                            if (!mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('提交失败：$e')),
-                            );
-                          }
-                        },
-                        child: const Text('提交课程评价'),
-                      ),
-                      if (items.isNotEmpty) ...<Widget>[
-                        const SizedBox(height: PrismSpacing.md),
-                        Text(
-                          '同学评价（${items.length}）',
-                          style: PrismTypography.headline.copyWith(
-                            color: p.textPrimary,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        for (final SecondClassEvaluation e in items.take(8))
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: PrismBlock(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  Text(
-                                    '${e.author.isEmpty ? '同学' : e.author} · ${e.star} 分',
-                                    style: PrismTypography.caption1.copyWith(
-                                      color: p.accent,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    e.content,
-                                    style: PrismTypography.footnote.copyWith(
-                                      color: p.textPrimary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                      ],
-                    ],
-                  ),
-                );
-              },
-            );
-          },
-        );
-      },
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final PrismPalette p = PrismPalette.of(context);
-    final FiveEduCategory? cat = _act.category;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('活动详情'),
-        actions: <Widget>[
-          IconButton(
-            tooltip: '课程记录',
-            onPressed: _openRecordsSheet,
-            icon: const Icon(Icons.list_alt_rounded),
-          ),
-          IconButton(
-            tooltip: _act.collected ? '取消收藏' : '收藏活动',
-            onPressed: _toggleCollect,
-            icon: Icon(
-              _act.collected
-                  ? Icons.bookmark_rounded
-                  : Icons.bookmark_border_rounded,
-            ),
-          ),
-          TextButton(
-            onPressed: () => widget.onOpenWeb(
-              _act.officialWebDetailUri,
-              title: '活动详情 · 网页版',
-            ),
-            child: const Text('网页版'),
-          ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(
-          PrismSpacing.pageHorizontal,
-          PrismSpacing.xs,
-          PrismSpacing.pageHorizontal,
-          100,
-        ),
-        children: <Widget>[
-          if (_loadingDetail)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 8),
-              child: LinearProgressIndicator(minHeight: 2),
-            ),
-          PrismCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Wrap(
+              Expanded(
+                child: Wrap(
                   spacing: 6,
-                  runSpacing: 6,
+                  runSpacing: 4,
                   children: <Widget>[
-                    if (_act.statusText.isNotEmpty)
-                      PrismStatusChip(label: _act.statusText),
+                    PrismStatusChip(
+                      label: activity.isEnrolled
+                          ? (activity.enrolStatusText.isNotEmpty
+                                ? activity.enrolStatusText
+                                : '已报名')
+                          : st.label,
+                      backgroundColor: ended
+                          ? p.surfaceBlock
+                          : (activity.isEnrolled
+                                ? p.successContainer
+                                : p.accentContainer),
+                      foregroundColor: ended
+                          ? p.textSecondary
+                          : (activity.isEnrolled
+                                ? p.onSuccessContainer
+                                : p.onAccentContainer),
+                    ),
                     if (cat != null)
                       PrismStatusChip(
                         label: cat.label,
                         backgroundColor: cat.color.withValues(alpha: 0.14),
                         foregroundColor: cat.color,
                       ),
-                    if (_act.level.isNotEmpty)
-                      PrismStatusChip(label: _act.level),
-                    if (_act.creditTiers.length > 1)
+                    if (activity.level.isNotEmpty)
                       PrismStatusChip(
-                        label: '${_act.creditTiers.length} 档认定',
+                        label: activity.level,
+                        backgroundColor: p.surfaceBlock,
+                        foregroundColor: p.textSecondary,
+                      ),
+                    if (activity.creditSummaryBadge.isNotEmpty)
+                      PrismStatusChip(
+                        label: activity.creditSummaryBadge,
                         backgroundColor: p.successContainer,
                         foregroundColor: p.onSuccessContainer,
-                      )
-                    else if (_act.hoursText.isNotEmpty)
-                      PrismStatusChip(
-                        label: '${_act.hoursText} 学时',
-                        backgroundColor: p.accentContainer,
-                        foregroundColor: p.onAccentContainer,
                       ),
                   ],
                 ),
-                const SizedBox(height: PrismSpacing.sm),
-                Text(
-                  _act.title,
-                  style: PrismTypography.title3.copyWith(color: p.textPrimary),
-                ),
-                if (_act.organizer.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 4),
-                  Text(
-                    '主办单位：${_act.organizer}',
-                    style: PrismTypography.footnote.copyWith(
-                      color: p.textSecondary,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: PrismSpacing.cardGap),
-          PrismCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  '活动信息',
-                  style: PrismTypography.headline.copyWith(
-                    color: p.textPrimary,
-                  ),
-                ),
-                const SizedBox(height: PrismSpacing.sm),
-                if (_act.startTime.isNotEmpty)
-                  _InfoRow(
-                    '活动时间',
-                    '${_act.startTime}${_act.endTime.isNotEmpty ? ' ~ ${_act.endTime}' : ''}',
-                  ),
-                if (_act.enrolStart.isNotEmpty)
-                  _InfoRow(
-                    '报名时间',
-                    '${_act.enrolStart}${_act.enrolEnd.isNotEmpty ? ' ~ ${_act.enrolEnd}' : ''}',
-                  ),
-                if (_act.location.isNotEmpty) _InfoRow('活动地点', _act.location),
-                if (_act.campus.isNotEmpty) _InfoRow('适用校区', _act.campus),
-                if (_act.audience.isNotEmpty) _InfoRow('面向组织', _act.audience),
-                if (_act.signType.isNotEmpty) _InfoRow('签到方式', _act.signType),
-                if (_act.advisor.isNotEmpty) _InfoRow('指导老师', _act.advisor),
-                _InfoRow(
-                  '报名情况',
-                  _act.capacity > 0
-                      ? '已报名 ${_act.enrolledCount} / ${_act.capacity} 人'
-                      : '已报名 ${_act.enrolledCount} 人（不限人数）',
-                ),
-                if (_act.enrolStatusText.isNotEmpty)
-                  _InfoRow('我的状态', _act.enrolStatusText),
-              ],
-            ),
-          ),
-          if (_act.creditTiers.isNotEmpty) ...<Widget>[
-            const SizedBox(height: PrismSpacing.cardGap),
-            PrismCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    '多重学时认定标准',
-                    style: PrismTypography.headline.copyWith(
-                      color: p.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  for (final CreditTierInfo t in _act.creditTiers)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: PrismBlock(
-                        child: Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: Text(
-                                '${t.roleLabel.isEmpty ? '参与认定' : t.roleLabel} · ${t.categoryLabel}',
-                                style: PrismTypography.footnote.copyWith(
-                                  color: p.textPrimary,
-                                ),
-                              ),
-                            ),
-                            Text(
-                              '${t.hoursText} 学时',
-                              style: PrismTypography.headline.copyWith(
-                                color: p.accent,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
               ),
-            ),
-          ],
-          if (_act.description.isNotEmpty) ...<Widget>[
-            const SizedBox(height: PrismSpacing.cardGap),
-            PrismCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    '活动介绍',
-                    style: PrismTypography.headline.copyWith(
-                      color: p.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    _act.description,
-                    style: PrismTypography.body.copyWith(
-                      color: p.textSecondary,
-                      height: 1.5,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          const SizedBox(height: PrismSpacing.cardGap),
-          PrismCard(
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        '二课活动同步课表日程',
-                        style: PrismTypography.headline.copyWith(
-                          color: p.textPrimary,
-                        ),
-                      ),
-                      Text(
-                        '默认关闭，开启后以轻量角标联动，不破坏原课表布局',
-                        style: PrismTypography.caption1.copyWith(
-                          color: p.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Switch.adaptive(
-                  value: widget.controller.syncToTimetable,
-                  onChanged: (bool v) {
-                    unawaited(widget.controller.setSyncToTimetable(v));
-                    setState(() {});
-                  },
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-          child: Row(
-            children: <Widget>[
-              OutlinedButton.icon(
-                onPressed: _openEvaluationSheet,
-                icon: const Icon(Icons.rate_review_outlined, size: 18),
-                label: const Text('评价'),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: _submitting ? null : _toggleEnrol,
+              if (!ended && activity.startTime.isNotEmpty)
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: pinned ? '移出课表' : '加入课表',
+                  onPressed: onTogglePin,
                   icon: Icon(
-                    _act.isEnrolled
-                        ? Icons.cancel_outlined
-                        : Icons.check_circle_outline_rounded,
-                    size: 18,
-                  ),
-                  label: Text(
-                    _submitting
-                        ? '提交中…'
-                        : (_act.isEnrolled ? '取消报名' : '立即报名'),
+                    pinned
+                        ? Icons.event_available_rounded
+                        : Icons.event_note_outlined,
+                    size: 19,
+                    color: pinned ? p.accent : p.textTertiary,
                   ),
                 ),
-              ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _InfoRow extends StatelessWidget {
-  const _InfoRow(this.label, this.value);
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    final PrismPalette p = PrismPalette.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 7),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          SizedBox(
-            width: 72,
-            child: Text(
-              label,
-              style: PrismTypography.caption1.copyWith(color: p.textTertiary),
-            ),
+          const SizedBox(height: 8),
+          Text(
+            activity.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: PrismTypography.headline.copyWith(color: p.textPrimary),
           ),
-          Expanded(
-            child: Text(
-              value,
-              style: PrismTypography.footnote.copyWith(color: p.textPrimary),
-            ),
+          const SizedBox(height: 6),
+          Text(
+            <String>[
+              if (activity.startTime.isNotEmpty) activity.startTime,
+              if (activity.location.isNotEmpty) activity.location,
+            ].join(' · '),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: PrismTypography.caption1.copyWith(color: p.textSecondary),
           ),
+          if (activity.organizer.isNotEmpty || activity.enrolledCount > 0) ...<Widget>[
+            const SizedBox(height: 4),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    activity.organizer,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: PrismTypography.caption2.copyWith(
+                      color: p.textTertiary,
+                    ),
+                  ),
+                ),
+                Text(
+                  activity.capacity > 0
+                      ? '${activity.enrolledCount}/${activity.capacity}人'
+                      : '已报 ${activity.enrolledCount}人',
+                  style: PrismTypography.caption2.copyWith(
+                    color: p.textTertiary,
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
   }
 }
 
-/// 第二课堂成绩单页（按学期汇总 + 一键生成并分享官方 PDF 成绩单）。
+/// 二课成绩单页（基础/发展学时拆分、五育分布与官方 PDF 一键导出）。
 class _SecondClassTranscriptPage extends StatefulWidget {
-  const _SecondClassTranscriptPage({
-    required this.controller,
-    required this.overview,
-  });
+  const _SecondClassTranscriptPage({required this.controller});
 
   final SecondClassController controller;
-  final SecondClassOverview overview;
 
   @override
   State<_SecondClassTranscriptPage> createState() =>
@@ -2001,267 +1781,227 @@ class _SecondClassTranscriptPage extends StatefulWidget {
 
 class _SecondClassTranscriptPageState
     extends State<_SecondClassTranscriptPage> {
-  bool _exportingPdf = false;
+  bool _exporting = false;
 
-  Future<void> _exportOfficialPdf() async {
-    if (_exportingPdf) return;
-    setState(() => _exportingPdf = true);
+  Future<void> _exportPdf() async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
     try {
-      final File pdf = await widget.controller.downloadOfficialTranscriptPdf();
+      final File pdf = await widget.controller.downloadOfficialTranscriptPdf(
+        email: widget.controller.overview?.profile.email ?? '',
+      );
       await SharePlus.instance.share(
         ShareParams(
           files: <XFile>[XFile(pdf.path, mimeType: 'application/pdf')],
-          subject: '安徽工程大学第二课堂官方成绩单',
+          subject: '安徽工程大学第二课堂成绩单',
         ),
       );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('导出官方成绩单失败：$e')));
+    } on CampusException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('导出官方 PDF 成绩单失败，请稍后重试')));
+      }
     } finally {
-      if (mounted) setState(() => _exportingPdf = false);
+      if (mounted) setState(() => _exporting = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    final Map<String, List<SecondClassCreditItem>> byTerm =
-        widget.overview.itemsByTerm;
+    final SecondClassOverview? ov = widget.controller.overview;
+    final Map<FiveEduCategory, double> byCat = ov?.hoursByCategory ?? const {};
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('二课成绩单'),
+        title: const Text('第二课堂成绩单'),
         actions: <Widget>[
           TextButton.icon(
-            onPressed: _exportingPdf ? null : _exportOfficialPdf,
-            icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
-            label: Text(_exportingPdf ? '生成中…' : '导出 PDF'),
+            onPressed: _exporting ? null : _exportPdf,
+            icon: _exporting
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.picture_as_pdf_outlined, size: 18),
+            label: const Text('导出 PDF'),
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(
-          PrismSpacing.pageHorizontal,
-          PrismSpacing.xs,
-          PrismSpacing.pageHorizontal,
-          PrismSpacing.xxl,
-        ),
-        children: <Widget>[
-          PrismCard(
-            child: Row(
+      body: ov == null
+          ? const Center(child: Text('请先在学分总览页同步数据'))
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
               children: <Widget>[
-                Expanded(
+                PrismCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Text(
-                        '累计 ${widget.overview.totalHours.toStringAsFixed(1)} 学时 · ${widget.overview.items.length} 项',
+                        ov.profile.name.isEmpty ? '我的第二课堂成绩单' : ov.profile.name,
+                        style: PrismTypography.title3.copyWith(
+                          color: p.textPrimary,
+                        ),
+                      ),
+                      if (ov.profile.subtitle.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 4),
+                        Text(
+                          ov.profile.subtitle,
+                          style: PrismTypography.footnote.copyWith(
+                            color: p.textSecondary,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: _MetricBlock(
+                              value: formatSecondClassHours(ov.totalHours),
+                              label: '总学时',
+                            ),
+                          ),
+                          Expanded(
+                            child: _MetricBlock(
+                              value: formatSecondClassHours(ov.totalBaseHours),
+                              label: '基础学时',
+                            ),
+                          ),
+                          Expanded(
+                            child: _MetricBlock(
+                              value: formatSecondClassHours(
+                                ov.totalDevelopmentHours,
+                              ),
+                              label: '发展学时',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                PrismCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        '五育分项汇总',
                         style: PrismTypography.headline.copyWith(
                           color: p.textPrimary,
                         ),
                       ),
-                      if (widget.overview.profile.subtitle.isNotEmpty)
-                        Text(
-                          widget.overview.profile.subtitle,
-                          style: PrismTypography.caption1.copyWith(
-                            color: p.textSecondary,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                FilledButton.icon(
-                  onPressed: _exportingPdf ? null : _exportOfficialPdf,
-                  icon: const Icon(Icons.ios_share_rounded, size: 16),
-                  label: const Text('官方 PDF'),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: PrismSpacing.cardGap),
-          for (final MapEntry<String, List<SecondClassCreditItem>> entry
-              in byTerm.entries) ...<Widget>[
-            PrismCard(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: Text(
-                          entry.key,
-                          style: PrismTypography.headline.copyWith(
-                            color: p.textPrimary,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        '${entry.value.fold<double>(0, (double s, SecondClassCreditItem e) => s + e.hours).toStringAsFixed(1)} 学时',
-                        style: PrismTypography.caption1.copyWith(
-                          color: p.accent,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  for (int i = 0; i < entry.value.length; i++) ...<Widget>[
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                      const SizedBox(height: 10),
+                      ...FiveEduCategory.values.map((FiveEduCategory c) {
+                        final SecondClassCategoryBreakdown? bd =
+                            ov.profile.categoryBreakdown[c.shortLabel];
+                        final double total = bd?.totalHours ?? (byCat[c] ?? 0);
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 5),
+                          child: Row(
                             children: <Widget>[
                               Text(
-                                entry.value[i].title,
-                                style: PrismTypography.body.copyWith(
-                                  color: p.textPrimary,
+                                c.label,
+                                style: PrismTypography.subheadline.copyWith(
+                                  color: c.color,
                                 ),
                               ),
+                              const Spacer(),
+                              if (bd != null)
+                                Text(
+                                  '基础 ${formatSecondClassHours(bd.baseHours)} · 发展 ${formatSecondClassHours(bd.developmentHours)}  ',
+                                  style: PrismTypography.caption1.copyWith(
+                                    color: p.textSecondary,
+                                  ),
+                                ),
                               Text(
-                                '${entry.value[i].categoryName} · ${entry.value[i].date}',
-                                style: PrismTypography.caption2.copyWith(
-                                  color: p.textSecondary,
+                                '${formatSecondClassHours(total)} 学时',
+                                style: PrismTypography.headline.copyWith(
+                                  color: p.textPrimary,
                                 ),
                               ),
                             ],
                           ),
-                        ),
-                        Text(
-                          '+${entry.value[i].hours.toStringAsFixed(1)}',
-                          style: PrismTypography.headline.copyWith(
-                            color: p.accent,
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (i < entry.value.length - 1)
-                      Divider(height: 14, color: p.divider),
-                  ],
-                ],
-              ),
+                        );
+                      }),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: PrismSpacing.cardGap),
-          ],
-        ],
-      ),
     );
   }
 }
 
-/// 二课审批中心（待办 / 已通过 / 未通过，支持原生同意/退回）。
-class _SecondClassApprovalsPage extends StatefulWidget {
-  const _SecondClassApprovalsPage({required this.controller});
+/// 审批中心页（待办 / 已通过 / 未通过 + 同意/退回提交）。
+class _SecondClassApprovalPage extends StatefulWidget {
+  const _SecondClassApprovalPage({required this.controller});
 
   final SecondClassController controller;
 
   @override
-  State<_SecondClassApprovalsPage> createState() =>
-      _SecondClassApprovalsPageState();
+  State<_SecondClassApprovalPage> createState() =>
+      _SecondClassApprovalPageState();
 }
 
-class _SecondClassApprovalsPageState extends State<_SecondClassApprovalsPage> {
+class _SecondClassApprovalPageState extends State<_SecondClassApprovalPage> {
   int _spzt = 0;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(widget.controller.loadApprovals(spzt: _spzt));
-    });
+    unawaited(widget.controller.loadApprovals(spzt: _spzt));
   }
 
-  void _openActionSheet(SecondClassApproval item) {
-    final TextEditingController adviceCtrl = TextEditingController();
-    showPrismSheet<void>(
-      context: context,
-      title: item.title,
-      builder: (BuildContext ctx) {
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              TextField(
-                controller: adviceCtrl,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: '审批意见（退回时必填）',
-                ),
-              ),
-              const SizedBox(height: 14),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () async {
-                        if (adviceCtrl.text.trim().isEmpty) return;
-                        try {
-                          final String msg = await widget.controller
-                              .submitApproval(
-                                item: item,
-                                status: 2,
-                                advice: adviceCtrl.text,
-                              );
-                          if (ctx.mounted) Navigator.of(ctx).pop();
-                          if (!mounted) return;
-                          ScaffoldMessenger.of(
-                            context,
-                          ).showSnackBar(SnackBar(content: Text(msg)));
-                          unawaited(
-                            widget.controller.loadApprovals(spzt: _spzt),
-                          );
-                        } catch (e) {
-                          if (!mounted) return;
-                          ScaffoldMessenger.of(
-                            context,
-                          ).showSnackBar(SnackBar(content: Text('提交失败：$e')));
-                        }
-                      },
-                      child: const Text('退回'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: () async {
-                        try {
-                          final String msg = await widget.controller
-                              .submitApproval(
-                                item: item,
-                                status: 1,
-                                advice: adviceCtrl.text.trim().isEmpty
-                                    ? '同意'
-                                    : adviceCtrl.text.trim(),
-                              );
-                          if (ctx.mounted) Navigator.of(ctx).pop();
-                          if (!mounted) return;
-                          ScaffoldMessenger.of(
-                            context,
-                          ).showSnackBar(SnackBar(content: Text(msg)));
-                          unawaited(
-                            widget.controller.loadApprovals(spzt: _spzt),
-                          );
-                        } catch (e) {
-                          if (!mounted) return;
-                          ScaffoldMessenger.of(
-                            context,
-                          ).showSnackBar(SnackBar(content: Text('提交失败：$e')));
-                        }
-                      },
-                      child: const Text('同意'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        );
-      },
+  Future<void> _handleReview(SecondClassApproval item, int status) async {
+    final TextEditingController ctrl = TextEditingController(
+      text: status == 1 ? '同意' : '',
     );
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text(status == 1 ? '同意审批' : '退回审批'),
+        content: TextField(
+          controller: ctrl,
+          decoration: const InputDecoration(labelText: '审批意见'),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('确认提交'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      final String msg = await widget.controller.submitApproval(
+        item: item,
+        status: status,
+        advice: ctrl.text,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      await widget.controller.loadApprovals(spzt: _spzt);
+    } on CampusException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    }
   }
 
   @override
@@ -2269,74 +2009,75 @@ class _SecondClassApprovalsPageState extends State<_SecondClassApprovalsPage> {
     final PrismPalette p = PrismPalette.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('审批中心')),
-      body: Column(
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              PrismSpacing.pageHorizontal,
-              PrismSpacing.xs,
-              PrismSpacing.pageHorizontal,
-              PrismSpacing.sm,
-            ),
-            child: PrismSegmentedControl<int>(
-              selected: _spzt,
-              onChanged: (int v) {
-                setState(() => _spzt = v);
-                unawaited(widget.controller.loadApprovals(spzt: v));
-              },
-              items: const <PrismSegmentItem<int>>[
-                PrismSegmentItem<int>(value: 0, label: '待审批'),
-                PrismSegmentItem<int>(value: 1, label: '已通过'),
-                PrismSegmentItem<int>(value: 2, label: '未通过'),
-              ],
-            ),
-          ),
-          Expanded(
-            child: ListenableBuilder(
-              listenable: widget.controller,
-              builder: (BuildContext context, _) {
-                final List<SecondClassApproval> list =
-                    widget.controller.approvals;
-                if (widget.controller.loadingApprovals && list.isEmpty) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (list.isEmpty) {
-                  return Center(
-                    child: Text(
-                      '当前暂无审批记录',
-                      style: PrismTypography.footnote.copyWith(
-                        color: p.textSecondary,
-                      ),
-                    ),
-                  );
-                }
-                return ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(
-                    PrismSpacing.pageHorizontal,
-                    0,
-                    PrismSpacing.pageHorizontal,
-                    PrismSpacing.xxl,
-                  ),
-                  itemCount: list.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 10),
-                  itemBuilder: (_, int i) {
-                    final SecondClassApproval a = list[i];
-                    return PrismCard(
-                      onTap: _spzt == 0 ? () => _openActionSheet(a) : null,
-                      padding: const EdgeInsets.all(14),
-                      child: Row(
-                        children: <Widget>[
-                          Expanded(
+      body: ListenableBuilder(
+        listenable: widget.controller,
+        builder: (BuildContext context, _) {
+          final List<SecondClassApproval> items = widget.controller.approvals;
+          return Column(
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+                child: PrismSegmentedControl<int>(
+                  height: 36,
+                  selected: _spzt,
+                  onChanged: (int v) {
+                    setState(() => _spzt = v);
+                    unawaited(widget.controller.loadApprovals(spzt: v));
+                  },
+                  items: const <PrismSegmentItem<int>>[
+                    PrismSegmentItem<int>(value: 0, label: '待审批'),
+                    PrismSegmentItem<int>(value: 1, label: '已通过'),
+                    PrismSegmentItem<int>(value: 2, label: '未通过'),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: widget.controller.loadingApprovals
+                    ? const Center(child: CircularProgressIndicator())
+                    : items.isEmpty
+                    ? Center(
+                        child: Text(
+                          '当前分类下暂无审批事项',
+                          style: PrismTypography.footnote.copyWith(
+                            color: p.textSecondary,
+                          ),
+                        ),
+                      )
+                    : ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                        itemCount: items.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 10),
+                        itemBuilder: (_, int i) {
+                          final SecondClassApproval a = items[i];
+                          return PrismCard(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: <Widget>[
-                                Text(
-                                  a.title,
-                                  style: PrismTypography.headline.copyWith(
-                                    color: p.textPrimary,
-                                  ),
+                                Row(
+                                  children: <Widget>[
+                                    Expanded(
+                                      child: Text(
+                                        a.title,
+                                        style: PrismTypography.headline
+                                            .copyWith(color: p.textPrimary),
+                                      ),
+                                    ),
+                                    PrismStatusChip(
+                                      label: a.statusLabel,
+                                      backgroundColor: a.statusCode == 1
+                                          ? p.successContainer
+                                          : (a.statusCode == 2
+                                                ? p.dangerContainer
+                                                : p.warningContainer),
+                                      foregroundColor: a.statusCode == 1
+                                          ? p.onSuccessContainer
+                                          : (a.statusCode == 2
+                                                ? p.onDangerContainer
+                                                : p.onWarningContainer),
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(height: 3),
+                                const SizedBox(height: 6),
                                 Text(
                                   <String>[
                                     if (a.applicant.isNotEmpty) a.applicant,
@@ -2347,70 +2088,280 @@ class _SecondClassApprovalsPageState extends State<_SecondClassApprovalsPage> {
                                     color: p.textSecondary,
                                   ),
                                 ),
+                                if (_spzt == 0) ...<Widget>[
+                                  const SizedBox(height: 10),
+                                  Row(
+                                    children: <Widget>[
+                                      Expanded(
+                                        child: OutlinedButton(
+                                          onPressed: () => _handleReview(a, 2),
+                                          child: const Text('退回'),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: FilledButton(
+                                          onPressed: () => _handleReview(a, 1),
+                                          child: const Text('同意'),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                               ],
                             ),
-                          ),
-                          PrismStatusChip(label: a.statusLabel),
-                        ],
+                          );
+                        },
                       ),
-                    );
-                  },
-                );
-              },
-            ),
-          ),
-        ],
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 }
 
-/// 第二课堂官方网页版兜底页（打开前自动同步统一身份认证与 2ndc Cookie，免二次登录）。
-class _SecondClassWebPage extends StatefulWidget {
-  const _SecondClassWebPage({required this.title, required this.uri});
+/// 预警详情独立页（学年预警 + 毕业预警 + 五育缺口明细与一键寻课）。
+class _SecondClassWarningDetailPage extends StatelessWidget {
+  const _SecondClassWarningDetailPage({
+    required this.controller,
+    required this.onEditConfig,
+    required this.onTapGap,
+  });
 
-  final String title;
-  final Uri uri;
+  final SecondClassController controller;
+  final VoidCallback onEditConfig;
+  final ValueChanged<FiveEduCategory> onTapGap;
 
   @override
-  State<_SecondClassWebPage> createState() => _SecondClassWebPageState();
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    final SecondClassOverview? ov = controller.overview;
+    final SecondClassWarningConfig cfg = controller.warningConfig;
+    final Map<FiveEduCategory, double> byCat = ov?.hoursByCategory ?? const {};
+    final Map<FiveEduCategory, double> gaps = ov?.gapsFor(cfg) ?? const {};
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('预警详情'),
+        actions: <Widget>[
+          TextButton(onPressed: onEditConfig, child: const Text('设置标准')),
+        ],
+      ),
+      body: ov == null
+          ? const Center(child: Text('请先同步学分总览数据'))
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+              children: <Widget>[
+                if (ov.stageWarnings.isNotEmpty) ...<Widget>[
+                  PrismCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          '官方阶段预警核算',
+                          style: PrismTypography.headline.copyWith(
+                            color: p.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        ...ov.stageWarnings.map((SecondClassStageWarning w) {
+                          final String label = w.isGraduationRule
+                              ? '毕业总要求（第${w.startTerm}-${w.endTerm}学期）'
+                              : '阶段要求（第${w.startTerm}-${w.endTerm}学期）';
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: PrismBlock(
+                              child: Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        Text(
+                                          label,
+                                          style: PrismTypography.subheadline
+                                              .copyWith(color: p.textPrimary),
+                                        ),
+                                        Text(
+                                          '已修 ${formatSecondClassHours(w.totalHours)} / ${formatSecondClassHours(w.targetHours)} 学时（基础 ${formatSecondClassHours(w.baseHours)} · 发展 ${formatSecondClassHours(w.devHours)}）',
+                                          style: PrismTypography.caption1
+                                              .copyWith(color: p.textSecondary),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  PrismStatusChip(
+                                    label: w.qualified ? '已达标' : '预警',
+                                    backgroundColor: w.qualified
+                                        ? p.successContainer
+                                        : p.dangerContainer,
+                                    foregroundColor: w.qualified
+                                        ? p.onSuccessContainer
+                                        : p.onDangerContainer,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                PrismCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        '五育分项达标核算',
+                        style: PrismTypography.headline.copyWith(
+                          color: p.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      ...FiveEduCategory.values.map((FiveEduCategory c) {
+                        final double got = byCat[c] ?? 0;
+                        final double target = cfg.categoryTargets[c] ?? 0;
+                        final double? gap = gaps[c];
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Row(
+                            children: <Widget>[
+                              Text(
+                                c.label,
+                                style: PrismTypography.subheadline.copyWith(
+                                  color: c.color,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  '${formatSecondClassHours(got)} / ${formatSecondClassHours(target)} 学时',
+                                  style: PrismTypography.footnote.copyWith(
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              if (gap != null)
+                                PrismStatusChip(
+                                  label:
+                                      '差 ${formatSecondClassHours(gap)} · 找活动 ›',
+                                  backgroundColor: p.dangerContainer,
+                                  foregroundColor: p.onDangerContainer,
+                                  onTap: () => onTapGap(c),
+                                )
+                              else
+                                PrismStatusChip(
+                                  label: '已达标',
+                                  backgroundColor: p.successContainer,
+                                  foregroundColor: p.onSuccessContainer,
+                                ),
+                            ],
+                          ),
+                        );
+                      }),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
 }
 
-class _SecondClassWebPageState extends State<_SecondClassWebPage> {
-  WebViewController? _web;
+/// 系统通知正文阅读页。
+class _SecondClassNoticeDetailPage extends StatefulWidget {
+  const _SecondClassNoticeDetailPage({
+    required this.controller,
+    required this.notice,
+  });
+
+  final SecondClassController controller;
+  final SecondClassNotice notice;
+
+  @override
+  State<_SecondClassNoticeDetailPage> createState() =>
+      _SecondClassNoticeDetailPageState();
+}
+
+class _SecondClassNoticeDetailPageState
+    extends State<_SecondClassNoticeDetailPage> {
+  String? _body;
+  bool _loading = true;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_init());
+    unawaited(_load());
   }
 
-  Future<void> _init() async {
-    await AhpuAuthEngine.instance.syncCookiesToWebView(
-      extraUris: <Uri>[widget.uri],
-      ensureWebVpn: false,
-    );
-    final WebViewController ctrl = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setUserAgent(SecondClassContract.mobileUserAgent);
-    await ctrl.loadRequest(widget.uri);
-    if (mounted) setState(() => _web = ctrl);
+  Future<void> _load() async {
+    try {
+      final String text = await widget.controller.fetchNoticeContent(
+        widget.notice,
+      );
+      if (!mounted) return;
+      setState(() {
+        _body = text.isEmpty ? '暂无详细正文' : text;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _body = '通知正文加载失败，请稍后重试';
+        _loading = false;
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
     return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: '关闭',
-          onPressed: () => Navigator.of(context).pop(),
-          icon: const Icon(Icons.close_rounded),
-        ),
-        title: Text(widget.title),
+      appBar: AppBar(title: const Text('系统通知')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+        children: <Widget>[
+          PrismCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  widget.notice.title,
+                  style: PrismTypography.title3.copyWith(color: p.textPrimary),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  <String>[
+                    if (widget.notice.sender.isNotEmpty) widget.notice.sender,
+                    if (widget.notice.time.isNotEmpty) widget.notice.time,
+                  ].join(' · '),
+                  style: PrismTypography.caption1.copyWith(
+                    color: p.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Divider(height: 1, color: p.divider),
+                const SizedBox(height: 14),
+                if (_loading)
+                  const Center(child: CircularProgressIndicator())
+                else
+                  SelectableText(
+                    _body ?? '',
+                    style: PrismTypography.body.copyWith(
+                      color: p.textPrimary,
+                      height: 1.6,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ),
-      body: _web == null
-          ? const Center(child: CircularProgressIndicator())
-          : WebViewWidget(controller: _web!),
     );
   }
 }

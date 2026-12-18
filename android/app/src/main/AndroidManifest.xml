@@ -215,6 +215,15 @@
                 android:resource="@xml/widget_4x6_info" />
         </receiver>
 
+        <receiver
+            android:name=".ReminderReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.goesblank.ahpu_next.ACTION_TIMETABLE_REMINDER" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />

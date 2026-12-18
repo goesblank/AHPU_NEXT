@@ -353,33 +353,52 @@ private fun Widget4x2Content(payload: WidgetPayload) {
             .padding(12.dp),
     ) {
         WidgetHeader(
-            title = "${payload.weekLabel} · 今明课表",
+            title = if (payload.prefs.dualColumn) {
+                "${payload.weekLabel} · 今明课表"
+            } else {
+                "${payload.weekLabel} · ${payload.todayTitle}"
+            },
             payload = payload,
         )
         Spacer(modifier = GlanceModifier.height(6.dp))
-        Row(
-            modifier = GlanceModifier
-                .fillMaxWidth()
-                .defaultWeight(),
-        ) {
+        if (payload.prefs.dualColumn) {
+            Row(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .defaultWeight(),
+            ) {
+                DayCourseColumn(
+                    title = payload.todayTitle,
+                    courses = payload.today,
+                    accentArgb = payload.accentArgb,
+                    prefs = payload.prefs,
+                    maxItems = 2,
+                    compact = true,
+                    highlight = true,
+                    modifier = GlanceModifier.defaultWeight(),
+                )
+                Spacer(modifier = GlanceModifier.width(8.dp))
+                DayCourseColumn(
+                    title = payload.tomorrowTitle,
+                    courses = payload.tomorrow,
+                    accentArgb = payload.accentArgb,
+                    prefs = payload.prefs,
+                    maxItems = 2,
+                    compact = true,
+                    highlight = false,
+                    modifier = GlanceModifier.defaultWeight(),
+                )
+            }
+        } else {
             DayCourseColumn(
                 title = payload.todayTitle,
                 courses = payload.today,
                 accentArgb = payload.accentArgb,
-                maxItems = 2,
-                compact = true,
+                prefs = payload.prefs,
+                maxItems = 3,
+                compact = false,
                 highlight = true,
-                modifier = GlanceModifier.defaultWeight(),
-            )
-            Spacer(modifier = GlanceModifier.width(8.dp))
-            DayCourseColumn(
-                title = payload.tomorrowTitle,
-                courses = payload.tomorrow,
-                accentArgb = payload.accentArgb,
-                maxItems = 2,
-                compact = true,
-                highlight = false,
-                modifier = GlanceModifier.defaultWeight(),
+                modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
             )
         }
     }
@@ -400,29 +419,44 @@ private fun Widget4x4Content(payload: WidgetPayload) {
             payload = payload,
         )
         Spacer(modifier = GlanceModifier.height(8.dp))
-        Row(
-            modifier = GlanceModifier
-                .fillMaxWidth()
-                .defaultWeight(),
-        ) {
+        if (payload.prefs.dualColumn) {
+            Row(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .defaultWeight(),
+            ) {
+                DayCourseColumn(
+                    title = payload.todayTitle,
+                    courses = payload.today,
+                    accentArgb = payload.accentArgb,
+                    prefs = payload.prefs,
+                    maxItems = 5,
+                    compact = false,
+                    highlight = true,
+                    modifier = GlanceModifier.defaultWeight(),
+                )
+                Spacer(modifier = GlanceModifier.width(8.dp))
+                DayCourseColumn(
+                    title = payload.tomorrowTitle,
+                    courses = payload.tomorrow,
+                    accentArgb = payload.accentArgb,
+                    prefs = payload.prefs,
+                    maxItems = 5,
+                    compact = false,
+                    highlight = false,
+                    modifier = GlanceModifier.defaultWeight(),
+                )
+            }
+        } else {
             DayCourseColumn(
                 title = payload.todayTitle,
                 courses = payload.today,
                 accentArgb = payload.accentArgb,
-                maxItems = 5,
+                prefs = payload.prefs,
+                maxItems = 6,
                 compact = false,
                 highlight = true,
-                modifier = GlanceModifier.defaultWeight(),
-            )
-            Spacer(modifier = GlanceModifier.width(8.dp))
-            DayCourseColumn(
-                title = payload.tomorrowTitle,
-                courses = payload.tomorrow,
-                accentArgb = payload.accentArgb,
-                maxItems = 5,
-                compact = false,
-                highlight = false,
-                modifier = GlanceModifier.defaultWeight(),
+                modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
             )
         }
         WeatherTipStrip(payload.weather)
@@ -434,6 +468,7 @@ private fun DayCourseColumn(
     title: String,
     courses: List<WidgetCourse>,
     accentArgb: Long,
+    prefs: WidgetPrefs,
     maxItems: Int,
     compact: Boolean,
     highlight: Boolean,
@@ -461,7 +496,7 @@ private fun DayCourseColumn(
                 maxLines = 1,
                 modifier = GlanceModifier.defaultWeight(),
             )
-            if (courses.isNotEmpty()) {
+            if (prefs.showRemaining && courses.isNotEmpty()) {
                 Text(
                     text = "${courses.size}节",
                     style = TextStyle(
@@ -504,25 +539,27 @@ private fun DayCourseColumn(
                         ),
                         maxLines = 1,
                     )
-                    val sub = buildString {
-                        append("${course.startNode}-${course.endNode}节")
-                        if (course.room.isNotEmpty()) {
-                            append(" · ")
-                            append(course.room)
-                        }
-                        if (!compact && course.teacher.isNotEmpty()) {
-                            append(" · ")
-                            append(course.teacher)
-                        }
+                    val parts = ArrayList<String>(3)
+                    if (prefs.showNodes) {
+                        parts.add("${course.startNode}-${course.endNode}节")
                     }
-                    Text(
-                        text = sub,
-                        style = TextStyle(
-                            color = WidgetColors.textSecondary,
-                            fontSize = 10.sp,
-                        ),
-                        maxLines = 1,
-                    )
+                    if (prefs.showRoom && course.room.isNotEmpty()) {
+                        parts.add(course.room)
+                    }
+                    if (prefs.showTeacher && !compact && course.teacher.isNotEmpty()) {
+                        parts.add(course.teacher)
+                    }
+                    val sub = parts.joinToString(" · ")
+                    if (sub.isNotEmpty()) {
+                        Text(
+                            text = sub,
+                            style = TextStyle(
+                                color = WidgetColors.textSecondary,
+                                fontSize = 10.sp,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
             if (courses.size > maxItems) {
