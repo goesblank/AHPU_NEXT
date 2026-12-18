@@ -9,14 +9,10 @@
 -keepattributes InnerClasses,EnclosingMethod
 -keepattributes SourceFile,LineNumberTable
 
-# --- 1. Flutter 引擎、插件注册表与本应用原生类 ---
--keep class io.flutter.app.** { *; }
--keep class io.flutter.plugin.** { *; }
--keep class io.flutter.util.** { *; }
--keep class io.flutter.view.** { *; }
--keep class io.flutter.** { *; }
+# --- 1. Flutter 插件注册表与本应用原生类（Flutter 核心类由内置规则自动保留）---
 -keep class io.flutter.plugins.** { *; }
 -keep class com.goesblank.ahpu_next.** { *; }
+-dontwarn com.google.android.play.core.**
 
 # --- 2. AppStartup / WorkManager / Room（Glance 传递依赖，防 AGP 9 冷启动秒退）---
 -keep class androidx.work.impl.WorkDatabase_Impl {
