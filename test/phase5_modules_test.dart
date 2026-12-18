@@ -1429,7 +1429,7 @@ void main() {
         MaterialApp(theme: lightTheme, home: const CalendarPage()),
       );
       await tester.pumpAndSettle();
-      expect(find.textContaining('开学'), findsOneWidget);
+      expect(find.text('周次'), findsOneWidget);
       await tester.fling(
         find.byType(PageView),
         const Offset(-280, 0),
