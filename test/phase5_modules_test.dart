@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:ahpu_next/app/pages/info_pages.dart';
 import 'package:ahpu_next/core/auth/ahpu_auth_engine.dart';

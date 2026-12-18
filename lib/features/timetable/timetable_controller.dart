@@ -997,7 +997,7 @@ class TimetableController extends ChangeNotifier {
       );
       for (final ExamItem e in parsed.exams) {
         final String dedupeKey =
-            '${e.courseName}::${_formatDate(e.date)}::${e.timeRange}';
+            '${e.courseName}::${e.date.year}-${e.date.month}-${e.date.day}::${e.timeRange}';
         if (seenExams.add(dedupeKey)) {
           merged.add(e);
           scheduledNames.add(e.courseName);
