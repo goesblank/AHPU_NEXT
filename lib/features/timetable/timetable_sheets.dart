@@ -183,44 +183,129 @@ void showCourseQuickDetailSheet(
   );
 }
 
-/// 考试单场详情弹窗（供周课表叠显考试卡与首页置顶考试行共用）。
-void showTimetableExamDetailSheet(BuildContext context, ExamItem exam) {
+/// 考试单场详情弹窗（供周课表叠显考试卡、首页置顶考试行与考试页共用）。
+void showTimetableExamDetailSheet(
+  BuildContext context,
+  ExamItem exam, {
+  VoidCallback? onOpenTimetableWeek,
+  VoidCallback? onDelete,
+}) {
+  final DateTime now = DateTime.now();
+  final DateTime todayStart = DateTime(now.year, now.month, now.day);
+  final DateTime exDay = DateTime(exam.date.year, exam.date.month, exam.date.day);
+  final int diffDays = exDay.difference(todayStart).inDays;
+  final bool finished = exam.isFinishedAt(now);
+  final String statusLabel = finished
+      ? '已结束'
+      : (diffDays <= 0
+            ? '今天考试'
+            : (diffDays == 1 ? '明天考试' : '还有 $diffDays 天'));
+  final String placeText = <String>[
+    if (exam.room.isNotEmpty) exam.room,
+    if (exam.seat.isNotEmpty)
+      (exam.seat.contains('座') ? exam.seat : '${exam.seat}号座'),
+  ].join(' · ');
+
   showPrismSheet<void>(
     context: context,
     title: '${exam.courseName} · 考试',
     builder: (BuildContext ctx) {
-      return Padding(
+      final PrismPalette p = PrismPalette.of(ctx);
+      return SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-        child: PrismBlock(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              TimetableDetailRow(
-                icon: Icons.event_rounded,
-                label: '考试日期',
-                value:
-                    '${exam.date.year}年${exam.date.month}月${exam.date.day}日 ${exam.timeRange}',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Align(
+              alignment: Alignment.centerLeft,
+              child: PrismStatusChip(
+                label: statusLabel,
+                backgroundColor: finished
+                    ? p.surfaceBlock
+                    : (diffDays <= 3 ? p.dangerContainer : p.warningContainer),
+                foregroundColor: finished
+                    ? p.textSecondary
+                    : (diffDays <= 3
+                          ? p.onDangerContainer
+                          : p.onWarningContainer),
               ),
-              const SizedBox(height: 10),
-              TimetableDetailRow(
-                icon: Icons.location_on_outlined,
-                label: '考场座位',
-                value: <String>[
-                  if (exam.room.isNotEmpty) exam.room,
-                  if (exam.seat.isNotEmpty) '${exam.seat}号座',
-                ].join(' · '),
+            ),
+            const SizedBox(height: 10),
+            PrismBlock(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  TimetableDetailRow(
+                    icon: Icons.event_rounded,
+                    label: '考试日期',
+                    value:
+                        '${exam.date.year}年${exam.date.month}月${exam.date.day}日 ${exam.timeRange}',
+                  ),
+                  const SizedBox(height: 10),
+                  TimetableDetailRow(
+                    icon: Icons.location_on_outlined,
+                    label: '考场座位',
+                    value: placeText.isEmpty ? '考场待教务公布' : placeText,
+                  ),
+                  if (exam.batchName.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 10),
+                    TimetableDetailRow(
+                      icon: Icons.layers_outlined,
+                      label: '考试批次',
+                      value: exam.batchName,
+                    ),
+                  ],
+                ],
               ),
-              if (exam.batchName.isNotEmpty) ...<Widget>[
-                const SizedBox(height: 10),
-                TimetableDetailRow(
-                  icon: Icons.layers_outlined,
-                  label: '考试批次',
-                  value: exam.batchName,
-                ),
-              ],
+            ),
+            if (onOpenTimetableWeek != null || onDelete != null) ...<Widget>[
+              const SizedBox(height: PrismSpacing.md),
+              Row(
+                children: <Widget>[
+                  if (onOpenTimetableWeek != null)
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          onOpenTimetableWeek();
+                        },
+                        icon: const Icon(
+                          Icons.calendar_month_rounded,
+                          size: 17,
+                        ),
+                        label: const Text(
+                          '查看周课表',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  if (onOpenTimetableWeek != null && onDelete != null)
+                    const SizedBox(width: 10),
+                  if (onDelete != null)
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: p.danger,
+                        ),
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          onDelete();
+                        },
+                        icon: const Icon(Icons.delete_outline_rounded, size: 17),
+                        label: const Text(
+                          '删除考试',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ],
-          ),
+          ],
         ),
       );
     },

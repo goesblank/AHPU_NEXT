@@ -29,15 +29,24 @@ Map<String, dynamic> buildWidgetSyncPayload({
     now: clock,
   );
 
-  // 本周（周一至周日）课表摘要，同步应用「整天调课」规则，供 4×6 小组件及跨天回退使用
+  // 本周（周一至周日）课表与考试摘要，同步应用「整天调课」规则，供 4×6 小组件及跨天回退使用
   final List<Map<String, dynamic>> weekDays = <Map<String, dynamic>>[];
   final TimetableSnapshot? snap = timetable.snapshot;
+  final List<ExamItem> allExams = snap?.exams ?? const <ExamItem>[];
   final DateTime weekMonday = today.subtract(Duration(days: today.weekday - 1));
   for (int dow = 1; dow <= 7; dow++) {
     final DateTime dateOfDow = weekMonday.add(Duration(days: dow - 1));
     final List<ScheduledClass> dayClasses = snap == null
         ? const <ScheduledClass>[]
         : timetable.classesForDate(dateOfDow);
+    final List<ExamItem> dayExams = allExams
+        .where(
+          (ExamItem ex) =>
+              ex.date.year == dateOfDow.year &&
+              ex.date.month == dateOfDow.month &&
+              ex.date.day == dateOfDow.day,
+        )
+        .toList(growable: false);
     weekDays.add(<String, dynamic>{
       'dayOfWeek': dow,
       'label': TimetableScheduleEngine.weekdayLabel(dow),
@@ -54,8 +63,16 @@ Map<String, dynamic> buildWidgetSyncPayload({
             ),
           ),
       ],
+      'exams': <Map<String, dynamic>>[
+        for (final ExamItem ex in dayExams) _encodeRawExam(ex, today: today),
+      ],
     });
   }
+
+  final List<ExamItem> upcomingExams = allExams
+      .where((ExamItem ex) => !ex.isFinishedAt(clock))
+      .toList()
+    ..sort((ExamItem a, ExamItem b) => a.date.compareTo(b.date));
 
   final TimetableSettings ttCfg = timetable.settings;
 
@@ -133,7 +150,16 @@ Map<String, dynamic> buildWidgetSyncPayload({
       'isSevere': travelTip?.isSevere ?? false,
     },
     'todayExams': <Map<String, dynamic>>[
-      for (final ScheduledExamState ex in plan.todayExams) _encodeExam(ex),
+      for (final ScheduledExamState ex in plan.todayExams)
+        _encodeExam(ex, today: today),
+    ],
+    'tomorrowExams': <Map<String, dynamic>>[
+      for (final ScheduledExamState ex in plan.tomorrowExams)
+        _encodeExam(ex, today: today),
+    ],
+    'upcomingExams': <Map<String, dynamic>>[
+      for (final ExamItem ex in upcomingExams.take(3))
+        _encodeRawExam(ex, today: today),
     ],
     'today': <Map<String, dynamic>>[
       for (final ScheduledCourseState st in plan.todayAll)
@@ -219,16 +245,44 @@ Map<String, dynamic> _encodeRawCourse(
   };
 }
 
-Map<String, dynamic> _encodeExam(ScheduledExamState ex) {
+Map<String, dynamic> _encodeExam(
+  ScheduledExamState ex, {
+  required DateTime today,
+}) {
   final DateTime? s = ex.startTime;
   final DateTime? e = ex.endTime;
+  final DateTime exDay = DateTime(
+    ex.exam.date.year,
+    ex.exam.date.month,
+    ex.exam.date.day,
+  );
   return <String, dynamic>{
     'courseName': ex.exam.courseName,
+    'dateText': '${ex.exam.date.month}.${ex.exam.date.day}',
+    'daysLeft': exDay.difference(today).inDays,
     'timeRange': ex.exam.timeRange,
     'room': _compactWidgetRoom(ex.exam.room),
     'seat': ex.exam.seat,
     'startMinutes': s != null ? s.hour * 60 + s.minute : 0,
     'endMinutes': e != null ? e.hour * 60 + e.minute : 0,
+  };
+}
+
+Map<String, dynamic> _encodeRawExam(ExamItem ex, {required DateTime today}) {
+  final ({DateTime? start, DateTime? end}) win =
+      TimetableScheduleEngine.examWindowFor(ex);
+  final DateTime exDay = DateTime(ex.date.year, ex.date.month, ex.date.day);
+  return <String, dynamic>{
+    'courseName': ex.courseName,
+    'dateText': '${ex.date.month}.${ex.date.day}',
+    'daysLeft': exDay.difference(today).inDays,
+    'timeRange': ex.timeRange,
+    'room': _compactWidgetRoom(ex.room),
+    'seat': ex.seat,
+    'startMinutes': win.start != null
+        ? win.start!.hour * 60 + win.start!.minute
+        : 0,
+    'endMinutes': win.end != null ? win.end!.hour * 60 + win.end!.minute : 0,
   };
 }
 

@@ -120,6 +120,8 @@ class HomeSchedulePlan {
     required this.todayDate,
     required this.tomorrowDate,
     required this.todayExams,
+    this.tomorrowExams = const <ScheduledExamState>[],
+    this.nextUpcomingExam,
     required this.todayAll,
     required this.todayActive,
     required this.todayFinished,
@@ -136,6 +138,8 @@ class HomeSchedulePlan {
   final DateTime todayDate;
   final DateTime tomorrowDate;
   final List<ScheduledExamState> todayExams;
+  final List<ScheduledExamState> tomorrowExams;
+  final ExamItem? nextUpcomingExam;
   final List<ScheduledCourseState> todayAll;
   final List<ScheduledCourseState> todayActive;
   final List<ScheduledCourseState> todayFinished;
@@ -150,6 +154,8 @@ class HomeSchedulePlan {
   bool get hadClassesOrExamsToday =>
       todayAll.isNotEmpty || todayExams.isNotEmpty;
 
+  bool get hasTomorrowExam => tomorrowExams.isNotEmpty;
+
   List<ScheduledExamState> get activeTodayExams => todayExams
       .where((ScheduledExamState e) => !e.isFinished)
       .toList(growable: false);
@@ -163,21 +169,54 @@ class HomeSchedulePlan {
     return null;
   }
 
-  /// 供课前天气联动使用的目标课程时间窗口（严格聚焦进行中/下一节或开启预览时的明日首节）。
-  ({DateTime start, DateTime end})? get nextWeatherWindow {
+  ({DateTime start, DateTime end})? get _todayEarliestWindow {
+    ({DateTime start, DateTime end})? best;
     if (todayActive.isNotEmpty) {
       final ScheduledCourseState target = todayActive.first;
-      return (start: target.startTime, end: target.endTime);
+      best = (start: target.startTime, end: target.endTime);
     }
-    if (tomorrowPreviewEnabled && tomorrowClasses.isNotEmpty) {
+    for (final ScheduledExamState ex in activeTodayExams) {
+      if (ex.startTime != null && ex.endTime != null) {
+        if (best == null || ex.startTime!.isBefore(best.start)) {
+          best = (start: ex.startTime!, end: ex.endTime!);
+        }
+        break;
+      }
+    }
+    return best;
+  }
+
+  ({DateTime start, DateTime end})? get _tomorrowEarliestWindow {
+    ({DateTime start, DateTime end})? best;
+    if (tomorrowClasses.isNotEmpty) {
       final ScheduledCourseState target = tomorrowClasses.first;
-      return (start: target.startTime, end: target.endTime);
+      best = (start: target.startTime, end: target.endTime);
+    }
+    for (final ScheduledExamState ex in tomorrowExams) {
+      if (ex.startTime != null && ex.endTime != null) {
+        if (best == null || ex.startTime!.isBefore(best.start)) {
+          best = (start: ex.startTime!, end: ex.endTime!);
+        }
+        break;
+      }
+    }
+    return best;
+  }
+
+  /// 供课前天气联动使用的目标课程或考试时间窗口（严格聚焦进行中/下一节/下一场考试或开启预览时的明日首场）。
+  ({DateTime start, DateTime end})? get nextWeatherWindow {
+    final ({DateTime start, DateTime end})? todayWin = _todayEarliestWindow;
+    if (todayWin != null) return todayWin;
+    if (tomorrowPreviewEnabled) {
+      return _tomorrowEarliestWindow;
     }
     return null;
   }
 
   bool get weatherWindowIsTomorrow =>
-      tomorrowPreviewEnabled && todayActive.isEmpty && tomorrowClasses.isNotEmpty;
+      tomorrowPreviewEnabled &&
+      _todayEarliestWindow == null &&
+      _tomorrowEarliestWindow != null;
 }
 
 /// 课表统一纯逻辑状态引擎（首页、周课表、天气联动、桌面小组件四端共享单一事实来源）。
@@ -355,6 +394,46 @@ abstract final class TimetableScheduleEngine {
       return a.exam.timeRange.compareTo(b.exam.timeRange);
     });
 
+    // 1.5) 明日考试与未来最近一场未结束考试
+    final List<ScheduledExamState> tomorrowExams = <ScheduledExamState>[];
+    final List<ExamItem> futureExams = <ExamItem>[];
+    for (final ExamItem exam in exams) {
+      if (!exam.isFinishedAt(now)) {
+        futureExams.add(exam);
+      }
+      if (exam.date.year == tomorrow.year &&
+          exam.date.month == tomorrow.month &&
+          exam.date.day == tomorrow.day) {
+        final ({DateTime? start, DateTime? end}) win = examWindowFor(exam);
+        tomorrowExams.add(
+          ScheduledExamState(
+            exam: exam,
+            startTime: win.start,
+            endTime: win.end,
+            isOngoing: false,
+            isFinished: false,
+          ),
+        );
+      }
+    }
+    tomorrowExams.sort((ScheduledExamState a, ScheduledExamState b) {
+      final DateTime? as = a.startTime;
+      final DateTime? bs = b.startTime;
+      if (as != null && bs != null) return as.compareTo(bs);
+      return a.exam.timeRange.compareTo(b.exam.timeRange);
+    });
+    futureExams.sort((ExamItem a, ExamItem b) {
+      final int dayCmp = DateTime(
+        a.date.year,
+        a.date.month,
+        a.date.day,
+      ).compareTo(DateTime(b.date.year, b.date.month, b.date.day));
+      if (dayCmp != 0) return dayCmp;
+      return a.timeRange.compareTo(b.timeRange);
+    });
+    final ExamItem? nextUpcomingExam =
+        futureExams.isNotEmpty ? futureExams.first : null;
+
     // 2) 今日课程实时三态
     final List<ScheduledClass> rawToday = List<ScheduledClass>.from(
       classesForDate(today),
@@ -431,10 +510,13 @@ abstract final class TimetableScheduleEngine {
     );
     final bool allFinishedToday = todayActive.isEmpty && !hasActiveExamToday;
     final bool showingTomorrow =
-        showTomorrowWhenDone && allFinishedToday && tomorrowClasses.isNotEmpty;
+        showTomorrowWhenDone &&
+        allFinishedToday &&
+        (tomorrowClasses.isNotEmpty || tomorrowExams.isNotEmpty);
     final bool isTomorrowWeekendNoClass =
         showTomorrowWhenDone &&
         tomorrowClasses.isEmpty &&
+        tomorrowExams.isEmpty &&
         (tomorrow.weekday == DateTime.saturday ||
             tomorrow.weekday == DateTime.sunday);
 
@@ -479,6 +561,8 @@ abstract final class TimetableScheduleEngine {
       todayDate: today,
       tomorrowDate: tomorrow,
       todayExams: List<ScheduledExamState>.unmodifiable(todayExams),
+      tomorrowExams: List<ScheduledExamState>.unmodifiable(tomorrowExams),
+      nextUpcomingExam: nextUpcomingExam,
       todayAll: List<ScheduledCourseState>.unmodifiable(todayAll),
       todayActive: List<ScheduledCourseState>.unmodifiable(todayActive),
       todayFinished: List<ScheduledCourseState>.unmodifiable(todayFinished),

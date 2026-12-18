@@ -246,10 +246,44 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                   title: kAppName,
                   subtitle: '${now.month}月${now.day}日 $weekday · $weekStatus',
                   actions: <Widget>[
-                    PrismFloatingIconButton(
-                      icon: Icons.notifications_none_rounded,
-                      tooltip: '应用公告与说明',
-                      onTap: () => _showAnnouncementSheet(context),
+                    ListenableBuilder(
+                      listenable: Listenable.merge(<Listenable>[
+                        AppUpdateService.instance.downloadState,
+                        timetableController,
+                        bulletinController,
+                      ]),
+                      builder: (BuildContext context, _) {
+                        final bool hasDot = _hasAnnouncementHighlight(now);
+                        return Stack(
+                          clipBehavior: Clip.none,
+                          children: <Widget>[
+                            PrismFloatingIconButton(
+                              icon: Icons.notifications_none_rounded,
+                              tooltip: '应用动态与校园速报',
+                              onTap: () => _showAnnouncementSheet(context),
+                            ),
+                            if (hasDot)
+                              Positioned(
+                                top: 6,
+                                right: 6,
+                                child: IgnorePointer(
+                                  child: Container(
+                                    width: 8,
+                                    height: 8,
+                                    decoration: BoxDecoration(
+                                      color: p.danger,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: p.surfaceCard,
+                                        width: 1.4,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -302,7 +336,7 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                                 onTap: () => showAppUpdateSheet(
                                   context,
                                   release: rel,
-                                  currentVersion: '0.1.5',
+                                  currentVersion: kAppVersion,
                                   isNewer: true,
                                 ),
                                 child: Column(
@@ -637,11 +671,20 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
 
                         final String cardTitle = plan.showingTomorrow
                             ? (plan.hadClassesOrExamsToday
-                                  ? '今日已上完 · 明日课表'
-                                  : '明日课表')
+                                  ? '今日已上完 · 明日安排'
+                                  : (plan.tomorrowExams.isNotEmpty &&
+                                            plan.tomorrowClasses.isEmpty
+                                        ? '明日考试'
+                                        : '明日课表'))
                             : '今日课表';
+                        final String tomorrowCountLabel = <String>[
+                          if (plan.tomorrowExams.isNotEmpty)
+                            '${plan.tomorrowExams.length} 场考试',
+                          if (plan.tomorrowClasses.isNotEmpty)
+                            '${plan.tomorrowClasses.length} 节课',
+                        ].join(' · ');
                         final String cardSubtitle = plan.showingTomorrow
-                            ? '${plan.tomorrowDate.month}月${plan.tomorrowDate.day}日 ${TimetableScheduleEngine.weekdayLabel(plan.tomorrowDate.weekday)} · 共 ${plan.tomorrowClasses.length} 节'
+                            ? '${plan.tomorrowDate.month}月${plan.tomorrowDate.day}日 ${TimetableScheduleEngine.weekdayLabel(plan.tomorrowDate.weekday)} · $tomorrowCountLabel'
                             : '$weekday · $weekStatus';
 
                         return PrismCard(
@@ -890,131 +933,148 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                                                 : (ex.seat.contains('座')
                                                       ? ex.seat
                                                       : '${ex.seat}号座');
-                                            return Row(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: <Widget>[
-                                                Container(
-                                                  width: 3.5,
-                                                  height: 44,
-                                                  margin: const EdgeInsets.only(
-                                                    top: 2,
+                                            return InkWell(
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                              onTap: () =>
+                                                  showTimetableExamDetailSheet(
+                                                    context,
+                                                    ex,
                                                   ),
-                                                  decoration: BoxDecoration(
-                                                    color: p.danger,
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          2,
-                                                        ),
-                                                  ),
-                                                ),
-                                                const SizedBox(width: 10),
-                                                Expanded(
-                                                  child: Column(
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment
-                                                            .start,
-                                                    children: <Widget>[
-                                                      Row(
-                                                        children: <Widget>[
-                                                          Expanded(
-                                                            child: Text(
-                                                              ex.courseName,
-                                                              maxLines: 1,
-                                                              overflow:
-                                                                  TextOverflow
-                                                                      .ellipsis,
-                                                              style: PrismTypography
-                                                                  .subheadline
-                                                                  .copyWith(
-                                                                    color: p
-                                                                        .textPrimary,
-                                                                    fontWeight:
-                                                                        FontWeight
-                                                                            .w700,
-                                                                  ),
+                                              child: Padding(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      vertical: 2,
+                                                    ),
+                                                child: Row(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: <Widget>[
+                                                    Container(
+                                                      width: 3.5,
+                                                      height: 44,
+                                                      margin:
+                                                          const EdgeInsets.only(
+                                                            top: 2,
+                                                          ),
+                                                      decoration: BoxDecoration(
+                                                        color: p.danger,
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              2,
                                                             ),
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 10),
+                                                    Expanded(
+                                                      child: Column(
+                                                        crossAxisAlignment:
+                                                            CrossAxisAlignment
+                                                                .start,
+                                                        children: <Widget>[
+                                                          Row(
+                                                            children: <Widget>[
+                                                              Expanded(
+                                                                child: Text(
+                                                                  ex.courseName,
+                                                                  maxLines: 1,
+                                                                  overflow:
+                                                                      TextOverflow
+                                                                          .ellipsis,
+                                                                  style: PrismTypography
+                                                                      .subheadline
+                                                                      .copyWith(
+                                                                        color: p
+                                                                            .textPrimary,
+                                                                        fontWeight:
+                                                                            FontWeight.w700,
+                                                                      ),
+                                                                ),
+                                                              ),
+                                                              const SizedBox(
+                                                                width: 8,
+                                                              ),
+                                                              Text(
+                                                                countdown,
+                                                                style: PrismTypography
+                                                                    .caption1
+                                                                    .copyWith(
+                                                                      color: urgent
+                                                                          ? p.danger
+                                                                          : p.textSecondary,
+                                                                      fontWeight:
+                                                                          urgent
+                                                                          ? FontWeight.w700
+                                                                          : FontWeight.w500,
+                                                                    ),
+                                                              ),
+                                                            ],
                                                           ),
                                                           const SizedBox(
-                                                            width: 8,
+                                                            height: 2,
                                                           ),
                                                           Text(
-                                                            countdown,
+                                                            '${ex.date.month}月${ex.date.day}日 $wd ${ex.timeRange}',
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
                                                             style: PrismTypography
                                                                 .caption1
                                                                 .copyWith(
-                                                                  color: urgent
-                                                                      ? p.danger
-                                                                      : p.textSecondary,
-                                                                  fontWeight:
-                                                                      urgent
-                                                                      ? FontWeight
-                                                                            .w700
-                                                                      : FontWeight
-                                                                            .w500,
+                                                                  color: p
+                                                                      .textSecondary,
                                                                 ),
                                                           ),
+                                                          if (ex.room
+                                                                  .isNotEmpty ||
+                                                              seatLabel
+                                                                  .isNotEmpty) ...<Widget>[
+                                                            const SizedBox(
+                                                              height: 2,
+                                                            ),
+                                                            Row(
+                                                              children: <Widget>[
+                                                                Expanded(
+                                                                  child: Text(
+                                                                    ex.room
+                                                                            .isEmpty
+                                                                        ? '考场待定'
+                                                                        : ex.room,
+                                                                    maxLines: 1,
+                                                                    overflow:
+                                                                        TextOverflow
+                                                                            .ellipsis,
+                                                                    style: PrismTypography
+                                                                        .caption2
+                                                                        .copyWith(
+                                                                          color:
+                                                                              p.textTertiary,
+                                                                        ),
+                                                                  ),
+                                                                ),
+                                                                if (seatLabel
+                                                                    .isNotEmpty)
+                                                                  Text(
+                                                                    seatLabel,
+                                                                    style: PrismTypography
+                                                                        .caption2
+                                                                        .copyWith(
+                                                                          color:
+                                                                              p.textSecondary,
+                                                                          fontWeight:
+                                                                              FontWeight.w600,
+                                                                        ),
+                                                                  ),
+                                                              ],
+                                                            ),
+                                                          ],
                                                         ],
                                                       ),
-                                                      const SizedBox(height: 2),
-                                                      Text(
-                                                        '${ex.date.month}月${ex.date.day}日 $wd ${ex.timeRange}',
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        style: PrismTypography
-                                                            .caption1
-                                                            .copyWith(
-                                                              color: p
-                                                                  .textSecondary,
-                                                            ),
-                                                      ),
-                                                      if (ex.room.isNotEmpty ||
-                                                          seatLabel
-                                                              .isNotEmpty) ...<Widget>[
-                                                        const SizedBox(
-                                                          height: 2,
-                                                        ),
-                                                        Row(
-                                                          children: <Widget>[
-                                                            Expanded(
-                                                              child: Text(
-                                                                ex.room.isEmpty
-                                                                    ? '考场待定'
-                                                                    : ex.room,
-                                                                maxLines: 1,
-                                                                overflow:
-                                                                    TextOverflow
-                                                                        .ellipsis,
-                                                                style: PrismTypography
-                                                                    .caption2
-                                                                    .copyWith(
-                                                                      color: p
-                                                                          .textTertiary,
-                                                                    ),
-                                                              ),
-                                                            ),
-                                                            if (seatLabel
-                                                                .isNotEmpty)
-                                                              Text(
-                                                                seatLabel,
-                                                                style: PrismTypography
-                                                                    .caption2
-                                                                    .copyWith(
-                                                                      color: p
-                                                                          .textSecondary,
-                                                                      fontWeight:
-                                                                          FontWeight
-                                                                              .w600,
-                                                                    ),
-                                                              ),
-                                                          ],
-                                                        ),
-                                                      ],
-                                                    ],
-                                                  ),
+                                                    ),
+                                                  ],
                                                 ),
-                                              ],
+                                              ),
                                             );
                                           },
                                         ),
@@ -1129,42 +1189,57 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
     required HomeSchedulePlan plan,
     required int maxHomeItems,
   }) {
-    // 场景 A：今日全部结束且切换到明日课表预览
+    // 场景 A：今日全部结束且切换到明日课表/考试预览
     if (plan.showingTomorrow) {
+      final List<ScheduledExamState> tmrExams = plan.tomorrowExams;
       final List<ScheduledCourseState> shown = plan.tomorrowClasses
           .take(maxHomeItems)
           .toList(growable: false);
+      final List<Widget> rows = <Widget>[];
+      for (final ScheduledExamState ex in tmrExams) {
+        if (rows.isNotEmpty) rows.add(Divider(height: 14, color: p.divider));
+        rows.add(
+          _buildHomeExamRow(
+            context,
+            p: p,
+            state: ex,
+            badgeOverride: '明日考试',
+          ),
+        );
+      }
+      for (final ScheduledCourseState c in shown) {
+        if (rows.isNotEmpty) rows.add(Divider(height: 14, color: p.divider));
+        rows.add(
+          _buildHomeCourseRow(context, p: p, course: c, isTomorrow: true),
+        );
+      }
+      if (plan.tomorrowClasses.length > shown.length) {
+        rows.add(
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              '明日共 ${plan.tomorrowClasses.length} 节 · 点击查看完整课表',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: PrismTypography.caption2.copyWith(color: p.textTertiary),
+            ),
+          ),
+        );
+      }
+      if (plan.todayFinished.isNotEmpty) {
+        rows.add(Divider(height: 16, color: p.divider));
+        rows.add(
+          _buildCollapsedFinishedSection(
+            context,
+            p: p,
+            finished: plan.todayFinished,
+          ),
+        );
+      }
       return PrismBlock(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            for (int i = 0; i < shown.length; i++) ...<Widget>[
-              _buildHomeCourseRow(
-                context,
-                p: p,
-                course: shown[i],
-                isTomorrow: true,
-              ),
-              if (i < shown.length - 1) Divider(height: 14, color: p.divider),
-            ],
-            if (plan.tomorrowClasses.length > shown.length) ...<Widget>[
-              const SizedBox(height: 8),
-              Text(
-                '明日共 ${plan.tomorrowClasses.length} 节 · 点击查看完整课表',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: PrismTypography.caption2.copyWith(color: p.textTertiary),
-              ),
-            ],
-            if (plan.todayFinished.isNotEmpty) ...<Widget>[
-              Divider(height: 16, color: p.divider),
-              _buildCollapsedFinishedSection(
-                context,
-                p: p,
-                finished: plan.todayFinished,
-              ),
-            ],
-          ],
+          children: rows,
         ),
       );
     }
@@ -1265,6 +1340,7 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
     }
 
     final NextClassDayPreview? nextDay = plan.nextClassDay;
+    final ExamItem? nextExam = plan.nextUpcomingExam;
     final String headline = plan.todayFinished.isNotEmpty
         ? '今日课程已全部结束'
         : (plan.isTomorrowWeekendNoClass ? '周末无课，好好休息' : '今天没有课');
@@ -1272,15 +1348,24 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
     if (plan.isTomorrowWeekendNoClass && nextDay != null) {
       final ScheduledCourseState first = nextDay.courses.first;
       final String earlyTag = nextDay.hasEarlyEight ? '（含早八）' : '';
+      final String prefix = plan.todayFinished.isNotEmpty ? '周末无课 · ' : '';
       detail =
-          '周末无课，好好休息 · 下一有课日 ${nextDay.dayTitle}$earlyTag 首节 ${first.startTimeText} ${first.item.course.name}';
+          '${prefix}下一有课日 ${nextDay.dayTitle}$earlyTag · 首节 ${first.startTimeText} ${first.item.course.name}';
     } else if (plan.isTomorrowWeekendNoClass) {
-      detail = '周末无课，好好休息';
+      if (nextExam != null) {
+        detail =
+            '近期考试：${nextExam.date.month}月${nextExam.date.day}日 ${nextExam.courseName} · 点击查看完整课表';
+      } else {
+        detail = '近期暂无排课 · 点击查看完整周课表与考试安排';
+      }
     } else if (nextDay != null) {
       final ScheduledCourseState first = nextDay.courses.first;
       final String earlyTag = nextDay.hasEarlyEight ? ' · 含早八' : '';
       detail =
           '${nextDay.dayTitle}共 ${nextDay.courses.length} 节$earlyTag · 首节 ${first.startTimeText} ${first.item.course.name}';
+    } else if (nextExam != null) {
+      detail =
+          '近期考试：${nextExam.date.month}月${nextExam.date.day}日 ${nextExam.courseName}';
     } else {
       detail = '近期暂无排课，享受自由时光';
     }
@@ -1320,13 +1405,17 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
     BuildContext context, {
     required PrismPalette p,
     required ScheduledExamState state,
+    String? badgeOverride,
   }) {
     final ExamItem ex = state.exam;
     final String meta = <String>[
       if (ex.timeRange.isNotEmpty) ex.timeRange,
       if (ex.room.isNotEmpty) ex.room,
-      if (ex.seat.isNotEmpty) '${ex.seat}号座',
+      if (ex.seat.isNotEmpty)
+        (ex.seat.contains('座') ? ex.seat : '${ex.seat}号座'),
     ].join(' · ');
+    final String badgeLabel =
+        badgeOverride ?? (state.isOngoing ? '考试中' : '考试');
     return InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: () => showTimetableExamDetailSheet(context, ex),
@@ -1361,7 +1450,7 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                           shape: PrismShape.pill(),
                         ),
                         child: Text(
-                          state.isOngoing ? '考试中' : '考试',
+                          badgeLabel,
                           style: PrismTypography.caption2.copyWith(
                             color: p.onDangerContainer,
                             fontWeight: FontWeight.w700,
@@ -1593,12 +1682,59 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
     );
   }
 
+  bool _hasAnnouncementHighlight(DateTime now) {
+    final AppUpdateDownloadState dl = AppUpdateService.instance.downloadState.value;
+    if (dl.isReady || dl.isActive) return true;
+    if (bulletinController.subscribedMatches.isNotEmpty) return true;
+    final List<ExamItem> exams =
+        timetableController.snapshot?.exams ?? const <ExamItem>[];
+    final DateTime todayStart = DateTime(now.year, now.month, now.day);
+    for (final ExamItem ex in exams) {
+      if (ex.isFinishedAt(now)) continue;
+      final int diff = DateTime(
+        ex.date.year,
+        ex.date.month,
+        ex.date.day,
+      ).difference(todayStart).inDays;
+      if (diff <= 3) return true;
+    }
+    return false;
+  }
+
   void _showAnnouncementSheet(BuildContext context) {
     final DateTime now = DateTime.now();
+    final DateTime todayStart = DateTime(now.year, now.month, now.day);
     final AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(now);
+    final AppUpdateDownloadState dl = AppUpdateService.instance.downloadState.value;
+
+    final List<ExamItem> upcomingExams =
+        (timetableController.snapshot?.exams ?? const <ExamItem>[])
+            .where((ExamItem e) => !e.isFinishedAt(now))
+            .toList()
+          ..sort((ExamItem a, ExamItem b) => a.date.compareTo(b.date));
+    final ExamItem? nearestExam = upcomingExams.isNotEmpty
+        ? upcomingExams.first
+        : null;
+    final int? nearestExamDays = nearestExam == null
+        ? null
+        : DateTime(
+            nearestExam.date.year,
+            nearestExam.date.month,
+            nearestExam.date.day,
+          ).difference(todayStart).inDays;
+    final bool showExamAlert =
+        nearestExam != null && nearestExamDays != null && nearestExamDays <= 7;
+
+    final List<BulletinItem> subMatches = bulletinController.subscribedMatches;
+    final List<BulletinItem> recentBulletins = (subMatches.isNotEmpty
+            ? subMatches
+            : bulletinController.items)
+        .take(2)
+        .toList(growable: false);
+
     showPrismSheet<void>(
       context: context,
-      title: '公告与使用说明',
+      title: '应用动态与校园速报',
       builder: (BuildContext ctx) {
         final PrismPalette p = PrismPalette.of(ctx);
         Widget tipRow(IconData icon, Color tint, String title, String desc) {
@@ -1651,14 +1787,14 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
                           Text(
-                            '$kAppName · ${sem.title}',
+                            '$kAppName v$kAppVersion · ${sem.title}',
                             style: PrismTypography.headline.copyWith(
                               color: p.onAccentContainer,
                             ),
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            '当前 ${sem.statusLabelAt(now)} · 原生轻量直连 · 数据仅留本机',
+                            '当前 ${sem.statusLabelAt(now)} · $kAppLicenseName 开源 · 零中转',
                             style: PrismTypography.caption1.copyWith(
                               color: p.onAccentContainer.withValues(alpha: 0.85),
                             ),
@@ -1669,6 +1805,188 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                   ],
                 ),
               ),
+              if ((dl.isReady || dl.isActive) && dl.release != null) ...<Widget>[
+                const SizedBox(height: 10),
+                PrismBlock(
+                  color: dl.isReady ? p.successContainer : p.accentContainer,
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    unawaited(
+                      showAppUpdateSheet(
+                        context,
+                        release: dl.release!,
+                        currentVersion: kAppVersion,
+                        isNewer: true,
+                      ),
+                    );
+                  },
+                  child: Row(
+                    children: <Widget>[
+                      Icon(
+                        dl.isReady
+                            ? Icons.install_mobile_rounded
+                            : Icons.downloading_rounded,
+                        size: 18,
+                        color: dl.isReady
+                            ? p.onSuccessContainer
+                            : p.onAccentContainer,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              dl.isReady
+                                  ? '新版本 ${dl.release!.tag} 已校验就绪'
+                                  : '正在后台下载 ${dl.release!.tag}${dl.percent != null ? ' · ${dl.percent}%' : ''}',
+                              style: PrismTypography.subheadline.copyWith(
+                                color: dl.isReady
+                                    ? p.onSuccessContainer
+                                    : p.onAccentContainer,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              dl.isReady ? '点击立即安装更新' : '点击查看下载进度与详情',
+                              style: PrismTypography.caption2.copyWith(
+                                color: (dl.isReady
+                                        ? p.onSuccessContainer
+                                        : p.onAccentContainer)
+                                    .withValues(alpha: 0.82),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: dl.isReady
+                            ? p.onSuccessContainer
+                            : p.onAccentContainer,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (showExamAlert) ...<Widget>[
+                const SizedBox(height: 10),
+                PrismBlock(
+                  color: p.dangerContainer,
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    context.push('/apps/exams');
+                  },
+                  child: Row(
+                    children: <Widget>[
+                      Icon(
+                        Icons.assignment_turned_in_rounded,
+                        size: 18,
+                        color: p.onDangerContainer,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              '${nearestExamDays <= 0 ? '今天考试' : (nearestExamDays == 1 ? '明天考试' : '还有 $nearestExamDays 天考试')} · ${nearestExam.courseName}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: PrismTypography.subheadline.copyWith(
+                                color: p.onDangerContainer,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              <String>[
+                                '${nearestExam.date.month}月${nearestExam.date.day}日 ${nearestExam.timeRange}',
+                                if (nearestExam.room.isNotEmpty)
+                                  nearestExam.room,
+                                if (nearestExam.seat.isNotEmpty)
+                                  (nearestExam.seat.contains('座')
+                                      ? nearestExam.seat
+                                      : '${nearestExam.seat}号座'),
+                              ].join(' · '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: PrismTypography.caption2.copyWith(
+                                color: p.onDangerContainer.withValues(
+                                  alpha: 0.85,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: p.onDangerContainer,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (recentBulletins.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 10),
+                PrismBlock(
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    context.push('/apps/bulletin');
+                  },
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Icon(
+                            Icons.campaign_outlined,
+                            size: 16,
+                            color: p.accent,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              subMatches.isNotEmpty ? '订阅公告命中' : '校园最新公告',
+                              style: PrismTypography.caption1.copyWith(
+                                color: p.accent,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 16,
+                            color: p.textTertiary,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      for (int i = 0; i < recentBulletins.length; i++) ...<Widget>[
+                        if (i > 0) Divider(height: 12, color: p.divider),
+                        Text(
+                          recentBulletins[i].title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PrismTypography.footnote.copyWith(
+                            color: p.textPrimary,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        if (recentBulletins[i].date.isNotEmpty)
+                          Text(
+                            '${recentBulletins[i].source.label} · ${recentBulletins[i].date}',
+                            style: PrismTypography.caption2.copyWith(
+                              color: p.textTertiary,
+                            ),
+                          ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               PrismBlock(
                 child: Column(
@@ -1676,22 +1994,46 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                     tipRow(
                       Icons.schedule_rounded,
                       p.accent,
-                      '实时课表、三态倒计时与小组件',
-                      '首页按分钟实时区分上课中/下一节/已结束，自动标出结课、置顶当日考试并在放学后切明日与早八提醒；4 尺寸桌面小组件同步按课程下课点自动刷新。',
+                      '课表与考试全组件联动',
+                      '首页实时区分上课中/下一节/已结束，放学后自动预览明日课表与考试；4 尺寸 Bento 桌面小组件、考前闹钟、校历红标与 .ics 日历全面同步考试安排。',
                     ),
-                    Divider(height: 18, color: p.divider),
+                    Divider(height: 16, color: p.divider),
                     tipRow(
                       Icons.wifi_tethering_rounded,
                       p.success,
-                      '校内外网络自动切换',
-                      '校园网下自动直连教务与电费系统；校外自动经学校 Enlink WebVPN 加密转发，账号密码仅加密保存在本机安全存储。',
+                      '校内外自动切换与零定位权限',
+                      '校园网下直连教务与电费；校外经学校 WebVPN 加密转发，账号凭据仅存本机 Keystore。应用全程零定位权限，无广告与遥测。',
                     ),
-                    Divider(height: 18, color: p.divider),
+                    Divider(height: 16, color: p.divider),
                     tipRow(
                       Icons.auto_stories_outlined,
                       p.info,
-                      '学业成绩、二课与问题反馈',
-                      '支持多学期绩点与成绩同步、二课五育学年预警与活动直达；如需排查网络或网页异常，可在「关于」页连点版本号 5 次开启诊断日志。',
+                      '学业成绩、实时作息与 VPN 更新',
+                      '支持学业概览/成绩单丝滑滑切、作息表实时跟进与 VPN 双路由应用内更新；如需排查异常，可在「关于」页连点版本号 5 次开启诊断日志。',
+                    ),
+                    Divider(height: 16, color: p.divider),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Padding(
+                          padding: const EdgeInsets.only(top: 1),
+                          child: Icon(
+                            Icons.gavel_rounded,
+                            size: 15,
+                            color: p.textTertiary,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '$kAppDisclaimer。源代码采用 $kAppLicenseName 协议开源，校徽与手绘地图等素材版权归原权利人所有。',
+                            style: PrismTypography.caption2.copyWith(
+                              color: p.textTertiary,
+                              height: 1.4,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -1700,20 +2042,6 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
               ValueListenableBuilder<bool>(
                 valueListenable: AppLog.instance.diagnosticsEnabled,
                 builder: (BuildContext context, bool diagEnabled, _) {
-                  if (!diagEnabled) {
-                    return FilledButton.icon(
-                      onPressed: () {
-                        Navigator.of(ctx).pop();
-                        context.push('/settings/about');
-                      },
-                      icon: const Icon(Icons.system_update_outlined, size: 17),
-                      label: const Text(
-                        '检查更新',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    );
-                  }
                   return Row(
                     children: <Widget>[
                       Expanded(
@@ -1723,11 +2051,11 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                             context.push('/settings/about');
                           },
                           icon: const Icon(
-                            Icons.system_update_outlined,
+                            Icons.info_outline_rounded,
                             size: 17,
                           ),
                           label: const Text(
-                            '检查更新',
+                            '关于与协议',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -1738,11 +2066,20 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                         child: FilledButton.icon(
                           onPressed: () {
                             Navigator.of(ctx).pop();
-                            context.push('/settings/diagnostics');
+                            context.push(
+                              diagEnabled
+                                  ? '/settings/diagnostics'
+                                  : '/settings/about',
+                            );
                           },
-                          icon: const Icon(Icons.bug_report_outlined, size: 17),
-                          label: const Text(
-                            '诊断与日志',
+                          icon: Icon(
+                            diagEnabled
+                                ? Icons.bug_report_outlined
+                                : Icons.system_update_outlined,
+                            size: 17,
+                          ),
+                          label: Text(
+                            diagEnabled ? '诊断与日志' : '检查更新',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),

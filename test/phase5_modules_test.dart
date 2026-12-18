@@ -3,11 +3,13 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ahpu_next/app/pages/info_pages.dart';
+import 'package:ahpu_next/app/tabs/home_tab.dart';
 import 'package:ahpu_next/app/tabs/profile_tab.dart';
 import 'package:ahpu_next/app/widget_sync.dart';
 import 'package:ahpu_next/app/widgets/update_dialog.dart';
 import 'package:ahpu_next/core/auth/ahpu_auth_engine.dart';
 import 'package:ahpu_next/core/calendar/ahpu_calendar.dart';
+import 'package:ahpu_next/core/config/app_meta.dart';
 import 'package:ahpu_next/core/config/campus_config.dart';
 import 'package:ahpu_next/core/design/prism.dart';
 import 'package:ahpu_next/core/logging/app_log.dart';
@@ -25,6 +27,7 @@ import 'package:ahpu_next/features/bulletin/bulletin_page.dart';
 import 'package:ahpu_next/features/calendar/calendar_page.dart';
 import 'package:ahpu_next/features/campus_map/campus_map_data.dart';
 import 'package:ahpu_next/features/campus_map/campus_map_page.dart';
+import 'package:ahpu_next/features/electricity/electricity_controller.dart';
 import 'package:ahpu_next/features/library/library_controller.dart';
 import 'package:ahpu_next/features/pe_test/pe_test_page.dart';
 import 'package:ahpu_next/features/second_class/second_class_controller.dart';
@@ -34,6 +37,7 @@ import 'package:ahpu_next/features/services/campus_webview_page.dart';
 import 'package:ahpu_next/features/timetable/timetable_controller.dart';
 import 'package:ahpu_next/features/timetable/timetable_models.dart';
 import 'package:ahpu_next/features/timetable/timetable_page.dart';
+import 'package:ahpu_next/features/timetable/timetable_schedule_engine.dart';
 import 'package:ahpu_next/features/timetable/timetable_settings_page.dart';
 import 'package:ahpu_next/features/weather/weather_controller.dart';
 import 'package:ahpu_next/features/weather/weather_models.dart';
@@ -1790,6 +1794,311 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('2025-2026-2 课程成绩'), findsOneWidget);
       expect(find.text('大学物理 A'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('v0.1.7 OSS compliance, Bell Hub & Full Exam Linkage', () {
+    test('ScheduleEngine activates tomorrow view & weather window for tomorrow exam without classes', () {
+      final DateTime now = DateTime(2026, 12, 18, 21, 0); // 周五晚，今日无课，明日周六有考试
+      final ExamItem satExam = ExamItem(
+        id: 'exam_sat_1',
+        courseName: '计算机网络',
+        date: DateTime(2026, 12, 19),
+        timeRange: '09:00-11:00',
+        room: '5J201',
+        seat: '18',
+        batchName: '期末考试',
+      );
+      final HomeSchedulePlan plan = TimetableScheduleEngine.buildPlanFromLookup(
+        now: now,
+        classesForDate: (_) => const <ScheduledClass>[],
+        exams: <ExamItem>[satExam],
+      );
+
+      expect(plan.showingTomorrow, isTrue);
+      expect(plan.tomorrowExams.length, 1);
+      expect(plan.tomorrowExams.first.exam.courseName, '计算机网络');
+      expect(plan.nextUpcomingExam?.id, 'exam_sat_1');
+      expect(plan.isTomorrowWeekendNoClass, isFalse);
+      expect(plan.nextWeatherWindow, isNotNull);
+      expect(plan.nextWeatherWindow!.start, DateTime(2026, 12, 19, 9, 0));
+      expect(plan.weatherWindowIsTomorrow, isTrue);
+    });
+
+    test('Widget sync payload, reminder alarms, ICS export & manual exam add/remove all include exams', () async {
+      final HotCache cache = HotCache.inMemory();
+      final TimetableController tt = TimetableController(
+        auth: AhpuAuthEngine(vault: SecureVault.inMemory()),
+        cache: cache,
+      );
+      final DateTime now = DateTime(2026, 12, 18, 10, 0); // 周五
+      final ExamItem todayEx = ExamItem(
+        id: 'exam_today',
+        courseName: '操作系统',
+        date: DateTime(2026, 12, 18),
+        timeRange: '15:00-17:00',
+        room: 'X512(国际工程师学院)',
+        seat: '09',
+        batchName: '期末考试',
+      );
+      final ExamItem tmrEx = ExamItem(
+        id: 'exam_tmr',
+        courseName: '编译原理',
+        date: DateTime(2026, 12, 19),
+        timeRange: '09:00-11:00',
+        room: 'A101',
+        seat: '22',
+        batchName: '手动添加',
+      );
+      await tt.addManualExam(todayEx);
+      await tt.addManualExam(tmrEx);
+
+      // 1) Widget payload includes todayExams, tomorrowExams, upcomingExams & weekDays[].exams
+      final WeatherController weather = WeatherController(cache: cache);
+      final Map<String, dynamic> payload = buildWidgetSyncPayload(
+        timetable: tt,
+        weather: weather,
+        themeConfig: const PrismThemeConfig(),
+        now: now,
+      );
+      final List<dynamic> todayExams = payload['todayExams'] as List<dynamic>;
+      final List<dynamic> tomorrowExams = payload['tomorrowExams'] as List<dynamic>;
+      final List<dynamic> upcomingExams = payload['upcomingExams'] as List<dynamic>;
+      final List<dynamic> weekDays = payload['weekDays'] as List<dynamic>;
+      expect(todayExams.length, 1);
+      expect((todayExams.first as Map<String, dynamic>)['room'], 'X512');
+      expect(tomorrowExams.length, 1);
+      expect((tomorrowExams.first as Map<String, dynamic>)['courseName'], '编译原理');
+      expect(upcomingExams.length, 2);
+      final Map<String, dynamic> satDay = weekDays[5] as Map<String, dynamic>;
+      expect((satDay['exams'] as List<dynamic>).length, 1);
+
+      // 2) Reminder alarms include pre-exam reminder & next-day exam summary
+      await tt.updateSettings(
+        tt.settings.copyWith(
+          classReminderEnabled: true,
+          nextDayReminderEnabled: true,
+        ),
+      );
+      final List<Map<String, dynamic>> alarms = tt.buildReminderAlarms(now: now);
+      expect(
+        alarms.any((Map<String, dynamic> a) => '${a['title']}'.contains('考试提醒 · 操作系统')),
+        isTrue,
+      );
+      expect(
+        alarms.any(
+          (Map<String, dynamic> a) =>
+              '${a['title']}'.contains('明日考试与课表提醒') &&
+              '${a['body']}'.contains('编译原理'),
+        ),
+        isTrue,
+      );
+
+      // 3) ICS export includes exam VEVENT
+      final String ics = tt.buildIcsContent();
+      expect(ics, contains('SUMMARY:[考试] 操作系统'));
+      expect(ics, contains('SUMMARY:[考试] 编译原理'));
+
+      // 4) Remove manual exam cleans snapshot cleanly
+      await tt.removeManualExam('exam_tmr');
+      expect(tt.snapshot!.exams.length, 1);
+      expect(tt.snapshot!.exams.first.id, 'exam_today');
+    });
+
+    testWidgets('AboutPage renders GPL-3.0 OSS compliance, disclaimer, privacy and licenses entries', (
+      WidgetTester tester,
+    ) async {
+      final ThemeData lightTheme = PrismTheme.build(brightness: Brightness.light);
+      await tester.pumpWidget(
+        MaterialApp(theme: lightTheme, home: const AboutPage()),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('$kAppLicenseName 开源'), findsOneWidget);
+      expect(find.text('非学校官方 · 零中转'), findsOneWidget);
+      expect(find.text('开源与素材版权声明'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('开源许可与第三方依赖'),
+        220,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('隐私说明'), findsOneWidget);
+      expect(find.text('开源许可与第三方依赖'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('HomeTab bell opens dynamic hub with exam countdown & no duplicate weekend copy', (
+      WidgetTester tester,
+    ) async {
+      final HotCache cache = HotCache.inMemory();
+      final AhpuAuthEngine auth = AhpuAuthEngine(vault: SecureVault.inMemory());
+      final TimetableController tt = TimetableController(auth: auth, cache: cache);
+      final DateTime now = DateTime.now();
+      final DateTime soon = DateTime(now.year, now.month, now.day).add(
+        const Duration(days: 2),
+      );
+      await tt.addManualExam(
+        ExamItem(
+          id: 'exam_bell_1',
+          courseName: '信号与系统',
+          date: soon,
+          timeRange: '14:00-16:00',
+          room: '4J102',
+          seat: '12',
+          batchName: '期末考试',
+        ),
+      );
+      final WeatherController weather = WeatherController(cache: cache);
+      final ElectricityController elec = ElectricityController(auth: auth, cache: cache);
+      final BulletinController bulletin = BulletinController(auth: auth, cache: cache);
+
+      final ThemeData lightTheme = PrismTheme.build(brightness: Brightness.light);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: lightTheme,
+          home: Scaffold(
+            body: HomeTab(
+              weatherController: weather,
+              electricityController: elec,
+              timetableController: tt,
+              bulletinController: bulletin,
+              authEngine: auth,
+              useFloatingDock: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 周末无课不会出现两行重复文本
+      expect(find.text('周末无课，好好休息'), findsAtMostNWidgets(1));
+
+      // 点击铃铛弹出动态速报中心
+      await tester.tap(find.byTooltip('应用动态与校园速报'));
+      await tester.pumpAndSettle();
+      expect(find.text('应用动态与校园速报'), findsOneWidget);
+      expect(find.textContaining('信号与系统'), findsWidgets);
+      expect(find.textContaining(kAppLicenseName), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('ExamsPage shows countdown Bento & detail sheet with manual delete', (
+      WidgetTester tester,
+    ) async {
+      final HotCache cache = HotCache.inMemory();
+      final TimetableController tt = TimetableController(
+        auth: AhpuAuthEngine(vault: SecureVault.inMemory()),
+        cache: cache,
+      );
+      final DateTime now = DateTime.now();
+      final DateTime target = DateTime(now.year, now.month, now.day).add(
+        const Duration(days: 3),
+      );
+      await tt.addManualExam(
+        ExamItem(
+          id: 'exam_manual_del',
+          courseName: '自动控制原理',
+          date: target,
+          timeRange: '09:00-11:00',
+          room: '3J205',
+          seat: '07',
+          batchName: '手动添加',
+        ),
+      );
+
+      final ThemeData lightTheme = PrismTheme.build(brightness: Brightness.light);
+      await tester.pumpWidget(
+        MaterialApp(theme: lightTheme, home: ExamsPage(controller: tt)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('距最近一场考试'), findsOneWidget);
+      expect(find.text('自动控制原理'), findsWidgets);
+
+      await tester.tap(find.text('自动控制原理').last);
+      await tester.pumpAndSettle();
+      expect(find.text('删除考试'), findsOneWidget);
+
+      await tester.tap(find.text('删除考试'));
+      await tester.pumpAndSettle();
+      expect(tt.snapshot!.exams, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('CalendarPage marks exam date on grid and displays exam details when selected', (
+      WidgetTester tester,
+    ) async {
+      final DateTime fixedToday = DateTime(2026, 12, 18, 10, 0);
+      final ThemeData lightTheme = PrismTheme.build(brightness: Brightness.light);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: lightTheme,
+          home: CalendarPage(
+            nowProvider: () => fixedToday,
+            exams: <CalendarExamItem>[
+              CalendarExamItem(
+                id: 'cal_ex_1',
+                courseName: '数字信号处理',
+                date: DateTime(2026, 12, 18),
+                timeRange: '14:30-16:30',
+                room: '5J301',
+                seat: '21',
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('当日 1 场考试'), findsOneWidget);
+      expect(find.text('数字信号处理'), findsOneWidget);
+      expect(find.text('14:30-16:30 · 5J301 · 21号座'), findsOneWidget);
+      expect(find.text('考'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('ScoresPage five-tier Chinese grade badge shows 等级制 instead of repeating 优秀', (
+      WidgetTester tester,
+    ) async {
+      final HotCache cache = HotCache.inMemory();
+      final AcademicSnapshot snap = AcademicSnapshot(
+        overallGpa: '4.00',
+        weightedAvg: '95.00',
+        arithmeticAvg: '95.00',
+        earnedCredits: '1',
+        requiredCredits: '171',
+        gradedCredits: '1',
+        scores: const <ScoreRecord>[
+          ScoreRecord(
+            term: '2026-2027-1',
+            courseName: '美育实践—第二课堂（认定）',
+            courseCode: '47310010',
+            score: '优秀',
+            credit: '1',
+            gradePoint: '4',
+            finalScore: '优秀',
+            category: '通识选修课',
+            passed: true,
+          ),
+        ],
+        fetchedAt: DateTime(2026, 12, 18),
+        hasGradeDetails: true,
+      );
+      await cache.put('academic', 'snapshot', snap.toJson());
+      final AcademicController ctrl = AcademicController(
+        auth: AhpuAuthEngine(vault: SecureVault.inMemory()),
+        cache: cache,
+      )..hydrateSync();
+
+      final ThemeData lightTheme = PrismTheme.build(brightness: Brightness.light);
+      await tester.pumpWidget(
+        MaterialApp(theme: lightTheme, home: ScoresPage(controller: ctrl)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('优秀'), findsOneWidget);
+      expect(find.text('等级制'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

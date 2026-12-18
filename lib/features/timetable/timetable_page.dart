@@ -16,9 +16,10 @@ export 'timetable_sheets.dart';
 
 /// 12 节次安工程周课表页（左右滑动切周、考试卡片叠显、多学期切换、加课/改课、ICS 日历导出与设置）。
 class TimetablePage extends StatefulWidget {
-  const TimetablePage({super.key, required this.controller});
+  const TimetablePage({super.key, required this.controller, this.initialWeek});
 
   final TimetableController controller;
+  final int? initialWeek;
 
   /// 精简周课表格子内的教室名（移除冗长括号校区后缀，如 `X512(国际工程师学院)` → `X512`），
   /// 完整教室名称仍保留在点击课程后的详情弹窗中。
@@ -86,7 +87,8 @@ class _TimetablePageState extends State<TimetablePage> {
     final AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(
       DateTime.now(),
     );
-    _selectedWeek = sem.weekOf(DateTime.now()).clamp(1, sem.maxWeeks);
+    _selectedWeek =
+        (widget.initialWeek ?? sem.weekOf(DateTime.now())).clamp(1, sem.maxWeeks);
     _pageCtrl = PageController(initialPage: _selectedWeek - 1);
     if (widget.controller.snapshot == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {

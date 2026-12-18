@@ -20,6 +20,7 @@ import '../features/second_class/second_class_controller.dart';
 import '../features/second_class/second_class_page.dart';
 import '../features/services/campus_webview_page.dart';
 import '../features/timetable/timetable_controller.dart';
+import '../features/timetable/timetable_models.dart';
 import '../features/timetable/timetable_page.dart';
 import '../features/weather/weather_controller.dart';
 import 'pages/appearance_page.dart';
@@ -133,7 +134,15 @@ GoRouter buildAppRouter({
       // Phase 4 完整原生页面
       GoRoute(
         path: '/apps/timetable',
-        builder: (_, _) => TimetablePage(controller: timetableController),
+        builder: (BuildContext context, GoRouterState state) {
+          final int? initialWeek = int.tryParse(
+            state.uri.queryParameters['week'] ?? '',
+          );
+          return TimetablePage(
+            controller: timetableController,
+            initialWeek: initialWeek,
+          );
+        },
       ),
       GoRoute(
         path: '/apps/exams',
@@ -158,7 +167,26 @@ GoRouter buildAppRouter({
       ),
       GoRoute(
         path: '/apps/calendar',
-        builder: (_, _) => const CalendarPage(),
+        builder: (_, _) => ListenableBuilder(
+          listenable: timetableController,
+          builder: (BuildContext context, _) {
+            final List<CalendarExamItem> calExams =
+                (timetableController.snapshot?.exams ?? const <ExamItem>[])
+                    .map(
+                      (ExamItem ex) => CalendarExamItem(
+                        id: ex.id,
+                        courseName: ex.courseName,
+                        date: ex.date,
+                        timeRange: ex.timeRange,
+                        room: ex.room,
+                        seat: ex.seat,
+                        batchName: ex.batchName,
+                      ),
+                    )
+                    .toList(growable: false);
+            return CalendarPage(exams: calExams);
+          },
+        ),
       ),
       GoRoute(
         path: '/apps/campus-map',

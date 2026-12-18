@@ -48,6 +48,7 @@ key.properties
 .env
 .env.*
 .tmp*/
+.stitch/
 test/failures/
 passkey*.json
 *.ahpukey

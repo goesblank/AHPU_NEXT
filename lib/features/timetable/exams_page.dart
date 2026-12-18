@@ -1,10 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../core/calendar/ahpu_calendar.dart';
 import '../../core/design/prism.dart';
 import 'timetable_controller.dart';
 import 'timetable_models.dart';
+import 'timetable_sheets.dart';
 
 /// 考试安排分组页（待考 / 已结束 / 考试时间待定 + 手动添加考试）。
 class ExamsPage extends StatefulWidget {
@@ -123,10 +126,39 @@ class _ExamsPageState extends State<ExamsPage> {
     );
   }
 
+  void _openExamDetail(ExamItem exam) {
+    final AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(exam.date);
+    final int examWeek = sem.weekOf(exam.date);
+    final bool canJumpWeek = examWeek >= 1 && examWeek <= sem.maxWeeks;
+    final bool isManual =
+        exam.batchName == '手动添加' || exam.id.startsWith('exam_');
+    showTimetableExamDetailSheet(
+      context,
+      exam,
+      onOpenTimetableWeek: canJumpWeek
+          ? () {
+              final GoRouter? router = GoRouter.maybeOf(context);
+              if (router != null) {
+                router.push('/apps/timetable?week=$examWeek');
+              }
+            }
+          : null,
+      onDelete: isManual
+          ? () {
+              unawaited(widget.controller.removeManualExam(exam.id));
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('已删除考试「${exam.courseName}」')),
+              );
+            }
+          : null,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
     final DateTime now = DateTime.now();
+    final DateTime todayStart = DateTime(now.year, now.month, now.day);
 
     return Scaffold(
       appBar: AppBar(
@@ -153,12 +185,21 @@ class _ExamsPageState extends State<ExamsPage> {
           final List<ExamItem> all = snap?.exams ?? const <ExamItem>[];
           final List<ExamItem> upcoming = all
               .where((ExamItem e) => !e.isFinishedAt(now))
-              .toList();
+              .toList()
+            ..sort((ExamItem a, ExamItem b) => a.date.compareTo(b.date));
           final List<ExamItem> finished = all
               .where((ExamItem e) => e.isFinishedAt(now))
               .toList();
           final List<UnscheduledExam> unscheduled =
               snap?.unscheduledExams ?? const <UnscheduledExam>[];
+          final ExamItem? nearest = upcoming.isNotEmpty ? upcoming.first : null;
+          final int? nearestDays = nearest == null
+              ? null
+              : DateTime(
+                  nearest.date.year,
+                  nearest.date.month,
+                  nearest.date.day,
+                ).difference(todayStart).inDays;
 
           return RefreshIndicator(
             color: p.accent,
@@ -172,6 +213,21 @@ class _ExamsPageState extends State<ExamsPage> {
                 PrismSpacing.xxl,
               ),
               children: <Widget>[
+                if (upcoming.isNotEmpty ||
+                    finished.isNotEmpty ||
+                    unscheduled.isNotEmpty) ...<Widget>[
+                  _ExamOverviewBentoCard(
+                    nearest: nearest,
+                    nearestDays: nearestDays,
+                    upcomingCount: upcoming.length,
+                    finishedCount: finished.length,
+                    unscheduledCount: unscheduled.length,
+                    onTapNearest: nearest == null
+                        ? null
+                        : () => _openExamDetail(nearest),
+                  ),
+                  const SizedBox(height: PrismSpacing.cardGap),
+                ],
                 if (upcoming.isEmpty && finished.isEmpty && unscheduled.isEmpty)
                   PrismCard(
                     child: Center(
@@ -192,7 +248,14 @@ class _ExamsPageState extends State<ExamsPage> {
                   PrismListGroup(
                     header: '即将考试（${upcoming.length}）',
                     children: upcoming
-                        .map((ExamItem e) => _ExamTile(exam: e, finished: false))
+                        .map(
+                          (ExamItem e) => _ExamTile(
+                            exam: e,
+                            finished: false,
+                            todayStart: todayStart,
+                            onTap: () => _openExamDetail(e),
+                          ),
+                        )
                         .toList(growable: false),
                   ),
                   const SizedBox(height: PrismSpacing.lg),
@@ -201,7 +264,14 @@ class _ExamsPageState extends State<ExamsPage> {
                   PrismListGroup(
                     header: '已结束（${finished.length}）',
                     children: finished
-                        .map((ExamItem e) => _ExamTile(exam: e, finished: true))
+                        .map(
+                          (ExamItem e) => _ExamTile(
+                            exam: e,
+                            finished: true,
+                            todayStart: todayStart,
+                            onTap: () => _openExamDetail(e),
+                          ),
+                        )
                         .toList(growable: false),
                   ),
                   const SizedBox(height: PrismSpacing.lg),
@@ -230,30 +300,207 @@ class _ExamsPageState extends State<ExamsPage> {
   }
 }
 
-class _ExamTile extends StatelessWidget {
-  const _ExamTile({required this.exam, required this.finished});
+class _ExamOverviewBentoCard extends StatelessWidget {
+  const _ExamOverviewBentoCard({
+    required this.nearest,
+    required this.nearestDays,
+    required this.upcomingCount,
+    required this.finishedCount,
+    required this.unscheduledCount,
+    this.onTapNearest,
+  });
 
-  final ExamItem exam;
-  final bool finished;
+  final ExamItem? nearest;
+  final int? nearestDays;
+  final int upcomingCount;
+  final int finishedCount;
+  final int unscheduledCount;
+  final VoidCallback? onTapNearest;
 
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
+    final String badgeText = nearest == null
+        ? '全部考完'
+        : (nearestDays! <= 0
+              ? '今天开考'
+              : (nearestDays == 1 ? '明天开考' : '还有 $nearestDays 天'));
+    final bool urgent = nearest != null && (nearestDays ?? 99) <= 3;
+
+    return PrismCard(
+      radius: PrismRadius.heroCard,
+      onTap: onTapNearest,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(
+                Icons.assignment_turned_in_rounded,
+                size: 18,
+                color: nearest != null ? p.danger : p.success,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  nearest != null ? '距最近一场考试' : '考试进度总览',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: PrismTypography.subheadline.copyWith(
+                    color: p.textSecondary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              PrismStatusChip(
+                label: badgeText,
+                backgroundColor: nearest == null
+                    ? p.successContainer
+                    : (urgent ? p.dangerContainer : p.warningContainer),
+                foregroundColor: nearest == null
+                    ? p.onSuccessContainer
+                    : (urgent ? p.onDangerContainer : p.onWarningContainer),
+              ),
+            ],
+          ),
+          if (nearest != null) ...<Widget>[
+            const SizedBox(height: 8),
+            Text(
+              nearest!.courseName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: PrismTypography.title3.copyWith(color: p.textPrimary),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              <String>[
+                '${nearest!.date.month}月${nearest!.date.day}日 ${nearest!.timeRange}',
+                if (nearest!.room.isNotEmpty) nearest!.room,
+                if (nearest!.seat.isNotEmpty)
+                  (nearest!.seat.contains('座')
+                      ? nearest!.seat
+                      : '${nearest!.seat}号座'),
+              ].join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: PrismTypography.footnote.copyWith(color: p.textSecondary),
+            ),
+          ],
+          const SizedBox(height: PrismSpacing.sm),
+          PrismBlock(
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: _ExamCountCol(
+                    label: '待考',
+                    value: '$upcomingCount',
+                    color: upcomingCount > 0 ? p.danger : p.textPrimary,
+                  ),
+                ),
+                Expanded(
+                  child: _ExamCountCol(
+                    label: '已结束',
+                    value: '$finishedCount',
+                    color: p.textSecondary,
+                  ),
+                ),
+                Expanded(
+                  child: _ExamCountCol(
+                    label: '待定',
+                    value: '$unscheduledCount',
+                    color: unscheduledCount > 0 ? p.warning : p.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ExamCountCol extends StatelessWidget {
+  const _ExamCountCol({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    return Column(
+      children: <Widget>[
+        Text(value, style: PrismTypography.metric(20, color: color)),
+        const SizedBox(height: 2),
+        Text(
+          label,
+          style: PrismTypography.caption2.copyWith(color: p.textSecondary),
+        ),
+      ],
+    );
+  }
+}
+
+class _ExamTile extends StatelessWidget {
+  const _ExamTile({
+    required this.exam,
+    required this.finished,
+    required this.todayStart,
+    required this.onTap,
+  });
+
+  final ExamItem exam;
+  final bool finished;
+  final DateTime todayStart;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    final DateTime exDay = DateTime(
+      exam.date.year,
+      exam.date.month,
+      exam.date.day,
+    );
+    final int diffDays = exDay.difference(todayStart).inDays;
+    final String chipLabel = finished
+        ? '已结束'
+        : (diffDays <= 0
+              ? '今天'
+              : (diffDays == 1 ? '明天' : '$diffDays天后'));
+    final Color chipBg = finished
+        ? p.surfaceBlock
+        : (diffDays <= 3
+              ? p.dangerContainer
+              : (diffDays <= 7 ? p.warningContainer : p.accentContainer));
+    final Color chipFg = finished
+        ? p.textSecondary
+        : (diffDays <= 3
+              ? p.onDangerContainer
+              : (diffDays <= 7 ? p.onWarningContainer : p.onAccentContainer));
+
     final String detail = <String>[
       '${exam.date.month}月${exam.date.day}日 ${exam.timeRange}',
       if (exam.room.isNotEmpty) exam.room,
-      if (exam.seat.isNotEmpty) '${exam.seat}号座',
+      if (exam.seat.isNotEmpty)
+        (exam.seat.contains('座') ? exam.seat : '${exam.seat}号座'),
     ].join(' · ');
     return PrismListTile(
       title: exam.courseName,
       subtitle: detail,
       leadingIcon: Icons.assignment_turned_in_rounded,
       leadingTint: finished ? p.textTertiary : p.danger,
-      showChevron: false,
+      onTap: onTap,
       trailing: PrismStatusChip(
-        label: finished ? '已结束' : '待考',
-        backgroundColor: finished ? p.surfaceBlock : p.dangerContainer,
-        foregroundColor: finished ? p.textSecondary : p.onDangerContainer,
+        label: chipLabel,
+        backgroundColor: chipBg,
+        foregroundColor: chipFg,
       ),
     );
   }

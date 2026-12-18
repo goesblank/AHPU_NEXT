@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -61,8 +62,10 @@ class AboutPage extends StatefulWidget {
 }
 
 class _AboutPageState extends State<AboutPage> {
-  String _rawVersion = '0.1.6';
-  String _version = '0.1.6';
+  static bool _appLicenseRegistered = false;
+
+  String _rawVersion = kAppVersion;
+  String _version = kAppVersion;
   int _versionTapCount = 0;
   Timer? _versionTapResetTimer;
   bool _checkingUpdate = false;
@@ -146,6 +149,40 @@ class _AboutPageState extends State<AboutPage> {
         const SnackBar(content: Text('已复制链接到剪贴板，请在浏览器中打开')),
       );
     }
+  }
+
+  void _showLicenses() {
+    if (!_appLicenseRegistered) {
+      _appLicenseRegistered = true;
+      LicenseRegistry.addLicense(() async* {
+        yield const LicenseEntryWithLineBreaks(
+          <String>['$kAppName ($kAppLicenseName)'],
+          '$kAppName — $kAppDisclaimer\n\n'
+          'Copyright (C) 2026 $kAppAuthor\n'
+          'Repository: $kRepoUrl\n\n'
+          '本应用原创源代码采用 GNU General Public License v3.0 协议开源。\n'
+          '$kAppAssetLicenseNotice',
+        );
+      });
+    }
+    showLicensePage(
+      context: context,
+      applicationName: kAppName,
+      applicationVersion: 'v$_version · $kAppLicenseName',
+      applicationLegalese: '© 2026 $kAppAuthor · $kAppDisclaimer',
+      applicationIcon: Padding(
+        padding: const EdgeInsets.only(top: 8, bottom: 8),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(14),
+          child: Image.asset(
+            'assets/icons/app_icon.png',
+            width: 48,
+            height: 48,
+            errorBuilder: (_, _, _) => const Icon(Icons.school_rounded, size: 42),
+          ),
+        ),
+      ),
+    );
   }
 
   void _showReleaseDialog(AppReleaseInfo rel, {required bool isNewer}) {
@@ -265,9 +302,27 @@ class _AboutPageState extends State<AboutPage> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.center,
+                  children: <Widget>[
+                    PrismStatusChip(
+                      label: '$kAppLicenseName 开源',
+                      backgroundColor: p.accentContainer,
+                      foregroundColor: p.onAccentContainer,
+                    ),
+                    PrismStatusChip(
+                      label: '非学校官方 · 零中转',
+                      backgroundColor: p.surfaceBlock,
+                      foregroundColor: p.textSecondary,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
                 Text(
-                  '面向安徽工程大学打造的独立原生校园客户端，零第三方服务器中转，所有凭据与课程数据仅保存在本机。',
+                  '$kAppDisclaimer。全程零定位权限，无任何第三方服务器中转，所有凭据与课程数据仅加密保存在本机。',
                   textAlign: TextAlign.center,
                   style: PrismTypography.caption1.copyWith(
                     color: p.textSecondary,
@@ -296,6 +351,25 @@ class _AboutPageState extends State<AboutPage> {
                           ),
                         ],
                       ),
+                      const SizedBox(height: 6),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: <Widget>[
+                          Text(
+                            '开源协议',
+                            style: PrismTypography.footnote.copyWith(
+                              color: p.textSecondary,
+                            ),
+                          ),
+                          Text(
+                            kAppLicenseName,
+                            style: PrismTypography.footnote.copyWith(
+                              color: p.accent,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
                       Divider(height: 16, color: p.divider),
                       Text(
                         '核心特性一览',
@@ -306,12 +380,28 @@ class _AboutPageState extends State<AboutPage> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '• 统一身份认证单飞锁与教务防抖节流，校内外自动直连 / WebVPN\n'
-                        '• 实时三态首页课表、结课与早八提示、4 尺寸自动推进桌面小组件\n'
-                        '• 培养计划与全学期成绩多级兜底解析、二课五育预警、电费与课前天气\n'
-                        '• 国内多节点并发竞速检查更新，强制 64 位 SHA-256 校验直装',
+                        '• 统一身份认证单飞锁与教务节流，校内外自动直连 / WebVPN\n'
+                        '• 首页实时课表、4 尺寸 Bento 桌面小组件与全端考试联动\n'
+                        '• 学业概览与成绩单检索、二课五育预警、电费与作息实时跟进\n'
+                        '• 国内多源并发检查更新（兼容 VPN），强制 SHA-256 校验直装',
                         style: PrismTypography.caption1.copyWith(
                           color: p.textSecondary,
+                          height: 1.45,
+                        ),
+                      ),
+                      Divider(height: 16, color: p.divider),
+                      Text(
+                        '开源与素材版权声明',
+                        style: PrismTypography.caption1.copyWith(
+                          color: p.textPrimary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        kAppAssetLicenseNotice,
+                        style: PrismTypography.caption2.copyWith(
+                          color: p.textTertiary,
                           height: 1.45,
                         ),
                       ),
@@ -427,11 +517,25 @@ class _AboutPageState extends State<AboutPage> {
                           onTap: () => context.push('/settings/diagnostics'),
                         ),
                       PrismListTile(
-                        title: 'GitHub 开源仓库',
-                        subtitle: '$kRepoOwner/$kRepoName · 发行版与问题反馈',
+                        title: '隐私说明',
+                        subtitle: '本地优先、零中转、零定位权限与合理使用说明',
+                        leadingIcon: Icons.privacy_tip_outlined,
+                        minimalIcon: true,
+                        onTap: () => context.push('/settings/privacy'),
+                      ),
+                      PrismListTile(
+                        title: '开源许可与第三方依赖',
+                        subtitle: '$kAppLicenseName 声明及开源组件许可清单',
+                        leadingIcon: Icons.gavel_rounded,
+                        minimalIcon: true,
+                        onTap: _showLicenses,
+                      ),
+                      PrismListTile(
+                        title: 'GitHub 开源仓库与反馈',
+                        subtitle: '$kRepoOwner/$kRepoName · 源码、发行版与 Discussions',
                         leadingIcon: Icons.code_rounded,
                         minimalIcon: true,
-                        onTap: () => _openUrl('$kRepoUrl/releases'),
+                        onTap: () => _openUrl(kRepoUrl),
                       ),
                     ],
                   );

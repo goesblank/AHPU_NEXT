@@ -78,12 +78,19 @@ object WidgetRefreshScheduler {
                 if (endMs > nowMs + 5_000L) candidates.add(endMs)
             }
         }
-        if (payload.payloadDate.isEmpty() || payload.payloadDate == todayIso) {
-            for (exam in payload.todayExams) {
-                if (exam.endMinutes > 0) {
-                    val endMs = minuteOfDayToEpochMs(nowCal, exam.endMinutes + 1, extraSeconds = 5)
-                    if (endMs > nowMs + 5_000L) candidates.add(endMs)
-                }
+        val todayExamList = when {
+            payload.payloadDate.isEmpty() || payload.payloadDate == todayIso -> payload.todayExams
+            payload.tomorrowDate == todayIso -> payload.tomorrowExams
+            else -> emptyList()
+        }
+        for (exam in todayExamList) {
+            if (exam.startMinutes > 0) {
+                val startMs = minuteOfDayToEpochMs(nowCal, exam.startMinutes, extraSeconds = 5)
+                if (startMs > nowMs + 5_000L) candidates.add(startMs)
+            }
+            if (exam.endMinutes > 0) {
+                val endMs = minuteOfDayToEpochMs(nowCal, exam.endMinutes + 1, extraSeconds = 5)
+                if (endMs > nowMs + 5_000L) candidates.add(endMs)
             }
         }
 

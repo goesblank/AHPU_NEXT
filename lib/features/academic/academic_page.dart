@@ -1969,11 +1969,21 @@ class _ScoreBadgeVisual {
   final String tierLabel;
 
   static _ScoreBadgeVisual of(ScoreRecord r, PrismPalette p) {
+    final String rawScore = r.score.trim();
+    final bool isChineseTier =
+        rawScore == '优秀' ||
+        rawScore == '良好' ||
+        rawScore == '中等' ||
+        rawScore == '及格' ||
+        rawScore == '不及格' ||
+        rawScore == '通过' ||
+        rawScore == '合格' ||
+        rawScore == '不合格';
     if (!r.passed) {
       return _ScoreBadgeVisual(
         bg: p.dangerContainer,
         fg: p.onDangerContainer,
-        tierLabel: '预警',
+        tierLabel: isChineseTier ? '未通过' : '预警',
       );
     }
     final double? n = r.numericScore;
@@ -1981,27 +1991,27 @@ class _ScoreBadgeVisual {
       return _ScoreBadgeVisual(
         bg: p.accentContainer,
         fg: p.onAccentContainer,
-        tierLabel: '优秀',
+        tierLabel: isChineseTier ? '等级制' : '优秀',
       );
     }
     if (n != null && n >= 80) {
       return _ScoreBadgeVisual(
         bg: p.successContainer,
         fg: p.onSuccessContainer,
-        tierLabel: '良好',
+        tierLabel: isChineseTier ? '等级制' : '良好',
       );
     }
     if (n != null && n >= 70) {
       return _ScoreBadgeVisual(
         bg: p.infoContainer,
         fg: p.onInfoContainer,
-        tierLabel: '中等',
+        tierLabel: isChineseTier ? '等级制' : '中等',
       );
     }
     return _ScoreBadgeVisual(
       bg: p.surfaceBlock,
       fg: p.textPrimary,
-      tierLabel: '通过',
+      tierLabel: isChineseTier ? '等级制' : '通过',
     );
   }
 }

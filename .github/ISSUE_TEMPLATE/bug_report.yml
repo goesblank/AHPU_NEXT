@@ -1,0 +1,49 @@
+name: Bug 反馈
+description: 反馈应用闪退、教务/电费同步异常、小组件显示问题或更新失败
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先确认已在 **隐私脱敏** 前提下移除个人学号、密码与房间号；
+        如需附带日志，可在 App「我的 → 关于」页**连续点击版本号 5 次**开启诊断日志并导出脱敏日志文件。
+  - type: input
+    id: version
+    attributes:
+      label: 应用版本
+      description: 例如 v0.1.7 (10107)
+      placeholder: v0.1.7
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 机型与 Android 版本
+      placeholder: 例如 小米 14 / Android 15 (HyperOS 2)
+    validations:
+      required: true
+  - type: dropdown
+    id: network
+    attributes:
+      label: 网络环境
+      options:
+        - 校园网直连
+        - 校外流量 / Wi-Fi（WebVPN）
+        - 开启了系统代理 / VPN
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤与预期表现
+      placeholder: 请简述你进行了哪些操作、出现了什么异常，以及你期望看到什么结果
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏诊断日志或截图（可选）
+      description: 请勿上传包含明文学号、Cookie 或房间号的原始截图
+    validations:
+      required: false

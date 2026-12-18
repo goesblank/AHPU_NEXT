@@ -698,7 +698,7 @@ class TimetableController extends ChangeNotifier {
     return true;
   }
 
-  /// 手动新增一条考试日程并持久化。
+  /// 手动新增一条考试日程并持久化，同步更新提醒与小组件。
   Future<void> addManualExam(ExamItem exam) async {
     final TimetableSnapshot base =
         _snapshot ??
@@ -712,8 +712,42 @@ class TimetableController extends ChangeNotifier {
     final List<ExamItem> next = <ExamItem>[...base.exams, exam]
       ..sort((ExamItem a, ExamItem b) => a.date.compareTo(b.date));
     _snapshot = base.copyWith(exams: next, fetchedAt: DateTime.now());
+    await _appendLog(
+      title: '手动添加考试',
+      detail: '新增考试「${exam.courseName}」（${_isoDate(exam.date)} ${exam.timeRange}）',
+      kind: 'edit',
+    );
     await _cache.put('timetable', 'snapshot', _snapshot!.toJson());
     notifyListeners();
+    unawaited(pushReminderSchedule());
+  }
+
+  /// 删除一条考试日程（支持手动考试清理）并同步更新提醒与小组件。
+  Future<void> removeManualExam(String examId) async {
+    final TimetableSnapshot? snap = _snapshot;
+    if (snap == null) return;
+    String removedName = '';
+    for (final ExamItem ex in snap.exams) {
+      if (ex.id == examId) {
+        removedName = ex.courseName;
+        break;
+      }
+    }
+    final List<ExamItem> next = snap.exams
+        .where((ExamItem e) => e.id != examId)
+        .toList(growable: false);
+    if (next.length == snap.exams.length) return;
+    _snapshot = snap.copyWith(exams: next, fetchedAt: DateTime.now());
+    if (removedName.isNotEmpty) {
+      await _appendLog(
+        title: '删除考试安排',
+        detail: '已移除考试「$removedName」',
+        kind: 'edit',
+      );
+    }
+    await _cache.put('timetable', 'snapshot', _snapshot!.toJson());
+    notifyListeners();
+    unawaited(pushReminderSchedule());
   }
 
   /// 导出当前课表快照为 JSON 文本（便于备份或分享给同学导入）。
@@ -748,19 +782,19 @@ class TimetableController extends ChangeNotifier {
     return imported.courses.length;
   }
 
-  /// 构造并下发未来 7 天的上课提醒与次日课表提醒计划到 Android 原生端。
-  Future<void> pushReminderSchedule({DateTime? now}) async {
+  /// 纯函数构造未来 7 天的上课提醒、考前提醒与次日课表/考试提醒列表（便于单测与原生下发共用）。
+  List<Map<String, dynamic>> buildReminderAlarms({DateTime? now}) {
     final DateTime clock = now ?? DateTime.now();
     final List<Map<String, dynamic>> alarms = <Map<String, dynamic>>[];
+    final TimetableSnapshot? snap = _snapshot;
+    if (snap == null) return alarms;
 
-    if (_settings.classReminderEnabled && _snapshot != null) {
+    final DateTime todayStart = DateTime(clock.year, clock.month, clock.day);
+
+    if (_settings.classReminderEnabled) {
       final int lead = _settings.classReminderLeadMinutes;
       for (int offset = 0; offset < 7; offset++) {
-        final DateTime day = DateTime(
-          clock.year,
-          clock.month,
-          clock.day,
-        ).add(Duration(days: offset));
+        final DateTime day = todayStart.add(Duration(days: offset));
         for (final ScheduledClass sc in classesForDate(day)) {
           final int sIdx = (sc.slot.startNode - 1).clamp(
             0,
@@ -784,9 +818,33 @@ class TimetableController extends ChangeNotifier {
           });
         }
       }
+
+      // 未来 7 天考前提醒（至少提前 30 分钟，若用户课前提醒更早则采用更早值）
+      final int examLead = lead < 30 ? 30 : lead;
+      final DateTime horizonEnd = todayStart.add(const Duration(days: 8));
+      for (final ExamItem ex in snap.exams) {
+        final DateTime exDay = DateTime(ex.date.year, ex.date.month, ex.date.day);
+        if (exDay.isBefore(todayStart) || !exDay.isBefore(horizonEnd)) continue;
+        final ({DateTime? start, DateTime? end}) win = _parseExamWindow(ex);
+        final DateTime start = win.start ?? DateTime(ex.date.year, ex.date.month, ex.date.day, 9, 0);
+        final DateTime fireAt = start.subtract(Duration(minutes: examLead));
+        if (!fireAt.isAfter(clock)) continue;
+        final String place = <String>[
+          if (ex.room.isNotEmpty) ex.room,
+          if (ex.seat.isNotEmpty) '${ex.seat}号座',
+        ].join(' · ');
+        alarms.add(<String, dynamic>{
+          'id': 'exam_${_isoDate(ex.date)}_${ex.id.hashCode}'.hashCode.abs(),
+          'triggerAtMs': fireAt.millisecondsSinceEpoch,
+          'title': '考试提醒 · ${ex.courseName}',
+          'body':
+              '$examLead 分钟后开考${ex.timeRange.isEmpty ? '' : '（${ex.timeRange}）'}'
+              '${place.isEmpty ? '' : ' · $place'}',
+        });
+      }
     }
 
-    if (_settings.nextDayReminderEnabled && _snapshot != null) {
+    if (_settings.nextDayReminderEnabled) {
       final int hour = _settings.nextDayReminderMinute ~/ 60;
       final int minute = _settings.nextDayReminderMinute % 60;
       for (int offset = 0; offset < 7; offset++) {
@@ -804,18 +862,44 @@ class TimetableController extends ChangeNotifier {
           eve.day,
         ).add(const Duration(days: 1));
         final List<ScheduledClass> nextClasses = classesForDate(nextDay);
-        final String summary = nextClasses.isEmpty
-            ? '明天没有课程安排，好好休息'
-            : '明天共 ${nextClasses.length} 节：${nextClasses.take(3).map((ScheduledClass e) => '第${e.slot.startNode}节 ${e.course.name}').join('、')}';
+        final List<ExamItem> nextExams = snap.exams
+            .where(
+              (ExamItem e) =>
+                  e.date.year == nextDay.year &&
+                  e.date.month == nextDay.month &&
+                  e.date.day == nextDay.day,
+            )
+            .toList(growable: false);
+
+        final String title = nextExams.isNotEmpty ? '明日考试与课表提醒' : '明日课表提醒';
+        final String summary;
+        if (nextExams.isNotEmpty) {
+          final String examPart =
+              '明天有 ${nextExams.length} 场考试：${nextExams.take(2).map((ExamItem e) => '${e.courseName}${e.timeRange.isEmpty ? '' : '(${e.timeRange})'}').join('、')}';
+          summary = nextClasses.isEmpty
+              ? '$examPart，请带好证件准时赴考'
+              : '$examPart；另有 ${nextClasses.length} 节课';
+        } else if (nextClasses.isEmpty) {
+          summary = '明天没有课程安排，好好休息';
+        } else {
+          summary =
+              '明天共 ${nextClasses.length} 节：${nextClasses.take(3).map((ScheduledClass e) => '第${e.slot.startNode}节 ${e.course.name}').join('、')}';
+        }
         alarms.add(<String, dynamic>{
           'id': 'nextday_${_isoDate(nextDay)}'.hashCode.abs(),
           'triggerAtMs': eve.millisecondsSinceEpoch,
-          'title': '明日课表提醒',
+          'title': title,
           'body': summary,
         });
       }
     }
 
+    return alarms;
+  }
+
+  /// 构造并下发未来 7 天的上课提醒、考前提醒与次日课表提醒计划到 Android 原生端。
+  Future<void> pushReminderSchedule({DateTime? now}) async {
+    final List<Map<String, dynamic>> alarms = buildReminderAlarms(now: now);
     await NativeBridge.instance.syncReminders(
       jsonEncode(<String, dynamic>{
         'enabled':
@@ -875,9 +959,57 @@ class TimetableController extends ChangeNotifier {
           }
         }
       }
+      // 同步导出考试日程 VEVENT
+      for (final ExamItem ex in snap.exams) {
+        final ({DateTime? start, DateTime? end}) win = _parseExamWindow(ex);
+        final DateTime dtStart =
+            win.start ?? DateTime(ex.date.year, ex.date.month, ex.date.day, 9, 0);
+        final DateTime dtEnd =
+            win.end ?? dtStart.add(const Duration(hours: 2));
+        final String desc = <String>[
+          if (ex.seat.isNotEmpty) '座号：${ex.seat}',
+          if (ex.batchName.isNotEmpty) '批次：${ex.batchName}',
+          if (ex.timeRange.isNotEmpty) '时间：${ex.timeRange}',
+        ].join(' · ');
+        seq++;
+        sb
+          ..writeln('BEGIN:VEVENT')
+          ..writeln('UID:ahpu-next-exam-${ex.id}-$seq@goesblank')
+          ..writeln('DTSTART:${_icsTime(dtStart)}')
+          ..writeln('DTEND:${_icsTime(dtEnd)}')
+          ..writeln('SUMMARY:${_icsEscape('[考试] ${ex.courseName}')}')
+          ..writeln('LOCATION:${_icsEscape(ex.room)}')
+          ..writeln(
+            'DESCRIPTION:${_icsEscape(desc.isEmpty ? '考试安排' : desc)}',
+          )
+          ..writeln('END:VEVENT');
+      }
     }
     sb.writeln('END:VCALENDAR');
     return sb.toString();
+  }
+
+  static ({DateTime? start, DateTime? end}) _parseExamWindow(ExamItem exam) {
+    final RegExpMatch? m = RegExp(
+      r'(\d{1,2}):(\d{2})\s*[-~—]\s*(\d{1,2}):(\d{2})',
+    ).firstMatch(exam.timeRange);
+    if (m == null) return (start: null, end: null);
+    return (
+      start: DateTime(
+        exam.date.year,
+        exam.date.month,
+        exam.date.day,
+        int.parse(m.group(1)!),
+        int.parse(m.group(2)!),
+      ),
+      end: DateTime(
+        exam.date.year,
+        exam.date.month,
+        exam.date.day,
+        int.parse(m.group(3)!),
+        int.parse(m.group(4)!),
+      ),
+    );
   }
 
   Future<void> _appendLog({

@@ -1,7 +1,7 @@
 name: ahpu_next
 description: "AHPU Next — 安徽工程大学原生校园客户端"
 publish_to: 'none'
-version: 0.1.6+10106
+version: 0.1.7+10107
 
 environment:
   sdk: ^3.13.3

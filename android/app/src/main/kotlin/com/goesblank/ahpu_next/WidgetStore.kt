@@ -26,6 +26,8 @@ data class WidgetExam(
     val seat: String,
     val startMinutes: Int = 0,
     val endMinutes: Int = 0,
+    val dateText: String = "",
+    val daysLeft: Int = 0,
 )
 
 data class WidgetDay(
@@ -34,6 +36,7 @@ data class WidgetDay(
     val dateText: String = "",
     val isToday: Boolean,
     val courses: List<WidgetCourse>,
+    val exams: List<WidgetExam> = emptyList(),
 )
 
 data class WidgetWeather(
@@ -104,6 +107,8 @@ data class WidgetPayload(
     val prefs: WidgetPrefs,
     val weather: WidgetWeather,
     val todayExams: List<WidgetExam>,
+    val tomorrowExams: List<WidgetExam>,
+    val upcomingExams: List<WidgetExam>,
     val today: List<WidgetCourse>,
     val tomorrow: List<WidgetCourse>,
     val nextDayCourses: List<WidgetCourse>,
@@ -223,6 +228,8 @@ object WidgetStore {
             prefs = prefs,
             weather = weather,
             todayExams = parseExams(root.optJSONArray("todayExams")),
+            tomorrowExams = parseExams(root.optJSONArray("tomorrowExams")),
+            upcomingExams = parseExams(root.optJSONArray("upcomingExams")),
             today = todayList,
             tomorrow = tomorrowList,
             nextDayCourses = parseCourses(root.optJSONArray("nextDayCourses")),
@@ -290,6 +297,8 @@ object WidgetStore {
                     seat = obj.optString("seat", ""),
                     startMinutes = obj.optInt("startMinutes", parseHhMmToMinutes(fallbackStart)),
                     endMinutes = obj.optInt("endMinutes", parseHhMmToMinutes(fallbackEnd)),
+                    dateText = obj.optString("dateText", ""),
+                    daysLeft = obj.optInt("daysLeft", 0),
                 ),
             )
         }
@@ -308,6 +317,7 @@ object WidgetStore {
                     dateText = obj.optString("dateText", ""),
                     isToday = obj.optBoolean("isToday", false),
                     courses = parseCourses(obj.optJSONArray("courses")),
+                    exams = parseExams(obj.optJSONArray("exams")),
                 ),
             )
         }
@@ -350,6 +360,8 @@ object WidgetStore {
             isSevere = false,
         ),
         todayExams = emptyList(),
+        tomorrowExams = emptyList(),
+        upcomingExams = emptyList(),
         today = emptyList(),
         tomorrow = emptyList(),
         nextDayCourses = emptyList(),

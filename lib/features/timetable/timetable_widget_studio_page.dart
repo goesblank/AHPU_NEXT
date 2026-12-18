@@ -815,6 +815,8 @@ class _WidgetPreviewTheme {
     required this.badgeBg,
     required this.warnBg,
     required this.warnFg,
+    required this.dangerBg,
+    required this.dangerFg,
   });
 
   final Color surface;
@@ -829,6 +831,8 @@ class _WidgetPreviewTheme {
   final Color badgeBg;
   final Color warnBg;
   final Color warnFg;
+  final Color dangerBg;
+  final Color dangerFg;
 
   factory _WidgetPreviewTheme.resolve(
     BuildContext context,
@@ -856,6 +860,8 @@ class _WidgetPreviewTheme {
         badgeBg: const Color(0xFF2B3548),
         warnBg: const Color(0xFF3A2918),
         warnFg: const Color(0xFFFFC17A),
+        dangerBg: const Color(0xFF3B1E24),
+        dangerFg: const Color(0xFFFF9696),
       );
     }
     return _WidgetPreviewTheme(
@@ -871,6 +877,8 @@ class _WidgetPreviewTheme {
       badgeBg: Colors.white,
       warnBg: const Color(0xFFFFF3E4),
       warnFg: const Color(0xFFB55D00),
+      dangerBg: const Color(0xFFFFEBEB),
+      dangerFg: const Color(0xFFC23030),
     );
   }
 }
@@ -1067,14 +1075,61 @@ class _BentoWidgetPreview extends StatelessWidget {
     final List<ScheduledClass> realTomorrow = controller.classesForDate(
       tomorrow,
     );
+    final List<ExamItem> allExams =
+        controller.snapshot?.exams ?? const <ExamItem>[];
+    final List<ExamItem> realTodayExams = allExams
+        .where(
+          (ExamItem e) =>
+              e.date.year == today.year &&
+              e.date.month == today.month &&
+              e.date.day == today.day,
+        )
+        .toList(growable: false);
+    final List<ExamItem> realTomorrowExams = allExams
+        .where(
+          (ExamItem e) =>
+              e.date.year == tomorrow.year &&
+              e.date.month == tomorrow.month &&
+              e.date.day == tomorrow.day,
+        )
+        .toList(growable: false);
     final bool useReal =
         controller.snapshot != null &&
-        (realToday.isNotEmpty || realTomorrow.isNotEmpty);
+        (realToday.isNotEmpty ||
+            realTomorrow.isNotEmpty ||
+            realTodayExams.isNotEmpty ||
+            realTomorrowExams.isNotEmpty);
     final List<_PreviewCourse> todayItems = useReal
-        ? realToday.map(_fromScheduled).toList(growable: false)
+        ? <_PreviewCourse>[
+            ...realTodayExams.map(
+              (ExamItem e) => (
+                name: '[考] ${e.courseName}',
+                nodes: '考试',
+                startTime: e.timeRange.split(RegExp(r'[-~—]')).first.trim(),
+                timeRange: e.timeRange,
+                room: _compactRoom(e.room),
+                teacher: e.seat.isEmpty ? '' : '${e.seat}号座',
+                bar: wt.dangerFg,
+              ),
+            ),
+            ...realToday.map(_fromScheduled),
+          ]
         : sampleToday;
     final List<_PreviewCourse> tomorrowItems = useReal
-        ? realTomorrow.map(_fromScheduled).toList(growable: false)
+        ? <_PreviewCourse>[
+            ...realTomorrowExams.map(
+              (ExamItem e) => (
+                name: '[考] ${e.courseName}',
+                nodes: '明日考',
+                startTime: e.timeRange.split(RegExp(r'[-~—]')).first.trim(),
+                timeRange: e.timeRange,
+                room: _compactRoom(e.room),
+                teacher: e.seat.isEmpty ? '' : '${e.seat}号座',
+                bar: wt.dangerFg,
+              ),
+            ),
+            ...realTomorrow.map(_fromScheduled),
+          ]
         : sampleTomorrow;
     final ({String todayWeather, String tomorrowWeather}) weather =
         _cachedWeatherLabels();
@@ -1833,10 +1888,28 @@ class _BentoWidgetPreview extends StatelessWidget {
           label: _weekdays[d - 1],
           isToday: d == today.weekday,
           items: controller.snapshot != null
-              ? controller
-                    .classesForDate(weekMonday.add(Duration(days: d - 1)))
-                    .map(_fromScheduled)
-                    .toList(growable: false)
+              ? <_PreviewCourse>[
+                  for (final ExamItem ex in controller.snapshot!.exams)
+                    if (ex.date.year ==
+                            weekMonday.add(Duration(days: d - 1)).year &&
+                        ex.date.month ==
+                            weekMonday.add(Duration(days: d - 1)).month &&
+                        ex.date.day ==
+                            weekMonday.add(Duration(days: d - 1)).day)
+                      (
+                        name: '[考] ${ex.courseName}',
+                        nodes: '考',
+                        startTime:
+                            ex.timeRange.split(RegExp(r'[-~—]')).first.trim(),
+                        timeRange: ex.timeRange,
+                        room: _compactRoom(ex.room),
+                        teacher: '',
+                        bar: wt.dangerFg,
+                      ),
+                  ...controller
+                      .classesForDate(weekMonday.add(Duration(days: d - 1)))
+                      .map(_fromScheduled),
+                ]
               : (d == 1
                     ? sampleToday.take(2).toList()
                     : (d == 2

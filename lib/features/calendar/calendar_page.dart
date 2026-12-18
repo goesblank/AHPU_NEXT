@@ -8,12 +8,41 @@ import '../../core/native/native_bridge.dart';
 
 enum _CalendarTab { overview, schedule }
 
+/// 校历内嵌考试日程只读摘要（由组装层按需注入，避免跨 feature 耦合）。
+@immutable
+class CalendarExamItem {
+  const CalendarExamItem({
+    required this.id,
+    required this.courseName,
+    required this.date,
+    required this.timeRange,
+    this.room = '',
+    this.seat = '',
+    this.batchName = '',
+  });
+
+  final String id;
+  final String courseName;
+  final DateTime date;
+  final String timeRange;
+  final String room;
+  final String seat;
+  final String batchName;
+}
+
 /// 安徽工程大学校历与 12 节作息表页面。
 class CalendarPage extends StatefulWidget {
-  const CalendarPage({super.key, this.nowProvider});
+  const CalendarPage({
+    super.key,
+    this.nowProvider,
+    this.exams = const <CalendarExamItem>[],
+  });
 
   /// 可选时钟注入（便于测试验证作息表实时跟进状态）。
   final DateTime Function()? nowProvider;
+
+  /// 可选注入本学期考试列表（在网格中标红「考」并在选日卡片中展示考场明细）。
+  final List<CalendarExamItem> exams;
 
   @override
   State<CalendarPage> createState() => _CalendarPageState();
@@ -175,6 +204,8 @@ class _CalendarPageState extends State<CalendarPage>
     );
   }
 
+  static String _dayKey(DateTime d) => '${d.year}-${d.month}-${d.day}';
+
   Widget _buildOverview(
     BuildContext context,
     PrismPalette p,
@@ -186,6 +217,13 @@ class _CalendarPageState extends State<CalendarPage>
       _selectedDate,
     );
     final int selectedWeek = sem.weekOf(_selectedDate);
+    final Map<String, List<CalendarExamItem>> examsByDay =
+        <String, List<CalendarExamItem>>{};
+    for (final CalendarExamItem ex in widget.exams) {
+      examsByDay.putIfAbsent(_dayKey(ex.date), () => <CalendarExamItem>[]).add(ex);
+    }
+    final List<CalendarExamItem> selectedExams =
+        examsByDay[_dayKey(_selectedDate)] ?? const <CalendarExamItem>[];
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(
@@ -255,20 +293,70 @@ class _CalendarPageState extends State<CalendarPage>
                 style: PrismTypography.headline.copyWith(color: p.textPrimary),
               ),
               const SizedBox(height: 6),
-              if (mark != null)
+              if (mark != null || selectedExams.isNotEmpty)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: PrismStatusChip(
-                    label: mark.label,
-                    backgroundColor: mark.isStatutoryHoliday
-                        ? p.dangerContainer
-                        : p.accentContainer,
-                    foregroundColor: mark.isStatutoryHoliday
-                        ? p.onDangerContainer
-                        : p.onAccentContainer,
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: <Widget>[
+                      if (mark != null)
+                        PrismStatusChip(
+                          label: mark.label,
+                          backgroundColor: mark.isStatutoryHoliday
+                              ? p.dangerContainer
+                              : p.accentContainer,
+                          foregroundColor: mark.isStatutoryHoliday
+                              ? p.onDangerContainer
+                              : p.onAccentContainer,
+                        ),
+                      if (selectedExams.isNotEmpty)
+                        PrismStatusChip(
+                          label: '当日 ${selectedExams.length} 场考试',
+                          backgroundColor: p.dangerContainer,
+                          foregroundColor: p.onDangerContainer,
+                        ),
+                    ],
                   ),
                 ),
-              if (milestones.isEmpty)
+              if (selectedExams.isNotEmpty) ...<Widget>[
+                PrismBlock(
+                  color: p.dangerContainer.withValues(alpha: 0.55),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      for (int i = 0; i < selectedExams.length; i++) ...<Widget>[
+                        if (i > 0) Divider(height: 12, color: p.divider),
+                        Text(
+                          selectedExams[i].courseName,
+                          style: PrismTypography.subheadline.copyWith(
+                            color: p.textPrimary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          <String>[
+                            if (selectedExams[i].timeRange.isNotEmpty)
+                              selectedExams[i].timeRange,
+                            if (selectedExams[i].room.isNotEmpty)
+                              selectedExams[i].room,
+                            if (selectedExams[i].seat.isNotEmpty)
+                              (selectedExams[i].seat.contains('座')
+                                  ? selectedExams[i].seat
+                                  : '${selectedExams[i].seat}号座'),
+                          ].join(' · '),
+                          style: PrismTypography.caption1.copyWith(
+                            color: p.onDangerContainer,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (milestones.isNotEmpty) const SizedBox(height: 6),
+              ],
+              if (milestones.isEmpty && selectedExams.isEmpty)
                 Text(
                   '常规教学日（点选下方任意日期查看放假与考试安排）',
                   style: PrismTypography.footnote.copyWith(
@@ -343,6 +431,7 @@ class _CalendarPageState extends State<CalendarPage>
                   sem: sem,
                   today: now,
                   selected: _selectedDate,
+                  examsByDay: examsByDay,
                   onTap: (DateTime d) => setState(() => _selectedDate = d),
                 ),
                 const SizedBox(height: 4),
@@ -1021,6 +1110,7 @@ class _WeekRow extends StatelessWidget {
     required this.sem,
     required this.today,
     required this.selected,
+    required this.examsByDay,
     required this.onTap,
   });
 
@@ -1030,6 +1120,7 @@ class _WeekRow extends StatelessWidget {
   final AhpuSemesterCalendar sem;
   final DateTime today;
   final DateTime selected;
+  final Map<String, List<CalendarExamItem>> examsByDay;
   final ValueChanged<DateTime> onTap;
 
   bool _sameDay(DateTime a, DateTime b) =>
@@ -1067,6 +1158,10 @@ class _WeekRow extends StatelessWidget {
                   final bool isToday = _sameDay(d, today);
                   final bool isSel = _sameDay(d, selected);
                   final bool holiday = mark?.isStatutoryHoliday == true;
+                  final List<CalendarExamItem> dayExams =
+                      examsByDay['${d.year}-${d.month}-${d.day}'] ??
+                      const <CalendarExamItem>[];
+                  final bool hasExam = dayExams.isNotEmpty;
 
                   return Container(
                     margin: const EdgeInsets.all(1.5),
@@ -1074,7 +1169,7 @@ class _WeekRow extends StatelessWidget {
                     decoration: ShapeDecoration(
                       color: isToday
                           ? p.accent
-                          : holiday
+                          : (holiday || hasExam)
                           ? p.dangerContainer
                           : isSel
                           ? p.accentContainer
@@ -1082,7 +1177,10 @@ class _WeekRow extends StatelessWidget {
                       shape: PrismShape.rounded(
                         PrismRadius.sm,
                         side: isSel && !isToday
-                            ? BorderSide(color: p.accent, width: 1.2)
+                            ? BorderSide(
+                                color: hasExam ? p.danger : p.accent,
+                                width: 1.2,
+                              )
                             : BorderSide.none,
                       ),
                     ),
@@ -1093,15 +1191,26 @@ class _WeekRow extends StatelessWidget {
                           style: PrismTypography.caption1.copyWith(
                             color: isToday
                                 ? p.onAccent
-                                : holiday
+                                : (holiday || hasExam)
                                 ? p.onDangerContainer
                                 : p.textPrimary,
-                            fontWeight: (isToday || isSel)
+                            fontWeight: (isToday || isSel || hasExam)
                                 ? FontWeight.w700
                                 : FontWeight.w400,
                           ),
                         ),
-                        if (mark != null)
+                        if (hasExam)
+                          Text(
+                            dayExams.length > 1 ? '考×${dayExams.length}' : '考',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 8.5,
+                              fontWeight: FontWeight.w700,
+                              color: isToday ? p.onAccent : p.danger,
+                            ),
+                          )
+                        else if (mark != null)
                           Text(
                             mark.label,
                             maxLines: 1,
