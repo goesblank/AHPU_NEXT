@@ -440,21 +440,22 @@ class HomeTab extends StatelessWidget {
                                   ),
                                   const SizedBox(width: 8),
                                   Expanded(
-                                    child: Row(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: <Widget>[
-                                        Flexible(
-                                          child: Text(
-                                            showingTomorrow ? '明日课表' : '今日课表',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: PrismTypography.headline
-                                                .copyWith(color: p.textPrimary),
-                                          ),
+                                        Text(
+                                          showingTomorrow ? '明日课表' : '今日课表',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: PrismTypography.headline
+                                              .copyWith(color: p.textPrimary),
                                         ),
-                                        const SizedBox(width: 8),
                                         Text(
                                           '$weekday · $weekStatus',
-                                          style: PrismTypography.caption1
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: PrismTypography.caption2
                                               .copyWith(color: p.textTertiary),
                                         ),
                                       ],

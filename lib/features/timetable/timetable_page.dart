@@ -1420,35 +1420,51 @@ class _TimetablePageState extends State<TimetablePage> {
                             children: <Widget>[
                               SizedBox(
                                 width: _axisWidth,
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: <Widget>[
-                                    Text(
-                                      '${r + 1}',
-                                      style: PrismTypography.caption1.copyWith(
-                                        color: p.textPrimary,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    if (cfg.showPeriodTime) ...<Widget>[
-                                      Text(
-                                        AhpuCalendar.standardPeriods[r].start,
-                                        style: TextStyle(
-                                          fontSize: 8.2,
-                                          color: p.textTertiary,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 2,
+                                  ),
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: <Widget>[
+                                        Text(
+                                          '${r + 1}',
+                                          style: PrismTypography.caption1
+                                              .copyWith(
+                                                color: p.textPrimary,
+                                                fontWeight: FontWeight.w600,
+                                                height: 1.1,
+                                              ),
                                         ),
-                                      ),
-                                      Text(
-                                        AhpuCalendar.standardPeriods[r].end,
-                                        style: TextStyle(
-                                          fontSize: 8.2,
-                                          color: p.textTertiary.withValues(
-                                            alpha: 0.78,
+                                        if (cfg.showPeriodTime) ...<Widget>[
+                                          Text(
+                                            AhpuCalendar
+                                                .standardPeriods[r]
+                                                .start,
+                                            style: TextStyle(
+                                              fontSize: 8.2,
+                                              height: 1.05,
+                                              color: p.textTertiary,
+                                            ),
                                           ),
-                                        ),
-                                      ),
-                                    ],
-                                  ],
+                                          Text(
+                                            AhpuCalendar.standardPeriods[r].end,
+                                            style: TextStyle(
+                                              fontSize: 8.2,
+                                              height: 1.05,
+                                              color: p.textTertiary.withValues(
+                                                alpha: 0.78,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
                                 ),
                               ),
                               Expanded(

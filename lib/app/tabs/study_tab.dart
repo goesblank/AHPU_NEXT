@@ -238,7 +238,7 @@ class _StudyTabState extends State<StudyTab> {
                               Row(
                                 children: <Widget>[
                                   Icon(
-                                    Icons.school_outlined,
+                                    Icons.menu_book_outlined,
                                     size: 20,
                                     color: p.textSecondary,
                                   ),
@@ -246,6 +246,8 @@ class _StudyTabState extends State<StudyTab> {
                                   Expanded(
                                     child: Text(
                                       '学业概览',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: PrismTypography.headline.copyWith(
                                         color: p.textPrimary,
                                       ),
@@ -603,6 +605,8 @@ class _StudyTabState extends State<StudyTab> {
                                   Expanded(
                                     child: Text(
                                       '第二课堂 · 五育学时',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: PrismTypography.headline.copyWith(
                                         color: p.textPrimary,
                                       ),
