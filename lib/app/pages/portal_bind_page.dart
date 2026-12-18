@@ -48,6 +48,7 @@ class _PortalBindPageState extends State<PortalBindPage> {
   bool _submitting = false;
   bool _syncingWeb = false;
   bool _webCompleted = false;
+  bool _disposed = false;
   double _webProgress = 0;
   String? _error;
   String _webHint =
@@ -71,6 +72,7 @@ class _PortalBindPageState extends State<PortalBindPage> {
 
   @override
   void dispose() {
+    _disposed = true;
     _sidCtrl.dispose();
     _pwdCtrl.dispose();
     super.dispose();
@@ -100,9 +102,11 @@ class _PortalBindPageState extends State<PortalBindPage> {
             return NavigationDecision.navigate;
           },
           onUrlChange: (UrlChange change) {
+            if (!mounted || _disposed) return;
             _maybeAutoSyncWeb(change.url);
           },
           onPageFinished: (String url) {
+            if (!mounted || _disposed) return;
             _maybeAutoSyncWeb(url);
           },
         ),
@@ -136,7 +140,9 @@ class _PortalBindPageState extends State<PortalBindPage> {
   }
 
   void _maybeAutoSyncWeb(String? url) {
-    if (url == null ||
+    if (!mounted ||
+        _disposed ||
+        url == null ||
         _modeIndex != 1 ||
         _syncingWeb ||
         _webCompleted ||
@@ -147,7 +153,7 @@ class _PortalBindPageState extends State<PortalBindPage> {
   }
 
   Future<void> _syncWebSession({required bool manual}) async {
-    if (_syncingWeb) return;
+    if (!mounted || _disposed || _syncingWeb) return;
     setState(() {
       _syncingWeb = true;
       _error = null;
@@ -192,6 +198,7 @@ class _PortalBindPageState extends State<PortalBindPage> {
     try {
       await WebViewCookieManager().clearCookies();
     } catch (_) {}
+    if (!mounted || _disposed) return;
     _webCompleted = false;
     setState(() {
       _error = null;

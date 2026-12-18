@@ -158,9 +158,12 @@ class CampusWebViewPage extends StatefulWidget {
     }
 
     final String scheme = uri.scheme.toLowerCase();
-    // 3) 统一认证 http 自动升级 https
+    final String lowerHost = uri.host.toLowerCase();
+    // 3) 统一认证与超星学习通的 http 自动升级 https，彻底杜绝 Android ERR_CLEARTEXT_NOT_PERMITTED
     if (scheme == 'http' &&
-        uri.host.toLowerCase() == CampusHosts.authserver.toLowerCase()) {
+        (lowerHost == CampusHosts.authserver.toLowerCase() ||
+            lowerHost == 'chaoxing.com' ||
+            lowerHost.endsWith('.chaoxing.com'))) {
       return uri.replace(scheme: 'https').toString();
     }
     // 4) 直连 wxy 微校园跳板还原回 wxsmart

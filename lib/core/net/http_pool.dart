@@ -427,6 +427,9 @@ class HttpPool {
   }) async {
     options
       ..followRedirects = false
+      ..connectTimeout ??= campusDio.options.connectTimeout
+      ..receiveTimeout ??= campusDio.options.receiveTimeout
+      ..sendTimeout ??= campusDio.options.sendTimeout
       ..validateStatus = (int? status) => status != null && status < 600;
 
     Response<dynamic> response = await campusDio.fetch<dynamic>(options);
@@ -460,6 +463,9 @@ class HttpPool {
         },
         responseType: options.responseType,
         cancelToken: options.cancelToken,
+        connectTimeout: options.connectTimeout ?? campusDio.options.connectTimeout,
+        receiveTimeout: options.receiveTimeout ?? campusDio.options.receiveTimeout,
+        sendTimeout: options.sendTimeout ?? campusDio.options.sendTimeout,
         extra: <String, dynamic>{
           if (options.extra[kExtraForceWebVpn] == true) kExtraForceWebVpn: true,
         },
@@ -539,6 +545,7 @@ class HttpPool {
         adapter ??
         IOHttpClientAdapter(
           createHttpClient: () => HttpClient()
+            ..connectionTimeout = const Duration(seconds: 10)
             ..idleTimeout = const Duration(seconds: 30)
             ..maxConnectionsPerHost = 6
             ..autoUncompress = true,

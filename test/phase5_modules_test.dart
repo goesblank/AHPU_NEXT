@@ -743,6 +743,17 @@ void main() {
         ),
         isNull,
       );
+      expect(
+        CampusWebViewPage.normalizeNavigationUrl(
+          'http://i.chaoxing.com/base?ws=1',
+          useWebVpn: false,
+        ),
+        'https://i.chaoxing.com/base?ws=1',
+      );
+      expect(
+        kCampusCleartextHosts,
+        contains('seat.$kCampusRootDomain'),
+      );
     });
 
     test('absorbs automated navigation in back stack tracker and supports uni.navigateTo', () {
