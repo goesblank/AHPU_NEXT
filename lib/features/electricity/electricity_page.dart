@@ -279,10 +279,22 @@ class _ElectricityPageState extends State<ElectricityPage> {
                   ),
                 ),
                 const SizedBox(height: PrismSpacing.cardGap),
-                PrismCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
+                GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onHorizontalDragEnd: (DragEndDetails d) {
+                    final double vx = d.primaryVelocity ?? 0;
+                    if (vx.abs() < 260) return;
+                    final List<ElecHistoryRange> all = ElecHistoryRange.values;
+                    final int cur = all.indexOf(_range);
+                    final int next = vx < 0 ? cur + 1 : cur - 1;
+                    if (next >= 0 && next < all.length) {
+                      setState(() => _range = all[next]);
+                    }
+                  },
+                  child: PrismCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
                       Row(
                         children: <Widget>[
                           Expanded(
@@ -347,6 +359,7 @@ class _ElectricityPageState extends State<ElectricityPage> {
                         ),
                     ],
                   ),
+                ),
                 ),
               ],
             ),

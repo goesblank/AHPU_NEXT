@@ -31,6 +31,7 @@ data class WidgetExam(
 data class WidgetDay(
     val dayOfWeek: Int,
     val label: String,
+    val dateText: String = "",
     val isToday: Boolean,
     val courses: List<WidgetCourse>,
 )
@@ -46,12 +47,42 @@ data class WidgetWeather(
 )
 
 data class WidgetPrefs(
-    val dualColumn: Boolean = true,
-    val showTeacher: Boolean = true,
+    val layoutMode: String = LAYOUT_FOCUS_TIMELINE,
+    val dualColumn: Boolean = false,
+    val compactStyle: String = COMPACT_FOCUS_TIME,
+    val weekStyle: String = WEEK_BENTO_ROWS,
+    val themeMode: String = THEME_SYSTEM,
+    val opacity: Float = 0.90f,
+    val syncPalette: Boolean = true,
+    val showTomorrow: Boolean = true,
+    val showWeather: Boolean = true,
+    val showTeacher: Boolean = false,
     val showRoom: Boolean = true,
     val showNodes: Boolean = true,
     val showRemaining: Boolean = true,
-)
+) {
+    val effectiveLayoutMode: String
+        get() = when (layoutMode) {
+            LAYOUT_FOCUS_TIMELINE, LAYOUT_DUAL_COLUMN, LAYOUT_AGENDA_LIST -> layoutMode
+            else -> if (dualColumn) LAYOUT_DUAL_COLUMN else LAYOUT_FOCUS_TIMELINE
+        }
+
+    companion object {
+        const val LAYOUT_FOCUS_TIMELINE = "focusTimeline"
+        const val LAYOUT_DUAL_COLUMN = "dualColumn"
+        const val LAYOUT_AGENDA_LIST = "agendaList"
+
+        const val COMPACT_FOCUS_TIME = "focusTime"
+        const val COMPACT_DUAL_STACK = "compactStack"
+
+        const val WEEK_BENTO_ROWS = "bentoRows"
+        const val WEEK_COLOR_GRID = "colorGrid"
+
+        const val THEME_SYSTEM = "system"
+        const val THEME_LIGHT = "light"
+        const val THEME_DARK = "dark"
+    }
+}
 
 data class WidgetPayload(
     val payloadDate: String,
@@ -59,12 +90,17 @@ data class WidgetPayload(
     val termCode: String,
     val weekLabel: String,
     val todayTitle: String,
+    val todayShortTitle: String,
+    val todayCompactDate: String,
     val tomorrowTitle: String,
+    val tomorrowShortTitle: String,
+    val tomorrowCompactDate: String,
     val todayRemainingCount: Int,
     val tomorrowHasEarlyEight: Boolean,
     val nextDayTitle: String,
     val nextDayHasEarlyEight: Boolean,
     val accentArgb: Long,
+    val paletteArgbs: List<Long>,
     val prefs: WidgetPrefs,
     val weather: WidgetWeather,
     val todayExams: List<WidgetExam>,
@@ -87,7 +123,7 @@ object WidgetStore {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_PAYLOAD, payloadJson)
-            .apply()
+            .commit()
     }
 
     fun load(context: Context): WidgetPayload {
@@ -117,22 +153,64 @@ object WidgetStore {
             isSevere = weatherObj?.optBoolean("isSevere", false) ?: false,
         )
         val prefsObj = root.optJSONObject("prefs")
+        val legacyDual = prefsObj?.optBoolean("dualColumn", false) ?: false
+        val rawLayout = prefsObj?.optString("layoutMode", "").orEmpty()
+        val resolvedLayout = when (rawLayout) {
+            WidgetPrefs.LAYOUT_FOCUS_TIMELINE,
+            WidgetPrefs.LAYOUT_DUAL_COLUMN,
+            WidgetPrefs.LAYOUT_AGENDA_LIST -> rawLayout
+            else -> if (legacyDual) WidgetPrefs.LAYOUT_DUAL_COLUMN else WidgetPrefs.LAYOUT_FOCUS_TIMELINE
+        }
+        val rawCompact = prefsObj?.optString("compactStyle", WidgetPrefs.COMPACT_FOCUS_TIME).orEmpty()
+        val rawWeek = prefsObj?.optString("weekStyle", WidgetPrefs.WEEK_BENTO_ROWS).orEmpty()
+        val rawTheme = prefsObj?.optString("themeMode", WidgetPrefs.THEME_SYSTEM).orEmpty()
+        val rawOpacity = (prefsObj?.optDouble("opacity", 0.90) ?: 0.90).toFloat().coerceIn(0.40f, 1.0f)
+
         val prefs = WidgetPrefs(
-            dualColumn = prefsObj?.optBoolean("dualColumn", true) ?: true,
-            showTeacher = prefsObj?.optBoolean("showTeacher", true) ?: true,
+            layoutMode = resolvedLayout,
+            dualColumn = resolvedLayout == WidgetPrefs.LAYOUT_DUAL_COLUMN,
+            compactStyle = if (rawCompact == WidgetPrefs.COMPACT_DUAL_STACK) {
+                WidgetPrefs.COMPACT_DUAL_STACK
+            } else {
+                WidgetPrefs.COMPACT_FOCUS_TIME
+            },
+            weekStyle = if (rawWeek == WidgetPrefs.WEEK_COLOR_GRID) {
+                WidgetPrefs.WEEK_COLOR_GRID
+            } else {
+                WidgetPrefs.WEEK_BENTO_ROWS
+            },
+            themeMode = when (rawTheme) {
+                WidgetPrefs.THEME_LIGHT -> WidgetPrefs.THEME_LIGHT
+                WidgetPrefs.THEME_DARK -> WidgetPrefs.THEME_DARK
+                else -> WidgetPrefs.THEME_SYSTEM
+            },
+            opacity = rawOpacity,
+            syncPalette = prefsObj?.optBoolean("syncPalette", true) ?: true,
+            showTomorrow = prefsObj?.optBoolean("showTomorrow", true) ?: true,
+            showWeather = prefsObj?.optBoolean("showWeather", true) ?: true,
+            showTeacher = prefsObj?.optBoolean("showTeacher", false) ?: false,
             showRoom = prefsObj?.optBoolean("showRoom", true) ?: true,
             showNodes = prefsObj?.optBoolean("showNodes", true) ?: true,
             showRemaining = prefsObj?.optBoolean("showRemaining", true) ?: true,
         )
+
         val todayList = parseCourses(root.optJSONArray("today"))
         val tomorrowList = parseCourses(root.optJSONArray("tomorrow"))
+        val todayTitle = root.optString("todayTitle", "今天")
+        val tomorrowTitle = root.optString("tomorrowTitle", "明天")
+        val paletteArgbs = parseLongList(root.optJSONArray("paletteArgbs"))
+
         return WidgetPayload(
             payloadDate = root.optString("payloadDate", "").trim(),
             tomorrowDate = root.optString("tomorrowDate", "").trim(),
             termCode = root.optString("termCode", ""),
             weekLabel = root.optString("weekLabel", "AHPU Next"),
-            todayTitle = root.optString("todayTitle", "今天"),
-            tomorrowTitle = root.optString("tomorrowTitle", "明天"),
+            todayTitle = todayTitle,
+            todayShortTitle = root.optString("todayShortTitle", todayTitle.removePrefix("今天 ").trim()),
+            todayCompactDate = root.optString("todayCompactDate", ""),
+            tomorrowTitle = tomorrowTitle,
+            tomorrowShortTitle = root.optString("tomorrowShortTitle", tomorrowTitle.removePrefix("明天 ").trim()),
+            tomorrowCompactDate = root.optString("tomorrowCompactDate", ""),
             todayRemainingCount = root.optInt("todayRemainingCount", todayList.size),
             tomorrowHasEarlyEight = root.optBoolean(
                 "tomorrowHasEarlyEight",
@@ -141,6 +219,7 @@ object WidgetStore {
             nextDayTitle = root.optString("nextDayTitle", ""),
             nextDayHasEarlyEight = root.optBoolean("nextDayHasEarlyEight", false),
             accentArgb = root.optLong("accentArgb", DEFAULT_ACCENT),
+            paletteArgbs = paletteArgbs,
             prefs = prefs,
             weather = weather,
             todayExams = parseExams(root.optJSONArray("todayExams")),
@@ -150,6 +229,16 @@ object WidgetStore {
             weekDays = parseDays(root.optJSONArray("weekDays")),
             hasData = true,
         )
+    }
+
+    private fun parseLongList(arr: JSONArray?): List<Long> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        val out = ArrayList<Long>(arr.length())
+        for (i in 0 until arr.length()) {
+            val v = arr.optLong(i, 0L)
+            if (v != 0L) out.add(v)
+        }
+        return out
     }
 
     private fun parseCourses(arr: JSONArray?): List<WidgetCourse> {
@@ -216,6 +305,7 @@ object WidgetStore {
                 WidgetDay(
                     dayOfWeek = obj.optInt("dayOfWeek", i + 1),
                     label = obj.optString("label", ""),
+                    dateText = obj.optString("dateText", ""),
                     isToday = obj.optBoolean("isToday", false),
                     courses = parseCourses(obj.optJSONArray("courses")),
                 ),
@@ -238,12 +328,17 @@ object WidgetStore {
         termCode = "",
         weekLabel = "AHPU Next",
         todayTitle = "今天",
+        todayShortTitle = "今天",
+        todayCompactDate = "",
         tomorrowTitle = "明天",
+        tomorrowShortTitle = "明天",
+        tomorrowCompactDate = "",
         todayRemainingCount = 0,
         tomorrowHasEarlyEight = false,
         nextDayTitle = "",
         nextDayHasEarlyEight = false,
         accentArgb = DEFAULT_ACCENT,
+        paletteArgbs = emptyList(),
         prefs = WidgetPrefs(),
         weather = WidgetWeather(
             enabled = false,

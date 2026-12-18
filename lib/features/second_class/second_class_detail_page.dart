@@ -828,6 +828,7 @@ class _SecondClassRecordsPage extends StatefulWidget {
 
 class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
   final TextEditingController _searchCtrl = TextEditingController();
+  late final PageController _pageCtrl;
   late int _activeTab;
   bool _loading = true;
   bool _loadingMore = false;
@@ -848,11 +849,13 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
   void initState() {
     super.initState();
     _activeTab = widget.tab.clamp(0, 2);
+    _pageCtrl = PageController(initialPage: _activeTab);
     unawaited(_load(reset: true));
   }
 
   @override
   void dispose() {
+    _pageCtrl.dispose();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -993,7 +996,7 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
     });
   }
 
-  void _switchTab(int next) {
+  void _switchTab(int next, {bool animatePage = true}) {
     if (next == _activeTab) return;
     setState(() {
       _activeTab = next;
@@ -1003,6 +1006,13 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
       _scanProgress = 0;
       _error = null;
     });
+    if (animatePage && _pageCtrl.hasClients && _pageCtrl.page?.round() != next) {
+      _pageCtrl.animateToPage(
+        next,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      );
+    }
     unawaited(_load(reset: true));
   }
 
@@ -1073,10 +1083,18 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
             ),
           ),
           Expanded(
-            child: RefreshIndicator(
-              color: p.accent,
-              onRefresh: () => _load(reset: true),
-              child: ListView(
+            child: PageView.builder(
+              controller: _pageCtrl,
+              itemCount: 3,
+              onPageChanged: (int idx) => _switchTab(idx, animatePage: false),
+              itemBuilder: (BuildContext context, int pageIdx) {
+                if (pageIdx != _activeTab) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                return RefreshIndicator(
+                  color: p.accent,
+                  onRefresh: () => _load(reset: true),
+                  child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
                 children: <Widget>[
@@ -1406,6 +1424,8 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
                   ],
                 ],
               ),
+            );
+              },
             ),
           ),
         ],

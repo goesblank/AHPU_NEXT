@@ -207,3 +207,4 @@ jobs:
           git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${REPO_SLUG}.git"
           git push --force origin release-meta
           curl -fsSL "https://purge.jsdelivr.net/gh/${REPO_SLUG}@release-meta/latest.json" || true
+          curl -fsSL "https://fastly.jsdelivr.net/gh/${REPO_SLUG}@release-meta/latest.json" >/dev/null || true

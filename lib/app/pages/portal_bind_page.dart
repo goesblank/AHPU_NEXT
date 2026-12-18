@@ -43,6 +43,7 @@ class _PortalBindPageState extends State<PortalBindPage> {
   final TextEditingController _sidCtrl = TextEditingController();
   final TextEditingController _pwdCtrl = TextEditingController();
 
+  late final PageController _pageCtrl;
   late int _modeIndex; // 0 账密认证, 1 网页认证
   bool _obscure = true;
   bool _submitting = false;
@@ -59,6 +60,7 @@ class _PortalBindPageState extends State<PortalBindPage> {
   void initState() {
     super.initState();
     _modeIndex = widget.initialWebTab ? 1 : 0;
+    _pageCtrl = PageController(initialPage: _modeIndex);
     final PortalCredential? cred = widget.authEngine.credential.value;
     if (cred != null && RegExp(r'^\d{6,20}$').hasMatch(cred.studentId)) {
       _sidCtrl.text = cred.studentId;
@@ -73,9 +75,25 @@ class _PortalBindPageState extends State<PortalBindPage> {
   @override
   void dispose() {
     _disposed = true;
+    _pageCtrl.dispose();
     _sidCtrl.dispose();
     _pwdCtrl.dispose();
     super.dispose();
+  }
+
+  void _selectMode(int v) {
+    setState(() {
+      _modeIndex = v;
+      _error = null;
+    });
+    if (v == 1) _ensureWebController();
+    if (_pageCtrl.hasClients && _pageCtrl.page?.round() != v) {
+      _pageCtrl.animateToPage(
+        v,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      );
+    }
   }
 
   WebViewController _ensureWebController() {
@@ -398,13 +416,7 @@ class _PortalBindPageState extends State<PortalBindPage> {
             child: PrismMorphingSegmentedControl<int>(
               selected: _modeIndex,
               unselectedColor: p.surfaceCard,
-              onChanged: (int v) {
-                setState(() {
-                  _modeIndex = v;
-                  _error = null;
-                });
-                if (v == 1) _ensureWebController();
-              },
+              onChanged: _selectMode,
               items: const <PrismSegmentItem<int>>[
                 PrismSegmentItem<int>(value: 0, label: '账密认证'),
                 PrismSegmentItem<int>(value: 1, label: '网页认证 / 补签'),
@@ -412,9 +424,24 @@ class _PortalBindPageState extends State<PortalBindPage> {
             ),
           ),
           Expanded(
-            child: _modeIndex == 0
-                ? _buildPasswordTab(p)
-                : _buildWebAuthTab(p),
+            child: PageView(
+              controller: _pageCtrl,
+              onPageChanged: (int idx) {
+                if (_modeIndex != idx) {
+                  setState(() {
+                    _modeIndex = idx;
+                    _error = null;
+                  });
+                }
+                if (idx == 1) _ensureWebController();
+              },
+              children: <Widget>[
+                _buildPasswordTab(p),
+                _modeIndex == 1 || _webCtrl != null
+                    ? _buildWebAuthTab(p)
+                    : const Center(child: CircularProgressIndicator()),
+              ],
+            ),
           ),
         ],
       ),

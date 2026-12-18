@@ -200,7 +200,7 @@ class _AhpuNextAppState extends State<AhpuNextApp>
 
   void _scheduleWidgetSync() {
     _widgetSyncTimer?.cancel();
-    _widgetSyncTimer = Timer(const Duration(milliseconds: 250), () {
+    _widgetSyncTimer = Timer(const Duration(milliseconds: 120), () {
       final String payload = encodeWidgetSyncPayload(
         timetable: _timetableController,
         weather: _weatherController,

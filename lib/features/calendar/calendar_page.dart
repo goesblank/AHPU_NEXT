@@ -17,8 +17,27 @@ class CalendarPage extends StatefulWidget {
 }
 
 class _CalendarPageState extends State<CalendarPage> {
+  final PageController _pageCtrl = PageController();
   _CalendarTab _tab = _CalendarTab.overview;
   DateTime _selectedDate = DateTime.now();
+
+  @override
+  void dispose() {
+    _pageCtrl.dispose();
+    super.dispose();
+  }
+
+  void _selectTab(_CalendarTab next) {
+    final int idx = next == _CalendarTab.overview ? 0 : 1;
+    setState(() => _tab = next);
+    if (_pageCtrl.hasClients && _pageCtrl.page?.round() != idx) {
+      _pageCtrl.animateToPage(
+        idx,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
 
   static const List<String> _dayLabels = <String>[
     '一',
@@ -70,7 +89,7 @@ class _CalendarPageState extends State<CalendarPage> {
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
             child: PrismMorphingSegmentedControl<_CalendarTab>(
               selected: _tab,
-              onChanged: (_CalendarTab v) => setState(() => _tab = v),
+              onChanged: _selectTab,
               items: const <PrismSegmentItem<_CalendarTab>>[
                 PrismSegmentItem<_CalendarTab>(
                   value: _CalendarTab.overview,
@@ -84,9 +103,21 @@ class _CalendarPageState extends State<CalendarPage> {
             ),
           ),
           Expanded(
-            child: _tab == _CalendarTab.overview
-                ? _buildOverview(context, p, sem, now)
-                : _buildSchedule(context, p),
+            child: PageView(
+              controller: _pageCtrl,
+              onPageChanged: (int idx) {
+                final _CalendarTab next = idx == 0
+                    ? _CalendarTab.overview
+                    : _CalendarTab.schedule;
+                if (_tab != next) {
+                  setState(() => _tab = next);
+                }
+              },
+              children: <Widget>[
+                _buildOverview(context, p, sem, now),
+                _buildSchedule(context, p),
+              ],
+            ),
           ),
         ],
       ),

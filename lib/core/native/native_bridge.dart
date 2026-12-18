@@ -27,6 +27,23 @@ enum AppIconPreset {
   }
 }
 
+/// Android 原生 `HttpsURLConnection` GET 响应载体（自动适配系统 VPN 与代理配置）。
+class NativeHttpResponse {
+  const NativeHttpResponse({
+    required this.statusCode,
+    required this.body,
+    this.finalUrl = '',
+    this.error,
+  });
+
+  final int statusCode;
+  final String body;
+  final String finalUrl;
+  final String? error;
+
+  bool get isOk => error == null && statusCode >= 200 && statusCode < 300;
+}
+
 /// 精简 Android 原生通道桥接。
 ///
 /// 所有方法均优雅兼容无平台通道的测试/桌面环境。
@@ -266,6 +283,67 @@ class NativeBridge {
         stackTrace: stackTrace,
       );
       return false;
+    }
+  }
+
+  /// 查询 Android 系统当前配置的 HTTP 代理（如 Clash/v2ray 代理模式或 Wi-Fi 代理）。
+  Future<({String host, int port})?> getSystemProxy() async {
+    try {
+      final Map<Object?, Object?>? raw = await _channel
+          .invokeMapMethod<Object?, Object?>('getSystemProxy');
+      if (raw == null) return null;
+      final String host = '${raw['host'] ?? ''}'.trim();
+      final int port = (raw['port'] is int)
+          ? raw['port'] as int
+          : int.tryParse('${raw['port'] ?? ''}') ?? 0;
+      if (host.isEmpty || port <= 0) return null;
+      return (host: host, port: port);
+    } on MissingPluginException {
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 经 Android 原生网络栈（`HttpsURLConnection` + 系统 VPN 路由 + 系统代理 + Conscrypt TLS）发起 GET 请求。
+  ///
+  /// 用于在 Dart `HttpClient` 受 VPN 握手或系统代理限制时作为高可靠兜底通道。
+  Future<NativeHttpResponse?> nativeHttpGet(
+    String url, {
+    Map<String, String> headers = const <String, String>{},
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
+    try {
+      final Map<Object?, Object?>? raw = await _channel
+          .invokeMapMethod<Object?, Object?>(
+            'nativeHttpGet',
+            <String, Object?>{
+              'url': url,
+              'headers': headers,
+              'timeoutMs': timeout.inMilliseconds,
+            },
+          );
+      if (raw == null) return null;
+      final String? err = raw['error']?.toString();
+      if (err != null && err.isNotEmpty) {
+        return NativeHttpResponse(statusCode: 0, body: '', error: err);
+      }
+      final int status = (raw['statusCode'] is int)
+          ? raw['statusCode'] as int
+          : int.tryParse('${raw['statusCode'] ?? 0}') ?? 0;
+      return NativeHttpResponse(
+        statusCode: status,
+        body: '${raw['body'] ?? ''}',
+        finalUrl: '${raw['finalUrl'] ?? url}',
+      );
+    } on MissingPluginException {
+      return null;
+    } catch (error) {
+      return NativeHttpResponse(
+        statusCode: 0,
+        body: '',
+        error: error.toString(),
+      );
     }
   }
 

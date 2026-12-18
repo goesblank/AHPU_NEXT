@@ -17,6 +17,7 @@ class AcademicPage extends StatefulWidget {
 }
 
 class _AcademicPageState extends State<AcademicPage> {
+  final PageController _pageCtrl = PageController();
   String _selectedScope = 'all';
 
   @override
@@ -26,6 +27,25 @@ class _AcademicPageState extends State<AcademicPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(widget.controller.refresh());
       });
+    }
+  }
+
+  @override
+  void dispose() {
+    _pageCtrl.dispose();
+    super.dispose();
+  }
+
+  void _selectScope(String scope, List<String> scopes) {
+    final int idx = scopes.indexOf(scope);
+    if (idx < 0) return;
+    setState(() => _selectedScope = scope);
+    if (_pageCtrl.hasClients && _pageCtrl.page?.round() != idx) {
+      _pageCtrl.animateToPage(
+        idx,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      );
     }
   }
 
@@ -49,33 +69,27 @@ class _AcademicPageState extends State<AcademicPage> {
         listenable: widget.controller,
         builder: (BuildContext context, _) {
           final AcademicSnapshot? snap = widget.controller.snapshot;
-          final TermAcademicStats? termStats = _selectedScope == 'all'
-              ? null
-              : snap?.statsForTerm(_selectedScope);
-
-          return RefreshIndicator(
-            color: p.accent,
-            onRefresh: widget.controller.refresh,
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(
-                PrismSpacing.pageHorizontal,
-                PrismSpacing.xs,
-                PrismSpacing.pageHorizontal,
-                PrismSpacing.xxl,
-              ),
-              children: <Widget>[
-                if (widget.controller.error != null ||
-                    snap?.gradeSyncWarning != null) ...<Widget>[
-                  _GradeSyncWarningBanner(
-                    message:
-                        snap?.gradeSyncWarning ?? widget.controller.error!,
-                    loading: widget.controller.loading,
-                    onRetry: widget.controller.refresh,
-                  ),
-                  const SizedBox(height: PrismSpacing.cardGap),
-                ],
-                if (snap == null)
+          if (snap == null) {
+            return RefreshIndicator(
+              color: p.accent,
+              onRefresh: widget.controller.refresh,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(
+                  PrismSpacing.pageHorizontal,
+                  PrismSpacing.xs,
+                  PrismSpacing.pageHorizontal,
+                  PrismSpacing.xxl,
+                ),
+                children: <Widget>[
+                  if (widget.controller.error != null) ...<Widget>[
+                    _GradeSyncWarningBanner(
+                      message: widget.controller.error!,
+                      loading: widget.controller.loading,
+                      onRetry: widget.controller.refresh,
+                    ),
+                    const SizedBox(height: PrismSpacing.cardGap),
+                  ],
                   PrismCard(
                     child: Center(
                       child: Padding(
@@ -90,128 +104,196 @@ class _AcademicPageState extends State<AcademicPage> {
                               ),
                       ),
                     ),
-                  )
-                else ...<Widget>[
-                  // 总绩点 / 分学期切换胶囊条（右侧柔和渐隐）
-                  PrismFadeEdgeScroll(
-                    child: Row(
-                      children: <Widget>[
-                        PrismStatusChip(
-                          label: '总绩点',
-                          backgroundColor: _selectedScope == 'all'
-                              ? p.accent
-                              : p.surfaceCard,
-                          foregroundColor: _selectedScope == 'all'
-                              ? p.onAccent
-                              : p.textSecondary,
-                          onTap: () => setState(() => _selectedScope = 'all'),
-                        ),
-                        for (final TermAcademicStats t in snap.termStats) ...<Widget>[
-                          const SizedBox(width: 8),
-                          PrismStatusChip(
-                            label: t.term,
-                            backgroundColor: _selectedScope == t.term
-                                ? p.accent
-                                : p.surfaceCard,
-                            foregroundColor: _selectedScope == t.term
-                                ? p.onAccent
-                                : p.textSecondary,
-                            onTap: () =>
-                                setState(() => _selectedScope = t.term),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: PrismSpacing.cardGap),
-                  PrismCard(
-                    radius: PrismRadius.heroCard,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: _BigMetric(
-                                value: termStats?.gpa ?? snap.overallGpa,
-                                label: termStats == null
-                                    ? '总绩点 (GPA)'
-                                    : '学期绩点',
-                                highlight: true,
-                              ),
-                            ),
-                            Expanded(
-                              child: _BigMetric(
-                                value: termStats?.weightedAvg ?? snap.weightedAvg,
-                                label: '加权平均分',
-                              ),
-                            ),
-                            Expanded(
-                              child: _BigMetric(
-                                value: (termStats == null &&
-                                        snap.showsPendingCourses)
-                                    ? '待同步'
-                                    : '${termStats?.courseCount ?? snap.courseCount} 门',
-                                label: termStats == null ? '已修门数' : '学期门数',
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: PrismSpacing.md),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: <Widget>[
-                            Text(
-                              '培养计划学分进度 · 已获 ${snap.earnedCredits.isEmpty ? '--' : snap.earnedCredits} / 应修 ${snap.requiredCredits.isEmpty ? '--' : snap.requiredCredits}',
-                              style: PrismTypography.caption1.copyWith(
-                                color: p.textSecondary,
-                              ),
-                            ),
-                            Text(
-                              '${(snap.creditProgress * 100).toStringAsFixed(1)}%',
-                              style: PrismTypography.metric(
-                                13,
-                                color: p.accent,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        PrismWavyProgress(value: snap.creditProgress),
-                        const SizedBox(height: PrismSpacing.md),
-                        PrismBlock(
-                          child: Row(
-                            children: <Widget>[
-                              Expanded(
-                                child: _SmallMetric(
-                                  label: '算术平均分',
-                                  value: termStats?.arithmeticAvg ??
-                                      snap.arithmeticAvg,
-                                ),
-                              ),
-                              Expanded(
-                                child: _SmallMetric(
-                                  label: '通过率',
-                                  value: termStats?.passRateText ??
-                                      snap.passRateText,
-                                ),
-                              ),
-                              Expanded(
-                                child: _SmallMetric(
-                                  label: termStats == null ? '待修学分' : '当期学分',
-                                  value: termStats?.credits ??
-                                      snap.remainingCreditsText,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
                   ),
                 ],
-              ],
-            ),
+              ),
+            );
+          }
+
+          final List<String> scopes = <String>[
+            'all',
+            for (final TermAcademicStats t in snap.termStats) t.term,
+          ];
+          final String activeScope = scopes.contains(_selectedScope)
+              ? _selectedScope
+              : 'all';
+
+          return Column(
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  PrismSpacing.pageHorizontal,
+                  PrismSpacing.xs,
+                  PrismSpacing.pageHorizontal,
+                  PrismSpacing.cardGap,
+                ),
+                child: PrismFadeEdgeScroll(
+                  child: Row(
+                    children: <Widget>[
+                      for (int i = 0; i < scopes.length; i++) ...<Widget>[
+                        if (i > 0) const SizedBox(width: 8),
+                        PrismStatusChip(
+                          label: scopes[i] == 'all' ? '总绩点' : scopes[i],
+                          backgroundColor: activeScope == scopes[i]
+                              ? p.accent
+                              : p.surfaceCard,
+                          foregroundColor: activeScope == scopes[i]
+                              ? p.onAccent
+                              : p.textSecondary,
+                          onTap: () => _selectScope(scopes[i], scopes),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              Expanded(
+                child: PageView.builder(
+                  controller: _pageCtrl,
+                  itemCount: scopes.length,
+                  onPageChanged: (int idx) {
+                    if (idx >= 0 &&
+                        idx < scopes.length &&
+                        _selectedScope != scopes[idx]) {
+                      setState(() => _selectedScope = scopes[idx]);
+                    }
+                  },
+                  itemBuilder: (BuildContext context, int pageIdx) {
+                    final String scope = scopes[pageIdx];
+                    final TermAcademicStats? termStats = scope == 'all'
+                        ? null
+                        : snap.statsForTerm(scope);
+                    return RefreshIndicator(
+                      color: p.accent,
+                      onRefresh: widget.controller.refresh,
+                      child: ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(
+                          PrismSpacing.pageHorizontal,
+                          0,
+                          PrismSpacing.pageHorizontal,
+                          PrismSpacing.xxl,
+                        ),
+                        children: <Widget>[
+                          if (widget.controller.error != null ||
+                              snap.gradeSyncWarning != null) ...<Widget>[
+                            _GradeSyncWarningBanner(
+                              message:
+                                  snap.gradeSyncWarning ??
+                                  widget.controller.error!,
+                              loading: widget.controller.loading,
+                              onRetry: widget.controller.refresh,
+                            ),
+                            const SizedBox(height: PrismSpacing.cardGap),
+                          ],
+                          PrismCard(
+                            radius: PrismRadius.heroCard,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Row(
+                                  children: <Widget>[
+                                    Expanded(
+                                      child: _BigMetric(
+                                        value:
+                                            termStats?.gpa ?? snap.overallGpa,
+                                        label: termStats == null
+                                            ? '总绩点 (GPA)'
+                                            : '学期绩点',
+                                        highlight: true,
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: _BigMetric(
+                                        value:
+                                            termStats?.weightedAvg ??
+                                            snap.weightedAvg,
+                                        label: '加权平均分',
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: _BigMetric(
+                                        value:
+                                            (termStats == null &&
+                                                snap.showsPendingCourses)
+                                            ? '待同步'
+                                            : '${termStats?.courseCount ?? snap.courseCount} 门',
+                                        label: termStats == null
+                                            ? '已修门数'
+                                            : '学期门数',
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: PrismSpacing.md),
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: <Widget>[
+                                    Expanded(
+                                      child: Text(
+                                        '培养计划学分进度 · 已获 ${snap.earnedCredits.isEmpty ? '--' : snap.earnedCredits} / 应修 ${snap.requiredCredits.isEmpty ? '--' : snap.requiredCredits}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: PrismTypography.caption1
+                                            .copyWith(color: p.textSecondary),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '${(snap.creditProgress * 100).toStringAsFixed(1)}%',
+                                      style: PrismTypography.metric(
+                                        13,
+                                        color: p.accent,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                PrismWavyProgress(value: snap.creditProgress),
+                                const SizedBox(height: PrismSpacing.md),
+                                PrismBlock(
+                                  child: Row(
+                                    children: <Widget>[
+                                      Expanded(
+                                        child: _SmallMetric(
+                                          label: '算术平均分',
+                                          value:
+                                              termStats?.arithmeticAvg ??
+                                              snap.arithmeticAvg,
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: _SmallMetric(
+                                          label: '通过率',
+                                          value:
+                                              termStats?.passRateText ??
+                                              snap.passRateText,
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: _SmallMetric(
+                                          label: termStats == null
+                                              ? '待修学分'
+                                              : '当期学分',
+                                          value:
+                                              termStats?.credits ??
+                                              snap.remainingCreditsText,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
           );
         },
       ),
@@ -230,6 +312,7 @@ class ScoresPage extends StatefulWidget {
 }
 
 class _ScoresPageState extends State<ScoresPage> {
+  final PageController _pageCtrl = PageController();
   String? _selectedTerm;
 
   @override
@@ -239,6 +322,25 @@ class _ScoresPageState extends State<ScoresPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(widget.controller.refresh());
       });
+    }
+  }
+
+  @override
+  void dispose() {
+    _pageCtrl.dispose();
+    super.dispose();
+  }
+
+  void _selectTerm(String term, List<String> terms) {
+    final int idx = terms.indexOf(term);
+    if (idx < 0) return;
+    setState(() => _selectedTerm = term);
+    if (_pageCtrl.hasClients && _pageCtrl.page?.round() != idx) {
+      _pageCtrl.animateToPage(
+        idx,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      );
     }
   }
 
@@ -263,41 +365,29 @@ class _ScoresPageState extends State<ScoresPage> {
         builder: (BuildContext context, _) {
           final AcademicSnapshot? snap = widget.controller.snapshot;
           final List<String> terms = snap?.availableTerms ?? const <String>[];
-          final String? activeTerm =
-              (_selectedTerm != null && terms.contains(_selectedTerm))
-              ? _selectedTerm
-              : (terms.isNotEmpty ? terms.first : null);
-          final List<ScoreRecord> records = (snap != null && activeTerm != null)
-              ? snap.scoresForTerm(activeTerm)
-              : const <ScoreRecord>[];
-          final TermAcademicStats? termStats =
-              (snap != null && activeTerm != null)
-              ? snap.statsForTerm(activeTerm)
-              : null;
-
-          return RefreshIndicator(
-            color: p.accent,
-            onRefresh: widget.controller.refresh,
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(
-                PrismSpacing.pageHorizontal,
-                PrismSpacing.xs,
-                PrismSpacing.pageHorizontal,
-                PrismSpacing.xxl,
-              ),
-              children: <Widget>[
-                if (widget.controller.error != null ||
-                    snap?.gradeSyncWarning != null) ...<Widget>[
-                  _GradeSyncWarningBanner(
-                    message:
-                        snap?.gradeSyncWarning ?? widget.controller.error!,
-                    loading: widget.controller.loading,
-                    onRetry: widget.controller.refresh,
-                  ),
-                  const SizedBox(height: PrismSpacing.cardGap),
-                ],
-                if (snap == null)
+          if (snap == null || terms.isEmpty) {
+            return RefreshIndicator(
+              color: p.accent,
+              onRefresh: widget.controller.refresh,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(
+                  PrismSpacing.pageHorizontal,
+                  PrismSpacing.xs,
+                  PrismSpacing.pageHorizontal,
+                  PrismSpacing.xxl,
+                ),
+                children: <Widget>[
+                  if (widget.controller.error != null ||
+                      snap?.gradeSyncWarning != null) ...<Widget>[
+                    _GradeSyncWarningBanner(
+                      message:
+                          snap?.gradeSyncWarning ?? widget.controller.error!,
+                      loading: widget.controller.loading,
+                      onRetry: widget.controller.refresh,
+                    ),
+                    const SizedBox(height: PrismSpacing.cardGap),
+                  ],
                   PrismCard(
                     child: Center(
                       child: Padding(
@@ -305,104 +395,171 @@ class _ScoresPageState extends State<ScoresPage> {
                         child: widget.controller.loading
                             ? const CircularProgressIndicator()
                             : Text(
-                                widget.controller.error ?? '下拉同步教务系统全部学期成绩',
+                                widget.controller.error ??
+                                    snap?.gradeSyncWarning ??
+                                    '下拉同步教务系统全部学期成绩',
                                 style: PrismTypography.footnote.copyWith(
                                   color: p.textSecondary,
                                 ),
                               ),
                       ),
                     ),
-                  )
-                else ...<Widget>[
-                  if (terms.isNotEmpty) ...<Widget>[
-                    PrismFadeEdgeScroll(
-                      child: Row(
-                        children: <Widget>[
-                          for (int i = 0; i < terms.length; i++) ...<Widget>[
-                            if (i > 0) const SizedBox(width: 8),
-                            PrismStatusChip(
-                              label: terms[i],
-                              backgroundColor: terms[i] == activeTerm
-                                  ? p.accent
-                                  : p.surfaceCard,
-                              foregroundColor: terms[i] == activeTerm
-                                  ? p.onAccent
-                                  : p.textSecondary,
-                              onTap: () =>
-                                  setState(() => _selectedTerm = terms[i]),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: PrismSpacing.cardGap),
-                  ],
-                  if (termStats != null) ...<Widget>[
-                    PrismCard(
-                      child: Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: _BigMetric(
-                              value: termStats.gpa,
-                              label: '学期绩点',
-                              highlight: true,
-                            ),
-                          ),
-                          Expanded(
-                            child: _BigMetric(
-                              value: termStats.weightedAvg,
-                              label: '加权均分',
-                            ),
-                          ),
-                          Expanded(
-                            child: _BigMetric(
-                              value: '${records.length} 门',
-                              label: '课程数',
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: PrismSpacing.cardGap),
-                  ],
-                  PrismListGroup(
-                    header: activeTerm == null ? '课程成绩' : '$activeTerm 课程成绩',
-                    children: records.isEmpty
-                        ? <Widget>[
-                            Padding(
-                              padding: const EdgeInsets.all(20),
-                              child: Text(
-                                snap.gradeSyncWarning ?? '该学期暂无已发布成绩',
-                                style: PrismTypography.footnote.copyWith(
-                                  color: p.textSecondary,
-                                ),
-                              ),
-                            ),
-                          ]
-                        : records.map((ScoreRecord r) {
-                            final String detail = <String>[
-                              if (r.credit.isNotEmpty) '${r.credit} 学分',
-                              if (r.gradePoint.isNotEmpty) '绩点 ${r.gradePoint}',
-                              if (r.usualScore.isNotEmpty) '平时 ${r.usualScore}',
-                              if (r.finalScore.isNotEmpty) '期末 ${r.finalScore}',
-                            ].join(' · ');
-                            return PrismListTile(
-                              title: r.courseName,
-                              subtitle: detail.isEmpty ? r.category : detail,
-                              showChevron: false,
-                              trailing: Text(
-                                r.score.isEmpty ? '--' : r.score,
-                                style: PrismTypography.metric(
-                                  18,
-                                  color: r.passed ? p.success : p.danger,
-                                ),
-                              ),
-                            );
-                          }).toList(growable: false),
                   ),
                 ],
-              ],
-            ),
+              ),
+            );
+          }
+
+          final String activeTerm =
+              (_selectedTerm != null && terms.contains(_selectedTerm))
+              ? _selectedTerm!
+              : terms.first;
+
+          return Column(
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  PrismSpacing.pageHorizontal,
+                  PrismSpacing.xs,
+                  PrismSpacing.pageHorizontal,
+                  PrismSpacing.cardGap,
+                ),
+                child: PrismFadeEdgeScroll(
+                  child: Row(
+                    children: <Widget>[
+                      for (int i = 0; i < terms.length; i++) ...<Widget>[
+                        if (i > 0) const SizedBox(width: 8),
+                        PrismStatusChip(
+                          label: terms[i],
+                          backgroundColor: terms[i] == activeTerm
+                              ? p.accent
+                              : p.surfaceCard,
+                          foregroundColor: terms[i] == activeTerm
+                              ? p.onAccent
+                              : p.textSecondary,
+                          onTap: () => _selectTerm(terms[i], terms),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              Expanded(
+                child: PageView.builder(
+                  controller: _pageCtrl,
+                  itemCount: terms.length,
+                  onPageChanged: (int idx) {
+                    if (idx >= 0 &&
+                        idx < terms.length &&
+                        _selectedTerm != terms[idx]) {
+                      setState(() => _selectedTerm = terms[idx]);
+                    }
+                  },
+                  itemBuilder: (BuildContext context, int pageIdx) {
+                    final String term = terms[pageIdx];
+                    final List<ScoreRecord> records = snap.scoresForTerm(term);
+                    final TermAcademicStats? termStats = snap.statsForTerm(
+                      term,
+                    );
+                    return RefreshIndicator(
+                      color: p.accent,
+                      onRefresh: widget.controller.refresh,
+                      child: ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(
+                          PrismSpacing.pageHorizontal,
+                          0,
+                          PrismSpacing.pageHorizontal,
+                          PrismSpacing.xxl,
+                        ),
+                        children: <Widget>[
+                          if (widget.controller.error != null ||
+                              snap.gradeSyncWarning != null) ...<Widget>[
+                            _GradeSyncWarningBanner(
+                              message:
+                                  snap.gradeSyncWarning ??
+                                  widget.controller.error!,
+                              loading: widget.controller.loading,
+                              onRetry: widget.controller.refresh,
+                            ),
+                            const SizedBox(height: PrismSpacing.cardGap),
+                          ],
+                          if (termStats != null) ...<Widget>[
+                            PrismCard(
+                              child: Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: _BigMetric(
+                                      value: termStats.gpa,
+                                      label: '学期绩点',
+                                      highlight: true,
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: _BigMetric(
+                                      value: termStats.weightedAvg,
+                                      label: '加权均分',
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: _BigMetric(
+                                      value: '${records.length} 门',
+                                      label: '课程数',
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: PrismSpacing.cardGap),
+                          ],
+                          PrismListGroup(
+                            header: '$term 课程成绩',
+                            children: records.isEmpty
+                                ? <Widget>[
+                                    Padding(
+                                      padding: const EdgeInsets.all(20),
+                                      child: Text(
+                                        snap.gradeSyncWarning ?? '该学期暂无已发布成绩',
+                                        style: PrismTypography.footnote
+                                            .copyWith(color: p.textSecondary),
+                                      ),
+                                    ),
+                                  ]
+                                : records.map((ScoreRecord r) {
+                                    final String detail = <String>[
+                                      if (r.credit.isNotEmpty) '${r.credit} 学分',
+                                      if (r.gradePoint.isNotEmpty)
+                                        '绩点 ${r.gradePoint}',
+                                      if (r.usualScore.isNotEmpty)
+                                        '平时 ${r.usualScore}',
+                                      if (r.finalScore.isNotEmpty)
+                                        '期末 ${r.finalScore}',
+                                    ].join(' · ');
+                                    return PrismListTile(
+                                      title: r.courseName,
+                                      subtitle: detail.isEmpty
+                                          ? r.category
+                                          : detail,
+                                      showChevron: false,
+                                      trailing: Text(
+                                        r.score.isEmpty ? '--' : r.score,
+                                        style: PrismTypography.metric(
+                                          18,
+                                          color: r.passed
+                                              ? p.success
+                                              : p.danger,
+                                        ),
+                                      ),
+                                    );
+                                  }).toList(growable: false),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
           );
         },
       ),

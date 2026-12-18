@@ -155,6 +155,11 @@ class TimetableController extends ChangeNotifier {
     }
   }
 
+  /// 主动请求刷新桌面小组件（触发根应用监听并立即下发最新载荷至 Android Glance）。
+  void requestWidgetSync() {
+    notifyListeners();
+  }
+
   /// 更新全量课表设置并持久化，必要时同步原生提醒调度。
   Future<void> updateSettings(TimetableSettings next) async {
     final bool reminderChanged =

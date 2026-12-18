@@ -308,6 +308,14 @@ typedef UpdateDownloadNotifierFn =
       String apkPath,
     });
 
+/// Android 原生 GET 兜底回调签名（便于单测注入）。
+typedef NativeHttpGetFn =
+    Future<NativeHttpResponse?> Function(
+      String url, {
+      Map<String, String> headers,
+      Duration timeout,
+    });
+
 /// 国内多源竞速更新检查 + 每次发版一次性弹窗 + 后台保活下载 + 强制 SHA-256 校验直装服务。
 class AppUpdateService {
   AppUpdateService({
@@ -317,13 +325,16 @@ class AppUpdateService {
     Future<Directory> Function()? tempDirProvider,
     Duration? manifestTimeout,
     UpdateDownloadNotifierFn? downloadNotifier,
+    NativeHttpGetFn? nativeHttpGet,
   }) : _dio = dio ?? HttpPool.instance.publicDio,
+       _usesDefaultPool = dio == null,
        _cache = cache ?? HotCache.instance,
        _versionProvider = versionProvider ?? _defaultVersionProvider,
        _tempDirProvider = tempDirProvider ?? getTemporaryDirectory,
-       _manifestTimeout = manifestTimeout ?? const Duration(seconds: 4),
+       _manifestTimeout = manifestTimeout ?? const Duration(seconds: 8),
        _downloadNotifier =
-           downloadNotifier ?? _defaultDownloadNotifier;
+           downloadNotifier ?? _defaultDownloadNotifier,
+       _nativeHttpGet = nativeHttpGet ?? NativeBridge.instance.nativeHttpGet;
 
   static final AppUpdateService instance = AppUpdateService();
   static final ScopedLogger _log = AppLog.logger('core.update');
@@ -359,23 +370,13 @@ class AppUpdateService {
     'https://ghproxy.net/',
   ];
 
-  /// 国内并发竞速元数据清单源列表（单源 4 秒短超时，谁先返回合法 JSON 用谁）。
+  /// 多源并发元数据清单列表：直连 GitHub Raw（无 CDN 滞后，开 VPN 最快）+ 国内加速代理 + jsDelivr 节点。
   static List<({String label, String url})> get manifestSources =>
       <({String label, String url})>[
         (
-          label: 'Fastly CDN',
+          label: 'GitHub Raw',
           url:
-              'https://fastly.jsdelivr.net/gh/$kRepoOwner/$kRepoName@$manifestBranch/latest.json',
-        ),
-        (
-          label: 'GCore CDN',
-          url:
-              'https://gcore.jsdelivr.net/gh/$kRepoOwner/$kRepoName@$manifestBranch/latest.json',
-        ),
-        (
-          label: 'Cloudflare CDN',
-          url:
-              'https://testingcf.jsdelivr.net/gh/$kRepoOwner/$kRepoName@$manifestBranch/latest.json',
+              'https://raw.githubusercontent.com/$kRepoOwner/$kRepoName/$manifestBranch/latest.json',
         ),
         (
           label: 'GHProxy',
@@ -387,14 +388,27 @@ class AppUpdateService {
           url:
               'https://cdn.jsdelivr.net/gh/$kRepoOwner/$kRepoName@$manifestBranch/latest.json',
         ),
+        (
+          label: 'Fastly CDN',
+          url:
+              'https://fastly.jsdelivr.net/gh/$kRepoOwner/$kRepoName@$manifestBranch/latest.json',
+        ),
       ];
 
+  static bool _isAuthoritativeManifestSource(String url) {
+    final String lower = url.toLowerCase();
+    return lower.contains('raw.githubusercontent.com') ||
+        lower.contains('api.github.com');
+  }
+
   final Dio _dio;
+  final bool _usesDefaultPool;
   final HotCache _cache;
   final Future<String> Function() _versionProvider;
   final Future<Directory> Function() _tempDirProvider;
   final Duration _manifestTimeout;
   final UpdateDownloadNotifierFn _downloadNotifier;
+  final NativeHttpGetFn _nativeHttpGet;
 
   /// 全局响应式下载状态（弹窗收起或切到后台时持续更新，供首页/关于页/弹窗三处共享）。
   final ValueNotifier<AppUpdateDownloadState> downloadState =
@@ -768,37 +782,76 @@ class AppUpdateService {
     }
   }
 
-  /// 并发竞速拉取国内 `latest.json`（每源 4 秒短超时，取最快合法响应），全部失败后兜底 GitHub API。
+  /// 并发拉取多源 `latest.json` 并择优取最高版本（杜绝 CDN 旧缓存抢跑），
+  /// 若 Dart 层因 VPN 握手/系统代理全部失败则自动回退 Android 原生网络栈。
   Future<UpdateCheckResult> checkLatest({
     List<({String label, String url})>? overrideManifestSources,
   }) async {
+    if (_usesDefaultPool) {
+      await HttpPool.instance.refreshSystemProxy();
+    }
     final String currentVersion = await _versionProvider();
     final List<({String label, String url})> sources =
         overrideManifestSources ?? manifestSources;
 
-    // 1) 并发竞速国内加速元数据清单
-    final AppReleaseInfo? raced = await _raceManifestSources(sources);
-    if (raced != null) {
-      final bool isNewer = compareSemver(raced.tag, currentVersion) > 0;
+    // 1) 并发拉取清单并择优取最高 semver（避免旧缓存 CDN 抢跑掩盖新版）
+    final AppReleaseInfo? bestManifest = await _collectBestManifest(
+      sources,
+      currentVersion: currentVersion,
+    );
+    if (bestManifest != null) {
+      final bool isNewer = compareSemver(bestManifest.tag, currentVersion) > 0;
       _log.info(
         'update.check.manifest_hit',
         fields: <String, Object?>{
-          'source': raced.sourceLabel,
-          'remote': raced.tag,
+          'channel': 'dart',
+          'source': bestManifest.sourceLabel,
+          'remote': bestManifest.tag,
           'current': currentVersion,
           'isNewer': isNewer,
-          'hasSha256': raced.hasValidSha256,
+          'hasSha256': bestManifest.hasValidSha256,
         },
       );
       return UpdateCheckResult(
         currentVersion: currentVersion,
-        release: raced,
+        release: bestManifest,
         isNewer: isNewer,
       );
     }
 
-    // 2) 国内清单暂不可用时（例如尚未推首版 release-meta 分支）回退 GitHub Releases API
-    return _fallbackGitHubApi(currentVersion);
+    // 2) 清单暂不可用时回退 Dart 层 GitHub Releases API
+    final UpdateCheckResult ghRes = await _fallbackGitHubApi(currentVersion);
+    if (ghRes.release != null || ghRes.rateLimited) {
+      return ghRes;
+    }
+
+    // 3) Dart 层全线失败（如 Android VPN 环境下 HandshakeException / 代理隔离）：
+    //    自动切换 Android 原生 HttpsURLConnection（走系统 VPN 路由 + ProxySelector + Conscrypt TLS）
+    final AppReleaseInfo? nativeHit = await _checkViaNativeHttp(
+      sources,
+      currentVersion: currentVersion,
+    );
+    if (nativeHit != null) {
+      final bool isNewer = compareSemver(nativeHit.tag, currentVersion) > 0;
+      _log.info(
+        'update.check.native_hit',
+        fields: <String, Object?>{
+          'channel': 'android_native',
+          'source': nativeHit.sourceLabel,
+          'remote': nativeHit.tag,
+          'current': currentVersion,
+          'isNewer': isNewer,
+          'hasSha256': nativeHit.hasValidSha256,
+        },
+      );
+      return UpdateCheckResult(
+        currentVersion: currentVersion,
+        release: nativeHit,
+        isNewer: isNewer,
+      );
+    }
+
+    return ghRes;
   }
 
   /// 冷启动静默检查：仅当远端存在更高版本且该 `tag` 从未弹过提示窗时返回结果。
@@ -831,6 +884,9 @@ class AppUpdateService {
     void Function(ApkDownloadProgress progress)? onProgress,
     CancelToken? cancelToken,
   }) async {
+    if (_usesDefaultPool) {
+      await HttpPool.instance.refreshSystemProxy();
+    }
     final List<ApkDownloadCandidate> candidates = buildDownloadCandidates(
       release,
     );
@@ -1033,10 +1089,15 @@ class AppUpdateService {
     );
   }
 
-  /// 并发请求多个国内清单源，任一源率先返回合法 JSON 即胜出并取消其余请求。
-  Future<AppReleaseInfo?> _raceManifestSources(
-    List<({String label, String url})> sources,
-  ) async {
+  /// 并发请求多个元数据清单源并按「最高语义化版本」择优返回：
+  ///
+  /// - 任一源返回比当前版本更新的发行版时，仅短等 350ms 合并同期响应后立即胜出；
+  /// - 若 CDN 率先返回 `<= currentVersion` 的旧缓存，保留最多 1.8 秒等待直连/非缓存源
+  ///   （如 `raw.githubusercontent.com`、`gh-proxy.com`）纠偏，彻底杜绝旧缓存误报“已是最新”。
+  Future<AppReleaseInfo?> _collectBestManifest(
+    List<({String label, String url})> sources, {
+    required String currentVersion,
+  }) async {
     if (sources.isEmpty) return null;
     final Completer<AppReleaseInfo?> winner = Completer<AppReleaseInfo?>();
     final List<CancelToken> tokens = List<CancelToken>.generate(
@@ -1044,20 +1105,58 @@ class AppUpdateService {
       (_) => CancelToken(),
     );
     int pending = sources.length;
+    AppReleaseInfo? best;
+    Timer? settleTimer;
 
-    void finishOne(AppReleaseInfo? result, int idx) {
-      if (result != null && !winner.isCompleted) {
-        winner.complete(result);
-        for (int j = 0; j < tokens.length; j++) {
-          if (j != idx && !tokens[j].isCancelled) {
-            tokens[j].cancel('faster_source_won');
-          }
+    void cancelAllRemaining() {
+      for (final CancelToken tk in tokens) {
+        if (!tk.isCancelled) {
+          tk.cancel('faster_source_won');
         }
-        return;
+      }
+    }
+
+    void completeWithBest() {
+      settleTimer?.cancel();
+      settleTimer = null;
+      if (!winner.isCompleted) {
+        winner.complete(best);
+      }
+      cancelAllRemaining();
+    }
+
+    void scheduleSettle(Duration delay) {
+      if (winner.isCompleted) return;
+      settleTimer?.cancel();
+      settleTimer = Timer(delay, completeWithBest);
+    }
+
+    void finishOne(
+      AppReleaseInfo? result,
+      ({String label, String url}) src,
+    ) {
+      if (result != null && !winner.isCompleted) {
+        final bool improved =
+            best == null || compareSemver(result.tag, best!.tag) > 0;
+        if (improved) {
+          best = result;
+        }
+        final bool foundNewer =
+            best != null && compareSemver(best!.tag, currentVersion) > 0;
+        if (foundNewer) {
+          scheduleSettle(const Duration(milliseconds: 350));
+        } else if (_isAuthoritativeManifestSource(src.url)) {
+          scheduleSettle(const Duration(milliseconds: 350));
+        } else if (settleTimer == null) {
+          final Duration grace = _manifestTimeout < const Duration(milliseconds: 1800)
+              ? _manifestTimeout
+              : const Duration(milliseconds: 1800);
+          scheduleSettle(grace);
+        }
       }
       pending--;
       if (pending <= 0 && !winner.isCompleted) {
-        winner.complete(null);
+        completeWithBest();
       }
     }
 
@@ -1073,6 +1172,9 @@ class AppUpdateService {
                   sendTimeout: _manifestTimeout,
                   receiveTimeout: _manifestTimeout,
                   responseType: ResponseType.plain,
+                  headers: const <String, Object?>{
+                    'Cache-Control': 'no-cache',
+                  },
                   validateStatus: (int? s) => s != null && s < 500,
                 ),
               )
@@ -1082,21 +1184,94 @@ class AppUpdateService {
               res.data,
               sourceLabel: src.label,
             );
-            finishOne(parsed, i);
+            finishOne(parsed, src);
             return;
           }
-        } catch (_) {}
-        finishOne(null, i);
+        } catch (_) {
+          if (!tokens[i].isCancelled) {
+            tokens[i].cancel('manifest_timeout_or_error');
+          }
+        }
+        finishOne(null, src);
       }());
     }
 
     return winner.future;
   }
 
+  /// 通过 Android 原生 `HttpsURLConnection` 并发拉取更新元数据与 GitHub Releases API。
+  ///
+  /// 在开启各类代理/VPN 且 Dart `HttpClient` 触发 `HandshakeException` 时，
+  /// Android 原生栈能直接复用系统活跃 VPN 路由、系统代理与 Conscrypt TLS 握手完成检测。
+  Future<AppReleaseInfo?> _checkViaNativeHttp(
+    List<({String label, String url})> sources, {
+    required String currentVersion,
+  }) async {
+    final List<({String label, String url, bool isGitHubApi})> targets =
+        <({String label, String url, bool isGitHubApi})>[
+          for (final ({String label, String url}) s in sources)
+            (label: '${s.label} (系统通道)', url: s.url, isGitHubApi: false),
+          (
+            label: 'GitHub API (系统通道)',
+            url:
+                'https://api.github.com/repos/$kRepoOwner/$kRepoName/releases/latest',
+            isGitHubApi: true,
+          ),
+        ];
+
+    final List<AppReleaseInfo?> results = await Future.wait<AppReleaseInfo?>(
+      targets.map((({String label, String url, bool isGitHubApi}) t) async {
+        try {
+          final NativeHttpResponse? res = await _nativeHttpGet(
+            t.url,
+            headers: t.isGitHubApi
+                ? const <String, String>{
+                    'User-Agent': 'AHPU-Next/1.0',
+                    'Accept': 'application/vnd.github+json',
+                    'X-GitHub-Api-Version': '2022-11-28',
+                  }
+                : const <String, String>{
+                    'User-Agent': 'AHPU-Next/1.0',
+                    'Accept': 'application/json',
+                    'Cache-Control': 'no-cache',
+                  },
+            timeout: _manifestTimeout,
+          );
+          if (res == null || !res.isOk || res.body.trim().isEmpty) return null;
+          if (t.isGitHubApi) {
+            final Object? decoded = jsonDecode(res.body);
+            return AppReleaseInfo.fromGitHubReleaseJson(
+              decoded,
+              sourceLabel: t.label,
+            );
+          }
+          return AppReleaseInfo.fromManifestJson(
+            res.body,
+            sourceLabel: t.label,
+          );
+        } catch (_) {
+          return null;
+        }
+      }),
+    );
+
+    AppReleaseInfo? best;
+    for (final AppReleaseInfo? item in results) {
+      if (item == null) continue;
+      if (best == null || compareSemver(item.tag, best.tag) > 0) {
+        best = item;
+      }
+    }
+    if (best != null && compareSemver(best.tag, currentVersion) > 0) {
+      return best;
+    }
+    return best;
+  }
+
   Future<UpdateCheckResult> _fallbackGitHubApi(String currentVersion) async {
     final Options ghOpts = Options(
-      sendTimeout: const Duration(seconds: 6),
-      receiveTimeout: const Duration(seconds: 6),
+      sendTimeout: const Duration(seconds: 8),
+      receiveTimeout: const Duration(seconds: 8),
       headers: const <String, Object?>{
         'Accept': 'application/vnd.github+json',
         'X-GitHub-Api-Version': '2022-11-28',

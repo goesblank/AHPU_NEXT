@@ -7,6 +7,7 @@ import 'package:dio/io.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../logging/app_log.dart';
+import '../native/native_bridge.dart';
 import '../storage/secure_vault.dart';
 import 'campus_net.dart';
 import 'webvpn_codec.dart';
@@ -371,12 +372,14 @@ class HttpPool {
     HttpClientAdapter? publicAdapter,
   }) : detector = detector ?? CampusNetDetector.instance,
        codec = codec ?? WebVpnCodec.instance,
-       cookieJar =
-           cookieJar ??
-           PersistCookieJar(
-             ignoreExpires: false,
-             storage: VaultCookieStorage(vault ?? SecureVault.instance),
-           ) {
+    cookieJar =
+        cookieJar ??
+        PersistCookieJar(
+          ignoreExpires: false,
+          storage: VaultCookieStorage(vault ?? SecureVault.instance),
+        ),
+    _hasCustomCampusAdapter = campusAdapter != null,
+    _hasCustomPublicAdapter = publicAdapter != null {
     campusDio = _createCampusDio(adapter: campusAdapter);
     publicDio = _createPublicDio(adapter: publicAdapter);
   }
@@ -392,9 +395,13 @@ class HttpPool {
   final CampusNetDetector detector;
   final WebVpnCodec codec;
   final CookieJar cookieJar;
+  final bool _hasCustomCampusAdapter;
+  final bool _hasCustomPublicAdapter;
 
   late final Dio campusDio;
   late final Dio publicDio;
+
+  String _publicProxyDirective = 'DIRECT';
 
   @visibleForTesting
   factory HttpPool.forTesting({
@@ -420,10 +427,73 @@ class HttpPool {
       statusCode == 307 ||
       statusCode == 308;
 
-  /// 网络环境切换时重置空闲连接并作废校内探测缓存。
+  /// 同步 Android 系统代理配置（如 VPN 代理模式）并在代理变化时刷新公网连接池。
+  Future<void> refreshSystemProxy() async {
+    if (_hasCustomPublicAdapter) return;
+    final ({String host, int port})? proxy = await NativeBridge.instance
+        .getSystemProxy();
+    final String next = proxy == null
+        ? 'DIRECT'
+        : 'PROXY ${proxy.host}:${proxy.port}; DIRECT';
+    if (next == _publicProxyDirective) return;
+    _publicProxyDirective = next;
+    _resetPublicAdapter();
+    _log.debug(
+      'pool.proxy_updated',
+      fields: <String, Object?>{'hasProxy': proxy != null},
+    );
+  }
+
+  /// 网络环境切换时重置空闲连接、刷新系统代理并作废校内探测缓存。
   void onNetworkChanged() {
     detector.invalidate();
+    if (!_hasCustomCampusAdapter) {
+      _resetCampusAdapter();
+    }
+    if (!_hasCustomPublicAdapter) {
+      _resetPublicAdapter();
+      unawaited(refreshSystemProxy());
+    }
     _log.debug('pool.network_changed');
+  }
+
+  void _resetCampusAdapter() {
+    try {
+      campusDio.httpClientAdapter.close(force: true);
+    } catch (_) {}
+    campusDio.httpClientAdapter = _buildCampusAdapter();
+  }
+
+  void _resetPublicAdapter() {
+    try {
+      publicDio.httpClientAdapter.close(force: true);
+    } catch (_) {}
+    publicDio.httpClientAdapter = _buildPublicAdapter();
+  }
+
+  IOHttpClientAdapter _buildCampusAdapter() {
+    return IOHttpClientAdapter(
+      createHttpClient: () => HttpClient()
+        ..connectionTimeout = const Duration(seconds: 10)
+        ..idleTimeout = const Duration(seconds: 30)
+        ..maxConnectionsPerHost = 6
+        ..autoUncompress = true,
+    );
+  }
+
+  IOHttpClientAdapter _buildPublicAdapter() {
+    return IOHttpClientAdapter(
+      createHttpClient: () => HttpClient()
+        ..connectionTimeout = const Duration(seconds: 10)
+        ..idleTimeout = const Duration(seconds: 30)
+        ..maxConnectionsPerHost = 4
+        ..findProxy = (Uri uri) {
+          if (_publicProxyDirective != 'DIRECT') {
+            return _publicProxyDirective;
+          }
+          return HttpClient.findProxyFromEnvironment(uri);
+        },
+    );
   }
 
   /// 通过校园通道发送请求，并可选手动跟随重定向（同时记录重定向历史供鉴权层判定）。
@@ -547,15 +617,7 @@ class HttpPool {
         validateStatus: (int? status) => status != null && status < 600,
       ),
     );
-    dio.httpClientAdapter =
-        adapter ??
-        IOHttpClientAdapter(
-          createHttpClient: () => HttpClient()
-            ..connectionTimeout = const Duration(seconds: 10)
-            ..idleTimeout = const Duration(seconds: 30)
-            ..maxConnectionsPerHost = 6
-            ..autoUncompress = true,
-        );
+    dio.httpClientAdapter = adapter ?? _buildCampusAdapter();
     dio.interceptors.addAll(<Interceptor>[
       WebVpnRoutingInterceptor(detector: detector, codec: codec),
       GatewaySafeCookieInterceptor(cookieJar, codec: codec),
@@ -576,13 +638,7 @@ class HttpPool {
         },
       ),
     );
-    dio.httpClientAdapter =
-        adapter ??
-        IOHttpClientAdapter(
-          createHttpClient: () => HttpClient()
-            ..idleTimeout = const Duration(seconds: 30)
-            ..maxConnectionsPerHost = 4,
-        );
+    dio.httpClientAdapter = adapter ?? _buildPublicAdapter();
     dio.interceptors.add(DiagnosticHttpInterceptor(channel: 'public'));
     return dio;
   }

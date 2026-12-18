@@ -15,7 +15,10 @@ class BulletinPage extends StatefulWidget {
 }
 
 class _BulletinPageState extends State<BulletinPage> {
+  static const List<String> _filters = <String>['all', 'jwc', 'www'];
+
   final TextEditingController _searchCtrl = TextEditingController();
+  final PageController _pageCtrl = PageController();
   String _filter = 'all';
   String _query = '';
 
@@ -32,7 +35,42 @@ class _BulletinPageState extends State<BulletinPage> {
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _pageCtrl.dispose();
     super.dispose();
+  }
+
+  void _selectFilter(String next) {
+    final int idx = _filters.indexOf(next);
+    if (idx < 0) return;
+    setState(() => _filter = next);
+    if (_pageCtrl.hasClients && _pageCtrl.page?.round() != idx) {
+      _pageCtrl.animateToPage(
+        idx,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  List<BulletinItem> _itemsForFilter(String filterKey, String q) {
+    final List<BulletinItem> bySource = switch (filterKey) {
+      'jwc' => widget.controller.items
+          .where((BulletinItem e) => e.source == BulletinSource.jwc)
+          .toList(growable: false),
+      'www' => widget.controller.items
+          .where((BulletinItem e) => e.source == BulletinSource.www)
+          .toList(growable: false),
+      _ => widget.controller.items,
+    };
+    if (q.isEmpty) return bySource;
+    return bySource
+        .where(
+          (BulletinItem e) =>
+              e.title.toLowerCase().contains(q) ||
+              e.source.label.toLowerCase().contains(q) ||
+              e.date.toLowerCase().contains(q),
+        )
+        .toList(growable: false);
   }
 
   void _openSubscriptionSheet() {
@@ -143,25 +181,7 @@ class _BulletinPageState extends State<BulletinPage> {
         listenable: widget.controller,
         builder: (BuildContext context, _) {
           final String q = _query.trim().toLowerCase();
-          final List<BulletinItem> bySource = switch (_filter) {
-            'jwc' => widget.controller.items
-                .where((BulletinItem e) => e.source == BulletinSource.jwc)
-                .toList(growable: false),
-            'www' => widget.controller.items
-                .where((BulletinItem e) => e.source == BulletinSource.www)
-                .toList(growable: false),
-            _ => widget.controller.items,
-          };
-          final List<BulletinItem> visible = q.isEmpty
-              ? bySource
-              : bySource
-                    .where(
-                      (BulletinItem e) =>
-                          e.title.toLowerCase().contains(q) ||
-                          e.source.label.toLowerCase().contains(q) ||
-                          e.date.toLowerCase().contains(q),
-                    )
-                    .toList(growable: false);
+          final List<BulletinItem> activeVisible = _itemsForFilter(_filter, q);
 
           return Column(
             children: <Widget>[
@@ -196,7 +216,7 @@ class _BulletinPageState extends State<BulletinPage> {
                   height: 36,
                   unselectedColor: p.surfaceCard,
                   selected: _filter,
-                  onChanged: (String v) => setState(() => _filter = v),
+                  onChanged: _selectFilter,
                   items: const <PrismSegmentItem<String>>[
                     PrismSegmentItem<String>(value: 'all', label: '全部'),
                     PrismSegmentItem<String>(value: 'jwc', label: '教务处'),
@@ -210,7 +230,7 @@ class _BulletinPageState extends State<BulletinPage> {
                   child: Row(
                     children: <Widget>[
                       Text(
-                        '共找到 ${visible.length} 条相关公告',
+                        '共找到 ${activeVisible.length} 条相关公告',
                         style: PrismTypography.caption1.copyWith(
                           color: p.textSecondary,
                         ),
@@ -219,79 +239,98 @@ class _BulletinPageState extends State<BulletinPage> {
                   ),
                 ),
               Expanded(
-                child: RefreshIndicator(
-                  color: p.accent,
-                  onRefresh: widget.controller.refresh,
-                  child: visible.isEmpty
-                      ? ListView(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: const EdgeInsets.all(16),
-                          children: <Widget>[
-                            PrismCard(
-                              child: Center(
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 28,
-                                  ),
-                                  child: widget.controller.loading
-                                      ? const CircularProgressIndicator()
-                                      : Text(
-                                          q.isNotEmpty
-                                              ? '未找到包含「${_query.trim()}」的公告'
-                                              : (widget.controller.error ??
-                                                    '下拉拉取最新校园公告'),
-                                          style: PrismTypography.footnote
-                                              .copyWith(color: p.textSecondary),
-                                        ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        )
-                      : ListView.separated(
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                          itemCount: visible.length,
-                          separatorBuilder: (_, _) =>
-                              const SizedBox(height: 10),
-                          itemBuilder: (BuildContext context, int index) {
-                            final BulletinItem item = visible[index];
-                            return PrismCard(
+                child: PageView.builder(
+                  controller: _pageCtrl,
+                  itemCount: _filters.length,
+                  onPageChanged: (int idx) {
+                    if (_filter != _filters[idx]) {
+                      setState(() => _filter = _filters[idx]);
+                    }
+                  },
+                  itemBuilder: (BuildContext context, int pageIdx) {
+                    final List<BulletinItem> visible = _itemsForFilter(
+                      _filters[pageIdx],
+                      q,
+                    );
+                    return RefreshIndicator(
+                      color: p.accent,
+                      onRefresh: widget.controller.refresh,
+                      child: visible.isEmpty
+                          ? ListView(
+                              physics: const AlwaysScrollableScrollPhysics(),
                               padding: const EdgeInsets.all(16),
-                              radius: PrismRadius.listGroup,
-                              onTap: () => _openArticle(item),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  Text(
-                                    item.title,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: PrismTypography.headline.copyWith(
-                                      color: p.textPrimary,
+                              children: <Widget>[
+                                PrismCard(
+                                  child: Center(
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 28,
+                                      ),
+                                      child: widget.controller.loading
+                                          ? const CircularProgressIndicator()
+                                          : Text(
+                                              q.isNotEmpty
+                                                  ? '未找到包含「${_query.trim()}」的公告'
+                                                  : (widget.controller.error ??
+                                                        '下拉拉取最新校园公告'),
+                                              style: PrismTypography.footnote
+                                                  .copyWith(
+                                                    color: p.textSecondary,
+                                                  ),
+                                            ),
                                     ),
                                   ),
-                                  const SizedBox(height: 8),
-                                  Row(
+                                ),
+                              ],
+                            )
+                          : ListView.separated(
+                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                              itemCount: visible.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(height: 10),
+                              itemBuilder: (BuildContext context, int index) {
+                                final BulletinItem item = visible[index];
+                                return PrismCard(
+                                  padding: const EdgeInsets.all(16),
+                                  radius: PrismRadius.listGroup,
+                                  onTap: () => _openArticle(item),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: <Widget>[
-                                      PrismStatusChip(
-                                        label: item.source.label,
-                                        backgroundColor: p.surfaceBlock,
-                                        foregroundColor: p.textSecondary,
+                                      Text(
+                                        item.title,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: PrismTypography.headline
+                                            .copyWith(color: p.textPrimary),
                                       ),
-                                      const Spacer(),
-                                      if (item.date.isNotEmpty)
-                                        Text(
-                                          item.date,
-                                          style: PrismTypography.caption1
-                                              .copyWith(color: p.textTertiary),
-                                        ),
+                                      const SizedBox(height: 8),
+                                      Row(
+                                        children: <Widget>[
+                                          PrismStatusChip(
+                                            label: item.source.label,
+                                            backgroundColor: p.surfaceBlock,
+                                            foregroundColor: p.textSecondary,
+                                          ),
+                                          const Spacer(),
+                                          if (item.date.isNotEmpty)
+                                            Text(
+                                              item.date,
+                                              style: PrismTypography.caption1
+                                                  .copyWith(
+                                                    color: p.textTertiary,
+                                                  ),
+                                            ),
+                                        ],
+                                      ),
                                     ],
                                   ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
+                                );
+                              },
+                            ),
+                    );
+                  },
                 ),
               ),
             ],

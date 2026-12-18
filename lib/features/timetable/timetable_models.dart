@@ -404,8 +404,15 @@ class TimetableSettings {
     this.homeMaxItems = 2,
     this.homeMaxExams = 2,
     this.showTomorrowOnHome = true,
-    this.widgetDualColumn = true,
-    this.widgetShowTeacher = true,
+    this.widgetDualColumn = false,
+    this.widgetLayoutMode = layoutFocusTimeline,
+    this.widgetCompactStyle = compactFocusTime,
+    this.widgetWeekStyle = weekBentoRows,
+    this.widgetThemeMode = themeSystem,
+    this.widgetOpacity = 0.90,
+    this.widgetSyncPalette = true,
+    this.widgetShowWeather = true,
+    this.widgetShowTeacher = false,
     this.widgetShowRoom = true,
     this.widgetShowNodes = true,
     this.widgetShowRemaining = true,
@@ -414,6 +421,20 @@ class TimetableSettings {
     this.nextDayReminderEnabled = false,
     this.nextDayReminderMinute = 22 * 60,
   });
+
+  static const String layoutFocusTimeline = 'focusTimeline';
+  static const String layoutDualColumn = 'dualColumn';
+  static const String layoutAgendaList = 'agendaList';
+
+  static const String compactFocusTime = 'focusTime';
+  static const String compactDualStack = 'compactStack';
+
+  static const String weekBentoRows = 'bentoRows';
+  static const String weekColorGrid = 'colorGrid';
+
+  static const String themeSystem = 'system';
+  static const String themeLight = 'light';
+  static const String themeDark = 'dark';
 
   static const List<int> leadMinuteOptions = <int>[5, 10, 15, 20, 30];
   static const List<int> nextDayMinuteOptions = <int>[
@@ -440,8 +461,15 @@ class TimetableSettings {
   final int homeMaxExams;
   final bool showTomorrowOnHome;
 
-  // 桌面小组件
+  // 桌面小组件（4×2/4×4 三套布局、2×2 双风格、4×6 双风格、独立明暗、不透明度、配色与天气联动）
   final bool widgetDualColumn;
+  final String widgetLayoutMode;
+  final String widgetCompactStyle;
+  final String widgetWeekStyle;
+  final String widgetThemeMode;
+  final double widgetOpacity;
+  final bool widgetSyncPalette;
+  final bool widgetShowWeather;
   final bool widgetShowTeacher;
   final bool widgetShowRoom;
   final bool widgetShowNodes;
@@ -452,6 +480,52 @@ class TimetableSettings {
   final int classReminderLeadMinutes;
   final bool nextDayReminderEnabled;
   final int nextDayReminderMinute;
+
+  String get widgetLayoutLabel => switch (widgetLayoutMode) {
+    layoutDualColumn => '今明双栏',
+    layoutAgendaList => '极简清单',
+    _ => '焦点时间轴',
+  };
+
+  String get widgetThemeLabel => switch (widgetThemeMode) {
+    themeLight => '浅色',
+    themeDark => '深色',
+    _ => '跟随系统',
+  };
+
+  String get widgetSummaryLabel {
+    final List<String> parts = <String>[
+      widgetLayoutLabel,
+      if (widgetThemeMode != themeSystem) widgetThemeLabel,
+      '${(widgetOpacity * 100).round()}%',
+      if (widgetShowWeather) '天气联动',
+    ];
+    return parts.join(' · ');
+  }
+
+  static String _normalizeLayoutMode(String? raw, {bool? legacyDualColumn}) {
+    switch (raw) {
+      case layoutFocusTimeline:
+      case layoutDualColumn:
+      case layoutAgendaList:
+        return raw!;
+      default:
+        if (legacyDualColumn == false) return layoutAgendaList;
+        return layoutFocusTimeline;
+    }
+  }
+
+  static String _normalizeCompactStyle(String? raw) =>
+      raw == compactDualStack ? compactDualStack : compactFocusTime;
+
+  static String _normalizeWeekStyle(String? raw) =>
+      raw == weekColorGrid ? weekColorGrid : weekBentoRows;
+
+  static String _normalizeThemeMode(String? raw) => switch (raw) {
+    themeLight => themeLight,
+    themeDark => themeDark,
+    _ => themeSystem,
+  };
 
   TimetablePalettePreset get palette =>
       TimetablePalettePreset.fromIndex(paletteIndex);
@@ -484,6 +558,13 @@ class TimetableSettings {
     int? homeMaxExams,
     bool? showTomorrowOnHome,
     bool? widgetDualColumn,
+    String? widgetLayoutMode,
+    String? widgetCompactStyle,
+    String? widgetWeekStyle,
+    String? widgetThemeMode,
+    double? widgetOpacity,
+    bool? widgetSyncPalette,
+    bool? widgetShowWeather,
     bool? widgetShowTeacher,
     bool? widgetShowRoom,
     bool? widgetShowNodes,
@@ -493,6 +574,11 @@ class TimetableSettings {
     bool? nextDayReminderEnabled,
     int? nextDayReminderMinute,
   }) {
+    final String resolvedLayout = widgetLayoutMode != null
+        ? _normalizeLayoutMode(widgetLayoutMode)
+        : (widgetDualColumn != null
+              ? (widgetDualColumn ? layoutDualColumn : layoutFocusTimeline)
+              : this.widgetLayoutMode);
     return TimetableSettings(
       showWeekend: showWeekend ?? this.showWeekend,
       showNonCurrentWeek: showNonCurrentWeek ?? this.showNonCurrentWeek,
@@ -507,7 +593,20 @@ class TimetableSettings {
       homeMaxItems: (homeMaxItems ?? this.homeMaxItems).clamp(1, 99),
       homeMaxExams: (homeMaxExams ?? this.homeMaxExams).clamp(1, 99),
       showTomorrowOnHome: showTomorrowOnHome ?? this.showTomorrowOnHome,
-      widgetDualColumn: widgetDualColumn ?? this.widgetDualColumn,
+      widgetDualColumn: resolvedLayout == layoutDualColumn,
+      widgetLayoutMode: resolvedLayout,
+      widgetCompactStyle: widgetCompactStyle != null
+          ? _normalizeCompactStyle(widgetCompactStyle)
+          : this.widgetCompactStyle,
+      widgetWeekStyle: widgetWeekStyle != null
+          ? _normalizeWeekStyle(widgetWeekStyle)
+          : this.widgetWeekStyle,
+      widgetThemeMode: widgetThemeMode != null
+          ? _normalizeThemeMode(widgetThemeMode)
+          : this.widgetThemeMode,
+      widgetOpacity: (widgetOpacity ?? this.widgetOpacity).clamp(0.40, 1.0),
+      widgetSyncPalette: widgetSyncPalette ?? this.widgetSyncPalette,
+      widgetShowWeather: widgetShowWeather ?? this.widgetShowWeather,
       widgetShowTeacher: widgetShowTeacher ?? this.widgetShowTeacher,
       widgetShowRoom: widgetShowRoom ?? this.widgetShowRoom,
       widgetShowNodes: widgetShowNodes ?? this.widgetShowNodes,
@@ -533,7 +632,14 @@ class TimetableSettings {
     'homeMaxItems': homeMaxItems,
     'homeMaxExams': homeMaxExams,
     'showTomorrowOnHome': showTomorrowOnHome,
-    'widgetDualColumn': widgetDualColumn,
+    'widgetDualColumn': widgetLayoutMode == layoutDualColumn,
+    'widgetLayoutMode': widgetLayoutMode,
+    'widgetCompactStyle': widgetCompactStyle,
+    'widgetWeekStyle': widgetWeekStyle,
+    'widgetThemeMode': widgetThemeMode,
+    'widgetOpacity': widgetOpacity,
+    'widgetSyncPalette': widgetSyncPalette,
+    'widgetShowWeather': widgetShowWeather,
     'widgetShowTeacher': widgetShowTeacher,
     'widgetShowRoom': widgetShowRoom,
     'widgetShowNodes': widgetShowNodes,
@@ -544,31 +650,46 @@ class TimetableSettings {
     'nextDayReminderMinute': nextDayReminderMinute,
   };
 
-  factory TimetableSettings.fromJson(Map<String, dynamic> json) =>
-      TimetableSettings(
-        showWeekend: json['showWeekend'] as bool? ?? true,
-        showNonCurrentWeek: json['showNonCurrentWeek'] as bool? ?? false,
-        showPeriodTime: json['showPeriodTime'] as bool? ?? true,
-        cellHeight: (json['cellHeight'] as num?)?.toDouble() ?? 58.0,
-        cellOpacity: (json['cellOpacity'] as num?)?.toDouble() ?? 0.94,
-        fontScaleIndex: (json['fontScaleIndex'] as num?)?.toInt() ?? 1,
-        paletteIndex: (json['paletteIndex'] as num?)?.toInt() ?? 0,
-        homeMaxItems: (json['homeMaxItems'] as num?)?.toInt() ?? 2,
-        homeMaxExams: (json['homeMaxExams'] as num?)?.toInt() ?? 2,
-        showTomorrowOnHome: json['showTomorrowOnHome'] as bool? ?? true,
-        widgetDualColumn: json['widgetDualColumn'] as bool? ?? true,
-        widgetShowTeacher: json['widgetShowTeacher'] as bool? ?? true,
-        widgetShowRoom: json['widgetShowRoom'] as bool? ?? true,
-        widgetShowNodes: json['widgetShowNodes'] as bool? ?? true,
-        widgetShowRemaining: json['widgetShowRemaining'] as bool? ?? true,
-        classReminderEnabled: json['classReminderEnabled'] as bool? ?? false,
-        classReminderLeadMinutes:
-            (json['classReminderLeadMinutes'] as num?)?.toInt() ?? 15,
-        nextDayReminderEnabled:
-            json['nextDayReminderEnabled'] as bool? ?? false,
-        nextDayReminderMinute:
-            (json['nextDayReminderMinute'] as num?)?.toInt() ?? 22 * 60,
-      );
+  factory TimetableSettings.fromJson(Map<String, dynamic> json) {
+    final String layout = _normalizeLayoutMode(
+      json['widgetLayoutMode'] as String?,
+      legacyDualColumn: json['widgetDualColumn'] as bool?,
+    );
+    return TimetableSettings(
+      showWeekend: json['showWeekend'] as bool? ?? true,
+      showNonCurrentWeek: json['showNonCurrentWeek'] as bool? ?? false,
+      showPeriodTime: json['showPeriodTime'] as bool? ?? true,
+      cellHeight: (json['cellHeight'] as num?)?.toDouble() ?? 58.0,
+      cellOpacity: (json['cellOpacity'] as num?)?.toDouble() ?? 0.94,
+      fontScaleIndex: (json['fontScaleIndex'] as num?)?.toInt() ?? 1,
+      paletteIndex: (json['paletteIndex'] as num?)?.toInt() ?? 0,
+      homeMaxItems: (json['homeMaxItems'] as num?)?.toInt() ?? 2,
+      homeMaxExams: (json['homeMaxExams'] as num?)?.toInt() ?? 2,
+      showTomorrowOnHome: json['showTomorrowOnHome'] as bool? ?? true,
+      widgetDualColumn: layout == layoutDualColumn,
+      widgetLayoutMode: layout,
+      widgetCompactStyle: _normalizeCompactStyle(
+        json['widgetCompactStyle'] as String?,
+      ),
+      widgetWeekStyle: _normalizeWeekStyle(json['widgetWeekStyle'] as String?),
+      widgetThemeMode: _normalizeThemeMode(json['widgetThemeMode'] as String?),
+      widgetOpacity: ((json['widgetOpacity'] as num?)?.toDouble() ?? 0.90)
+          .clamp(0.40, 1.0),
+      widgetSyncPalette: json['widgetSyncPalette'] as bool? ?? true,
+      widgetShowWeather: json['widgetShowWeather'] as bool? ?? true,
+      widgetShowTeacher: json['widgetShowTeacher'] as bool? ?? false,
+      widgetShowRoom: json['widgetShowRoom'] as bool? ?? true,
+      widgetShowNodes: json['widgetShowNodes'] as bool? ?? true,
+      widgetShowRemaining: json['widgetShowRemaining'] as bool? ?? true,
+      classReminderEnabled: json['classReminderEnabled'] as bool? ?? false,
+      classReminderLeadMinutes:
+          (json['classReminderLeadMinutes'] as num?)?.toInt() ?? 15,
+      nextDayReminderEnabled:
+          json['nextDayReminderEnabled'] as bool? ?? false,
+      nextDayReminderMinute:
+          (json['nextDayReminderMinute'] as num?)?.toInt() ?? 22 * 60,
+    );
+  }
 }
 
 /// 整天调课规则（例如放假调休：将 `fromDateIso` 当天全部课程调至 `toDateIso`）。

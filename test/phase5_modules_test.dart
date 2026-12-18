@@ -4,11 +4,13 @@ import 'dart:typed_data';
 
 import 'package:ahpu_next/app/pages/info_pages.dart';
 import 'package:ahpu_next/app/tabs/profile_tab.dart';
+import 'package:ahpu_next/app/widget_sync.dart';
 import 'package:ahpu_next/app/widgets/update_dialog.dart';
 import 'package:ahpu_next/core/auth/ahpu_auth_engine.dart';
 import 'package:ahpu_next/core/config/campus_config.dart';
 import 'package:ahpu_next/core/design/prism.dart';
 import 'package:ahpu_next/core/logging/app_log.dart';
+import 'package:ahpu_next/core/native/native_bridge.dart';
 import 'package:ahpu_next/core/net/campus_net.dart';
 import 'package:ahpu_next/core/net/webvpn_codec.dart';
 import 'package:ahpu_next/core/storage/hot_cache.dart';
@@ -1240,6 +1242,249 @@ void main() {
       AppLog.instance.setDiagnosticsEnabled(false);
       await tester.pumpAndSettle();
       expect(find.text('诊断与本地日志'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('v0.1.5 VPN update fallback, secondary swipe & Stitch Bento widgets', () {
+    test('prefers higher semver over fast stale CDN and falls back to Android native HTTP on VPN handshake error', () async {
+      expect(
+        AppUpdateService.manifestSources.any(
+          (s) => s.url.contains('raw.githubusercontent.com'),
+        ),
+        isTrue,
+      );
+      expect(
+        AppUpdateService.manifestSources.any(
+          (s) => s.url.contains('gcore.jsdelivr.net'),
+        ),
+        isFalse,
+      );
+
+      // 场景 1：CDN 抢先返回旧版 v0.1.2，直连源稍后返回 v0.1.5 -> 应择优返回 v0.1.5
+      final Dio staleRaceDio = Dio();
+      staleRaceDio.httpClientAdapter = _FakeUpdateAdapter((
+        RequestOptions opts,
+      ) async {
+        final String u = opts.uri.toString();
+        if (u.contains('cdn.jsdelivr.net')) {
+          return ResponseBody.fromString(
+            jsonEncode(<String, Object?>{
+              'tag': 'v0.1.2',
+              'name': 'AHPU Next v0.1.2',
+              'apkUrl': 'https://example.com/old.apk',
+            }),
+            200,
+          );
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        return ResponseBody.fromString(
+          jsonEncode(<String, Object?>{
+            'tag': 'v0.1.5',
+            'name': 'AHPU Next v0.1.5',
+            'apkUrl': 'https://example.com/new.apk',
+          }),
+          200,
+        );
+      });
+
+      final AppUpdateService quorumSvc = AppUpdateService(
+        dio: staleRaceDio,
+        cache: HotCache.inMemory(),
+        versionProvider: () async => '0.1.4',
+        manifestTimeout: const Duration(seconds: 3),
+        nativeHttpGet: (_, {headers = const <String, String>{}, timeout = const Duration(seconds: 4)}) async => null,
+      );
+      final UpdateCheckResult quorumRes = await quorumSvc.checkLatest(
+        overrideManifestSources: const <({String label, String url})>[
+          (
+            label: 'jsDelivr',
+            url: 'https://cdn.jsdelivr.net/gh/test/repo@release-meta/latest.json',
+          ),
+          (
+            label: 'GitHub Raw',
+            url: 'https://raw.githubusercontent.com/test/repo/release-meta/latest.json',
+          ),
+        ],
+      );
+      expect(quorumRes.isNewer, isTrue);
+      expect(quorumRes.release?.tag, 'v0.1.5');
+
+      // 场景 2：开 VPN 导致 Dart 层全部抛出 HandshakeException -> 自动切 Android 原生通道检出新版
+      final Dio brokenVpnDio = Dio();
+      brokenVpnDio.httpClientAdapter = _FakeUpdateAdapter((
+        RequestOptions opts,
+      ) async {
+        throw const HandshakeException(
+          'Connection terminated during handshake',
+        );
+      });
+      final AppUpdateService vpnFallbackSvc = AppUpdateService(
+        dio: brokenVpnDio,
+        cache: HotCache.inMemory(),
+        versionProvider: () async => '0.1.4',
+        manifestTimeout: const Duration(milliseconds: 600),
+        nativeHttpGet: (
+          String url, {
+          Map<String, String> headers = const <String, String>{},
+          Duration timeout = const Duration(seconds: 4),
+        }) async {
+          if (url.contains('raw.githubusercontent.com')) {
+            return NativeHttpResponse(
+              statusCode: 200,
+              body: jsonEncode(<String, Object?>{
+                'tag': 'v0.1.5',
+                'name': 'AHPU Next v0.1.5',
+                'apkUrl': 'https://github.com/goesblank/AHPU_NEXT/releases/download/v0.1.5/app-release.apk',
+              }),
+            );
+          }
+          return const NativeHttpResponse(statusCode: 502, body: '');
+        },
+      );
+      final UpdateCheckResult vpnRes = await vpnFallbackSvc.checkLatest(
+        overrideManifestSources: const <({String label, String url})>[
+          (
+            label: 'GitHub Raw',
+            url: 'https://raw.githubusercontent.com/goesblank/AHPU_NEXT/release-meta/latest.json',
+          ),
+        ],
+      );
+      expect(vpnRes.errorMessage, isNull);
+      expect(vpnRes.isNewer, isTrue);
+      expect(vpnRes.release?.tag, 'v0.1.5');
+      expect(vpnRes.release?.sourceLabel, contains('系统通道'));
+    });
+
+    test('persists extended Bento widget settings and builds enriched sync payload', () async {
+      final HotCache cache = HotCache.inMemory();
+      final AhpuAuthEngine auth = AhpuAuthEngine(vault: SecureVault.inMemory());
+      final TimetableController ttCtrl = TimetableController(
+        auth: auth,
+        cache: cache,
+      );
+      final WeatherController weatherCtrl = WeatherController(cache: cache);
+
+      final TimetableSettings custom = ttCtrl.settings.copyWith(
+        widgetLayoutMode: TimetableSettings.layoutDualColumn,
+        widgetCompactStyle: TimetableSettings.compactDualStack,
+        widgetWeekStyle: TimetableSettings.weekColorGrid,
+        widgetThemeMode: TimetableSettings.themeDark,
+        widgetOpacity: 0.72,
+        widgetSyncPalette: true,
+        widgetShowWeather: false,
+        showTomorrowOnHome: false,
+        paletteIndex: 1,
+      );
+      await ttCtrl.updateSettings(custom);
+
+      final TimetableSettings restored = TimetableSettings.fromJson(
+        ttCtrl.settings.toJson(),
+      );
+      expect(restored.widgetLayoutMode, TimetableSettings.layoutDualColumn);
+      expect(restored.widgetDualColumn, isTrue);
+      expect(restored.widgetCompactStyle, TimetableSettings.compactDualStack);
+      expect(restored.widgetWeekStyle, TimetableSettings.weekColorGrid);
+      expect(restored.widgetThemeMode, TimetableSettings.themeDark);
+      expect(restored.widgetOpacity, closeTo(0.72, 0.001));
+      expect(restored.widgetShowWeather, isFalse);
+      expect(restored.showTomorrowOnHome, isFalse);
+
+      final Map<String, dynamic> payload = buildWidgetSyncPayload(
+        timetable: ttCtrl,
+        weather: weatherCtrl,
+        themeConfig: const PrismThemeConfig(),
+        now: DateTime(2026, 12, 18, 9, 0),
+      );
+      final Map<String, dynamic> prefs =
+          payload['prefs'] as Map<String, dynamic>;
+      expect(prefs['layoutMode'], TimetableSettings.layoutDualColumn);
+      expect(prefs['dualColumn'], isTrue);
+      expect(prefs['compactStyle'], TimetableSettings.compactDualStack);
+      expect(prefs['weekStyle'], TimetableSettings.weekColorGrid);
+      expect(prefs['themeMode'], TimetableSettings.themeDark);
+      expect(prefs['opacity'], closeTo(0.72, 0.001));
+      expect(prefs['showTomorrow'], isFalse);
+      expect(prefs['showWeather'], isFalse);
+      expect((payload['paletteArgbs'] as List<dynamic>).length, 8);
+      expect(payload['todayShortTitle'], '12月18日 周五');
+      expect(payload['todayCompactDate'], '12.18');
+      expect((payload['weather'] as Map<String, dynamic>)['enabled'], isFalse);
+    });
+
+    testWidgets('secondary pages support horizontal swipe and Android Cupertino slide-back', (
+      WidgetTester tester,
+    ) async {
+      final ThemeData lightTheme = PrismTheme.build(
+        brightness: Brightness.light,
+      );
+      expect(
+        lightTheme.pageTransitionsTheme.builders[TargetPlatform.android],
+        isA<CupertinoPageTransitionsBuilder>(),
+      );
+
+      // 校历页左右滑动切换「校历总览 <-> 作息表」
+      await tester.pumpWidget(
+        MaterialApp(theme: lightTheme, home: const CalendarPage()),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('本学期重要安排'), findsOneWidget);
+      await tester.fling(
+        find.byType(PageView),
+        const Offset(-280, 0),
+        1000,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('教学场所说明'), findsOneWidget);
+
+      // 公告页左右滑动切换「全部 -> 教务处」
+      final BulletinController bCtrl = BulletinController(
+        cache: HotCache.inMemory(),
+      );
+      await tester.pumpWidget(
+        MaterialApp(theme: lightTheme, home: BulletinPage(controller: bCtrl)),
+      );
+      await tester.pump();
+      await tester.fling(
+        find.byType(PageView),
+        const Offset(-280, 0),
+        1000,
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      // 桌面小组件工坊页：支持左右滑动切尺寸 + 切换「今明双栏 / 极简清单 / 焦点时间轴」无溢出
+      final HotCache cache = HotCache.inMemory();
+      final TimetableController ttCtrl = TimetableController(
+        auth: AhpuAuthEngine(vault: SecureVault.inMemory()),
+        cache: cache,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: lightTheme,
+          home: TimetableWidgetSettingsPage(controller: ttCtrl),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.fling(
+        find.byType(PageView),
+        const Offset(-240, 0),
+        900,
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('今明双栏'),
+        220,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('今明双栏'));
+      await tester.pumpAndSettle();
+      expect(ttCtrl.settings.widgetLayoutMode, TimetableSettings.layoutDualColumn);
+      expect(ttCtrl.settings.widgetDualColumn, isTrue);
+
+      await tester.tap(find.text('极简清单'));
+      await tester.pumpAndSettle();
+      expect(ttCtrl.settings.widgetLayoutMode, TimetableSettings.layoutAgendaList);
       expect(tester.takeException(), isNull);
     });
   });

@@ -302,7 +302,7 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                                 onTap: () => showAppUpdateSheet(
                                   context,
                                   release: rel,
-                                  currentVersion: '0.1.4',
+                                  currentVersion: '0.1.5',
                                   isNewer: true,
                                 ),
                                 child: Column(

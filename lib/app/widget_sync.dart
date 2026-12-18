@@ -29,16 +29,19 @@ Map<String, dynamic> buildWidgetSyncPayload({
     now: clock,
   );
 
-  // 本周（周一至周日）课表摘要，供 4×6 小组件及跨天回退使用
+  // 本周（周一至周日）课表摘要，同步应用「整天调课」规则，供 4×6 小组件及跨天回退使用
   final List<Map<String, dynamic>> weekDays = <Map<String, dynamic>>[];
   final TimetableSnapshot? snap = timetable.snapshot;
+  final DateTime weekMonday = today.subtract(Duration(days: today.weekday - 1));
   for (int dow = 1; dow <= 7; dow++) {
+    final DateTime dateOfDow = weekMonday.add(Duration(days: dow - 1));
     final List<ScheduledClass> dayClasses = snap == null
         ? const <ScheduledClass>[]
-        : snap.classesOn(week: currentWeek, dayOfWeek: dow);
+        : timetable.classesForDate(dateOfDow);
     weekDays.add(<String, dynamic>{
       'dayOfWeek': dow,
       'label': TimetableScheduleEngine.weekdayLabel(dow),
+      'dateText': '${dateOfDow.month}.${dateOfDow.day}',
       'isToday': dow == today.weekday,
       'courses': <Map<String, dynamic>>[
         for (final ScheduledClass sc in dayClasses)
@@ -54,8 +57,11 @@ Map<String, dynamic> buildWidgetSyncPayload({
     });
   }
 
-  // 天气联动（严格遵守用户总开关，聚焦下一节课 ±30 分钟窗口；晴好天气 tip 为空字符串）
-  final CampusWeatherSnapshot? weatherSnap = weather.enabled
+  final TimetableSettings ttCfg = timetable.settings;
+
+  // 天气联动（严格遵守用户总开关与小组件天气开关，聚焦下一节课 ±30 分钟窗口；晴好天气 tip 为空字符串）
+  final bool weatherActive = weather.enabled && ttCfg.widgetShowWeather;
+  final CampusWeatherSnapshot? weatherSnap = weatherActive
       ? weather.current
       : null;
   WeatherTravelTip? travelTip;
@@ -70,9 +76,14 @@ Map<String, dynamic> buildWidgetSyncPayload({
     );
   }
 
-  final TimetableSettings ttCfg = timetable.settings;
   final String tomorrowWeatherText = _tomorrowWeatherSummary(weatherSnap);
   final NextClassDayPreview? nextDay = plan.nextClassDay;
+  final String todayWeekday = TimetableScheduleEngine.weekdayLabel(
+    today.weekday,
+  );
+  final String tomorrowWeekday = TimetableScheduleEngine.weekdayLabel(
+    tomorrow.weekday,
+  );
 
   return <String, dynamic>{
     'generatedAt': clock.toIso8601String(),
@@ -81,24 +92,37 @@ Map<String, dynamic> buildWidgetSyncPayload({
     'termCode': snap?.termCode ?? sem.termCode,
     'week': currentWeek,
     'weekLabel': sem.statusLabelAt(today),
-    'todayTitle':
-        '今天 ${today.month}.${today.day} ${TimetableScheduleEngine.weekdayLabel(today.weekday)}',
-    'tomorrowTitle':
-        '明天 ${tomorrow.month}.${tomorrow.day} ${TimetableScheduleEngine.weekdayLabel(tomorrow.weekday)}',
+    'todayTitle': '今天 ${today.month}.${today.day} $todayWeekday',
+    'todayShortTitle': '${today.month}月${today.day}日 $todayWeekday',
+    'todayCompactDate': '${today.month}.${today.day}',
+    'tomorrowTitle': '明天 ${tomorrow.month}.${tomorrow.day} $tomorrowWeekday',
+    'tomorrowShortTitle': '${tomorrow.month}月${tomorrow.day}日 $tomorrowWeekday',
+    'tomorrowCompactDate': '${tomorrow.month}.${tomorrow.day}',
     'todayRemainingCount': plan.todayActive.length,
     'tomorrowHasEarlyEight': plan.hasTomorrowEarlyEight,
     'nextDayTitle': nextDay?.dayTitle ?? '',
     'nextDayHasEarlyEight': nextDay?.hasEarlyEight ?? false,
     'accentArgb': themeConfig.seedPreset.seedColor.toARGB32(),
+    'paletteArgbs': <int>[
+      for (final c in ttCfg.palette.colors) c.toARGB32(),
+    ],
     'prefs': <String, dynamic>{
-      'dualColumn': ttCfg.widgetDualColumn,
+      'layoutMode': ttCfg.widgetLayoutMode,
+      'dualColumn': ttCfg.widgetLayoutMode == TimetableSettings.layoutDualColumn,
+      'compactStyle': ttCfg.widgetCompactStyle,
+      'weekStyle': ttCfg.widgetWeekStyle,
+      'themeMode': ttCfg.widgetThemeMode,
+      'opacity': ttCfg.widgetOpacity,
+      'syncPalette': ttCfg.widgetSyncPalette,
+      'showTomorrow': ttCfg.showTomorrowOnHome,
+      'showWeather': ttCfg.widgetShowWeather,
       'showTeacher': ttCfg.widgetShowTeacher,
       'showRoom': ttCfg.widgetShowRoom,
       'showNodes': ttCfg.widgetShowNodes,
       'showRemaining': ttCfg.widgetShowRemaining,
     },
     'weather': <String, dynamic>{
-      'enabled': weather.enabled && weatherSnap != null,
+      'enabled': weatherActive && weatherSnap != null,
       'tempText': weatherSnap == null
           ? ''
           : '${weatherSnap.currentTempC.round()}°',
