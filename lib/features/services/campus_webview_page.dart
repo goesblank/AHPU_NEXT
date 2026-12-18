@@ -10,146 +10,21 @@ import '../../core/auth/wxsmart_hall.dart';
 import '../../core/config/campus_config.dart';
 import '../../core/design/prism.dart';
 import '../../core/logging/app_log.dart';
+import '../../core/native/native_bridge.dart';
 import '../../core/net/http_pool.dart';
+import '../../core/net/webview_back_stack.dart';
 import '../../core/net/webvpn_codec.dart';
 
-/// 追踪 WebView 逻辑浏览栈，吸收入口自动重定向并阻断「返回 → 反弹」死循环。
-class WebViewBackStackTracker {
-  WebViewBackStackTracker({
-    this.autoRedirectWindow = const Duration(milliseconds: 1600),
-    this.bounceWindow = const Duration(milliseconds: 1800),
-  });
+export '../../core/net/webview_back_stack.dart';
 
-  final Duration autoRedirectWindow;
-  final Duration bounceWindow;
-
-  final List<String> _stack = <String>[];
-  DateTime? _lastFinishedAt;
-  bool _settled = false;
-  bool _pendingBack = false;
-  String? _lastBackFrom;
-  DateTime? _lastBackAt;
-
-  bool get canGoBack => _stack.length > 1;
-  String? get currentUrl => _stack.isEmpty ? null : _stack.last;
-
-  void resetForEntry(String url) {
-    final String key = _norm(url);
-    _stack.clear();
-    if (key.isNotEmpty) _stack.add(key);
-    _lastFinishedAt = null;
-    _settled = false;
-    _pendingBack = false;
-    _lastBackFrom = null;
-    _lastBackAt = null;
-  }
-
-  /// 记录一次即将执行的网页返回；若短时间内因反弹重复触发则返回 `true` 表示直接退出页面。
-  bool recordBackAttempt({DateTime? at}) {
-    final DateTime now = at ?? DateTime.now();
-    final String? cur = currentUrl;
-    if (cur != null &&
-        _lastBackFrom == cur &&
-        _lastBackAt != null &&
-        now.difference(_lastBackAt!) <= bounceWindow) {
-      _stack
-        ..clear()
-        ..add(cur);
-      _pendingBack = false;
-      _lastBackFrom = null;
-      _lastBackAt = null;
-      return true;
-    }
-    _pendingBack = true;
-    _lastBackFrom = cur;
-    _lastBackAt = now;
-    return false;
-  }
-
-  bool onNavigated(String url, {DateTime? at}) {
-    final String key = _norm(url);
-    if (key.isEmpty) return false;
-    final DateTime now = at ?? DateTime.now();
-    if (_stack.isEmpty) {
-      _stack.add(key);
-      return false;
-    }
-    if (!_pendingBack &&
-        _lastBackFrom != null &&
-        _lastBackAt != null &&
-        now.difference(_lastBackAt!) <= bounceWindow &&
-        key == _lastBackFrom) {
-      final int idx = _stack.indexOf(key);
-      if (idx >= 0) {
-        _stack.removeRange(0, idx);
-      } else {
-        _stack
-          ..clear()
-          ..add(key);
-      }
-      _lastBackFrom = null;
-      _lastBackAt = null;
-      return true;
-    }
-    if (_pendingBack) {
-      _pendingBack = false;
-      final int existing = _stack.lastIndexOf(key);
-      if (existing >= 0) {
-        _stack.removeRange(existing + 1, _stack.length);
-      } else if (_stack.length > 1) {
-        _stack.removeLast();
-        _stack.add(key);
-      } else {
-        _stack[0] = key;
-      }
-      return false;
-    }
-    if (_stack.last == key) return false;
-    final bool isEntryRedirect =
-        _stack.length == 1 &&
-        (!_settled ||
-            (_lastFinishedAt != null &&
-                now.difference(_lastFinishedAt!) <= autoRedirectWindow));
-    if (isEntryRedirect) {
-      _stack[0] = key;
-      _lastFinishedAt = null;
-      return false;
-    }
-    final int prev = _stack.lastIndexOf(key);
-    if (prev >= 0) {
-      _stack.removeRange(prev + 1, _stack.length);
-      return false;
-    }
-    _stack.add(key);
-    return false;
-  }
-
-  void onPageFinished(String url, {DateTime? at}) {
-    final String key = _norm(url);
-    if (key.isEmpty) return;
-    if (_stack.isEmpty) {
-      _stack.add(key);
-    } else if (_stack.length == 1 && !_settled) {
-      _stack[0] = key;
-    }
-    _lastFinishedAt = at ?? DateTime.now();
-    _settled = true;
-  }
-
-  static String _norm(String raw) {
-    final String t = raw.trim();
-    if (t.isEmpty || t == 'about:blank') return '';
-    return t;
-  }
-}
-
-/// 统一校园网页服务承载页（移动教务 / 图书馆座位预约 / 学习通作业 / 二课网页版）。
+/// 统一校园网页服务承载页（移动教务 / 图书馆座位预约 / 学习通作业 / 体测成绩）。
 ///
 /// 核心能力：
 /// - 双向规范化 WebView 导航 URL：将 Enlink `:10443` 包装的 `authserver/login` 解包为直连
 ///   `https://<authserver>` 以便自动携带已同步的 `CASTGC` 无感放行，并在回调校内主机时自动套回 WebVPN；
-/// - 拦截 `open.weixin.qq.com` 微信 OAuth 死路；
-/// - 内置 [WebViewBackStackTracker] 与重定向死循环熔断，彻底解决座位预约多次返回无法退出的问题。
+/// - 统一注入标准移动端 Chrome UA（去除 `; wv)` 标记），避免学习通等外部站错发 PC 版或拉起自定义 Scheme；
+/// - 拦截 `open.weixin.qq.com` 微信 OAuth 死路，过滤登录跳转产生的瞬态 `ERR_ABORTED` / 未知 Scheme 报错；
+/// - 内置 [WebViewBackStackTracker] 与重定向死循环熔断，彻底解决多次返回无法退出的问题。
 class CampusWebViewPage extends StatefulWidget {
   const CampusWebViewPage({
     super.key,
@@ -157,7 +32,14 @@ class CampusWebViewPage extends StatefulWidget {
     this.directUrl,
     this.wxsmartPreset,
     this.postLoginHashRoute,
+    this.redirectDesktopHosts = const <String>{},
+    this.mobileLandingUrl,
   });
+
+  /// 标准 Android 移动端 Chrome UA（不含 `; wv)`，防止外部站点误判为桌面或拉起 App Scheme）。
+  static const String defaultMobileUserAgent =
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 
   final String title;
   final String? directUrl;
@@ -165,6 +47,61 @@ class CampusWebViewPage extends StatefulWidget {
 
   /// 若登录落地后需在 SPA 内跳转指定 hash 路由（例如二课活动详情），可传入此项。
   final String? postLoginHashRoute;
+
+  /// 登录后若误跳转至这些 PC 端主机（例如学习通 `i.chaoxing.com`），自动纠正回 [mobileLandingUrl]。
+  final Set<String> redirectDesktopHosts;
+
+  /// 纠偏目标移动端地址（配合 [redirectDesktopHosts] 使用）。
+  final String? mobileLandingUrl;
+
+  /// 判断是否为应自动纠正回移动端的桌面误入地址（例如超星登录后误入 `i.chaoxing.com` PC 空间）。
+  static String? resolveMobileDesktopCorrection(
+    String url, {
+    required Set<String> desktopHosts,
+    required String? mobileLandingUrl,
+  }) {
+    if (desktopHosts.isEmpty ||
+        mobileLandingUrl == null ||
+        mobileLandingUrl.isEmpty) {
+      return null;
+    }
+    final Uri? uri = Uri.tryParse(url);
+    if (uri == null) return null;
+    final String host = uri.host.toLowerCase();
+    if (!desktopHosts.contains(host)) return null;
+    final String path = uri.path.toLowerCase();
+    // 放行登录态桥接接口，仅纠正 PC 个人空间主入口（`/`、`/base`、`/space`）
+    if (path.isEmpty ||
+        path == '/' ||
+        path.startsWith('/base') ||
+        path.startsWith('/space')) {
+      return mobileLandingUrl;
+    }
+    return null;
+  }
+
+  /// 是否为跳转瞬态或自定义 Scheme 导致的无害错误（不应覆盖页面显示错误卡片）。
+  static bool isBenignNavigationError(WebResourceError err) {
+    final String desc = err.description.toUpperCase();
+    if (desc.contains('ERR_ABORTED') ||
+        desc.contains('ERR_UNKNOWN_URL_SCHEME') ||
+        desc.contains('ERR_CACHE_MISS')) {
+      return true;
+    }
+    // Android WebView 常见无害中断码：-1 (ERROR_UNKNOWN on redirect cancel) / -10 (UNSUPPORTED_SCHEME)
+    if (err.errorCode == -10) return true;
+    final String? u = err.url;
+    if (u != null) {
+      final Uri? parsed = Uri.tryParse(u);
+      if (parsed != null &&
+          parsed.scheme.isNotEmpty &&
+          parsed.scheme != 'http' &&
+          parsed.scheme != 'https') {
+        return true;
+      }
+    }
+    return false;
+  }
 
   /// 是否为微信网页 OAuth 授权地址（在非微信 WebView 内无法完成授权）。
   static bool isWeChatOAuthUrl(String url) {
@@ -343,6 +280,7 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
       late final WebViewController ctrl;
       ctrl = WebViewController()
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
+        ..setUserAgent(CampusWebViewPage.defaultMobileUserAgent)
         ..setNavigationDelegate(
           NavigationDelegate(
             onProgress: (int progress) {
@@ -375,6 +313,28 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
                 'webview.page_finished',
                 fields: <String, Object?>{'title': widget.title, 'url': url},
               );
+              unawaited(NativeBridge.instance.flushWebViewCookies());
+              final String? corrected =
+                  CampusWebViewPage.resolveMobileDesktopCorrection(
+                    url,
+                    desktopHosts: widget.redirectDesktopHosts,
+                    mobileLandingUrl: widget.mobileLandingUrl,
+                  );
+              if (corrected != null && corrected != url) {
+                _log.info(
+                  'webview.desktop_redirect_corrected',
+                  fields: <String, Object?>{
+                    'title': widget.title,
+                    'from': url,
+                    'to': corrected,
+                  },
+                );
+                _backTracker.absorbNextNavigation();
+                unawaited(
+                  ctrl.loadRequest(Uri.parse(corrected)).catchError((_) {}),
+                );
+                return;
+              }
               // 若指定了登录后 SPA hash 路由（例如二课活动详情页），在进入 /yb/ 后无缝跳转
               final String? postHash = widget.postLoginHashRoute;
               if (!_appliedPostHash &&
@@ -409,6 +369,7 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
                 error: err.description,
               );
               if (err.isForMainFrame == false || !mounted) return;
+              if (CampusWebViewPage.isBenignNavigationError(err)) return;
               final String? rawUrl = err.url;
               if (rawUrl != null) {
                 final String? normalized =
@@ -423,6 +384,9 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
                   return;
                 }
               }
+              setState(() {
+                _error = '网页加载失败（${err.description}），请检查网络后重试';
+              });
             },
             onHttpError: (HttpResponseError err) {
               _log.warning(
@@ -479,6 +443,28 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
                     _error = '检测到服务重定向次数过多，已主动中断循环；可点击网页补签或切换微校园入口';
                   });
                 }
+                return NavigationDecision.prevent;
+              }
+
+              final String? corrected =
+                  CampusWebViewPage.resolveMobileDesktopCorrection(
+                    req.url,
+                    desktopHosts: widget.redirectDesktopHosts,
+                    mobileLandingUrl: widget.mobileLandingUrl,
+                  );
+              if (corrected != null && corrected != req.url) {
+                _log.info(
+                  'webview.nav_desktop_corrected',
+                  fields: <String, Object?>{
+                    'title': widget.title,
+                    'from': req.url,
+                    'to': corrected,
+                  },
+                );
+                _backTracker.absorbNextNavigation();
+                unawaited(
+                  ctrl.loadRequest(Uri.parse(corrected)).catchError((_) {}),
+                );
                 return NavigationDecision.prevent;
               }
 

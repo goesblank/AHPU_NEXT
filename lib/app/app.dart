@@ -131,6 +131,7 @@ class _AhpuNextAppState extends State<AhpuNextApp> {
       secondClassController: _secondClassController,
       bulletinController: _bulletinController,
       libraryController: _libraryController,
+      enableAutoUpdateCheck: widget.autoRefreshWeather,
     );
 
     if (widget.autoRefreshWeather) {

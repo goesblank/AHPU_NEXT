@@ -11,7 +11,9 @@ import android.provider.Settings
 import android.webkit.CookieManager
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.glance.appwidget.updateAll
+import java.io.File
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -163,6 +165,32 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(opened)
                     }
+                    "canRequestPackageInstalls" -> {
+                        val allowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            packageManager.canRequestPackageInstalls()
+                        } else {
+                            true
+                        }
+                        result.success(allowed)
+                    }
+                    "openInstallUnknownAppsSettings" -> {
+                        val opened = runCatching {
+                            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                                    data = Uri.parse("package:$packageName")
+                                }
+                            } else {
+                                Intent(Settings.ACTION_SECURITY_SETTINGS)
+                            }
+                            startActivity(intent)
+                            true
+                        }.getOrDefault(false)
+                        result.success(opened)
+                    }
+                    "installApk" -> {
+                        val path = call.argument<String>("filePath").orEmpty().trim()
+                        result.success(launchApkInstaller(path))
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -213,5 +241,29 @@ class MainActivity : FlutterActivity() {
         val provider = ComponentName(applicationContext, cls)
         val ok = runCatching { awm.requestPinAppWidget(provider, null, null) }.getOrDefault(false)
         return if (ok) "requested" else "manual"
+    }
+
+    private fun launchApkInstaller(filePath: String): Boolean {
+        if (filePath.isBlank()) return false
+        return runCatching {
+            val file = File(filePath).canonicalFile
+            if (!file.isFile || !file.name.endsWith(".apk", ignoreCase = true)) {
+                return false
+            }
+            val cacheRoot = applicationContext.cacheDir.canonicalPath
+            val filesRoot = applicationContext.filesDir.canonicalPath
+            val allowedDir = file.path.startsWith(cacheRoot) || file.path.startsWith(filesRoot)
+            if (!allowedDir) return false
+
+            val authority = "${applicationContext.packageName}.fileprovider"
+            val contentUri = FileProvider.getUriForFile(applicationContext, authority, file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        }.getOrDefault(false)
     }
 }

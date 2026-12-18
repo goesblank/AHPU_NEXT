@@ -976,6 +976,7 @@ class TimetableController extends ChangeNotifier {
 
     final List<ExamItem> merged = <ExamItem>[];
     final Set<String> seenExams = <String>{};
+    final Set<String> scheduledNames = <String>{};
     final List<UnscheduledExam> mergedUn = <UnscheduledExam>[];
     final Set<String> seenUn = <String>{};
 
@@ -995,12 +996,20 @@ class TimetableController extends ChangeNotifier {
         defaultBatchName: batch.name,
       );
       for (final ExamItem e in parsed.exams) {
-        if (seenExams.add(e.id)) merged.add(e);
+        final String dedupeKey =
+            '${e.courseName}::${_formatDate(e.date)}::${e.timeRange}';
+        if (seenExams.add(dedupeKey)) {
+          merged.add(e);
+          scheduledNames.add(e.courseName);
+        }
       }
       for (final UnscheduledExam u in parsed.unscheduled) {
         if (seenUn.add('${u.courseCode}::${u.courseName}')) mergedUn.add(u);
       }
     }
+    mergedUn.removeWhere(
+      (UnscheduledExam u) => scheduledNames.contains(u.courseName),
+    );
     merged.sort((ExamItem a, ExamItem b) => a.date.compareTo(b.date));
     return (exams: merged, unscheduled: mergedUn);
   }

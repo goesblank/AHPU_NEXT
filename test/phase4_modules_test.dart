@@ -112,6 +112,35 @@ void main() {
       expect(parsed.unscheduled.length, 1);
       expect(parsed.unscheduled.first.courseName, '课程设计');
     });
+
+    test('parses only 我的教学任务 and ignores 学期上课列表 table', () {
+      const String html = '''
+      <div>我的教学任务</div>
+      <table>
+        <tr>
+          <th>课程序号</th><th>课程名称</th><th>考试类型</th><th>考试日期</th>
+          <th>考试时间</th><th>考试地点</th><th>座位号</th><th>考试情况</th>
+          <th>备注</th><th>批次</th><th>时间已过</th>
+        </tr>
+        <tr>
+          <td>19370070.03</td><td>机器视觉</td><td>期末考试</td><td>2026-12-13</td>
+          <td>15:00~17:00</td><td>X207</td><td>2</td><td>正常</td>
+          <td></td><td>人工智能学院非考试周自行考试</td><td>是</td>
+        </tr>
+      </table>
+      <div>学期上课列表</div>
+      <table>
+        <tr><th>课程序号</th><th>课程名称</th><th>任课教师</th><th>学分</th></tr>
+        <tr><td>19310140.01</td><td>常规上课课程不应出现</td><td>王老师</td><td>3.0</td></tr>
+      </table>
+      ''';
+      final parsed = EamsParser.parseExamTableHtml(html);
+      expect(parsed.exams, hasLength(1));
+      expect(parsed.exams.first.courseName, '机器视觉');
+      expect(parsed.exams.first.timeRange, '15:00-17:00');
+      expect(parsed.exams.first.batchName, '人工智能学院非考试周自行考试');
+      expect(parsed.unscheduled, isEmpty);
+    });
   });
 
   group('Electricity parsing & natural-day aggregation', () {

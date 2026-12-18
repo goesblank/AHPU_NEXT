@@ -1070,7 +1070,7 @@ class _ElectricityAuthWebViewState extends State<_ElectricityAuthWebView> {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             color: p.accentContainer,
             child: Text(
-              '1. 登录一卡通大厅（:8053） → 2. 点右上角「进入电控」 → 3. 点「完成授权」即可自动查询电费',
+              '1. 登录一卡通账号 → 2. 在「更多 → 电控缴费」中进入电控页（或点右上角「进入电控」）→ 3. 点右上角「完成授权」即可自动查询电费',
               style: PrismTypography.caption1.copyWith(
                 color: p.onAccentContainer,
               ),

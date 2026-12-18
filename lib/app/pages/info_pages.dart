@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -10,7 +9,8 @@ import '../../core/config/app_meta.dart';
 import '../../core/design/prism.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/native/native_bridge.dart';
-import '../../core/net/http_pool.dart';
+import '../../core/update/app_update_service.dart';
+import '../widgets/update_dialog.dart';
 
 /// 隐私说明页（直接渲染仓库根目录 PRIVACY.md）。
 class PrivacyPage extends StatelessWidget {
@@ -46,57 +46,16 @@ class PrivacyPage extends StatelessWidget {
   }
 }
 
-/// 关于与零服务器 GitHub Releases 更新检查页。
+/// 关于与国内多源竞速更新检查页。
 class AboutPage extends StatefulWidget {
   const AboutPage({super.key});
 
   /// 语义化版本对比：返回 `> 0` 表示 `remoteTag` 更新，`0` 表示同版本，`< 0` 表示本地更新。
-  static int compareSemver(String remoteTag, String currentVersion) {
-    List<int> parse(String raw) {
-      final String clean = raw
-          .trim()
-          .replaceFirst(RegExp(r'^[vV]'), '')
-          .split(RegExp(r'[-+\s]'))
-          .first;
-      return clean
-          .split('.')
-          .map((String s) => int.tryParse(s) ?? 0)
-          .toList(growable: false);
-    }
-
-    final List<int> r = parse(remoteTag);
-    final List<int> c = parse(currentVersion);
-    final int len = r.length > c.length ? r.length : c.length;
-    for (int i = 0; i < len; i++) {
-      final int rv = i < r.length ? r[i] : 0;
-      final int cv = i < c.length ? c[i] : 0;
-      if (rv != cv) return rv.compareTo(cv);
-    }
-    return 0;
-  }
+  static int compareSemver(String remoteTag, String currentVersion) =>
+      AppUpdateService.compareSemver(remoteTag, currentVersion);
 
   @override
   State<AboutPage> createState() => _AboutPageState();
-}
-
-class _ReleaseInfo {
-  const _ReleaseInfo({
-    required this.tag,
-    required this.name,
-    required this.body,
-    required this.htmlUrl,
-    this.apkUrl = '',
-    this.publishedAt = '',
-    this.isPrerelease = false,
-  });
-
-  final String tag;
-  final String name;
-  final String body;
-  final String htmlUrl;
-  final String apkUrl;
-  final String publishedAt;
-  final bool isPrerelease;
 }
 
 class _AboutPageState extends State<AboutPage> {
@@ -105,7 +64,7 @@ class _AboutPageState extends State<AboutPage> {
   int _versionTapCount = 0;
   bool _checkingUpdate = false;
   String? _updateMessage;
-  _ReleaseInfo? _latestRelease;
+  AppReleaseInfo? _latestRelease;
   bool _hasUpdate = false;
 
   @override
@@ -144,36 +103,6 @@ class _AboutPageState extends State<AboutPage> {
     }
   }
 
-  _ReleaseInfo? _parseReleaseMap(Object? raw) {
-    if (raw is! Map) return null;
-    final String tag = '${raw['tag_name'] ?? ''}'.trim();
-    if (tag.isEmpty) return null;
-    String apkUrl = '';
-    final Object? assets = raw['assets'];
-    if (assets is List) {
-      for (final Object? item in assets) {
-        if (item is Map) {
-          final String name = '${item['name'] ?? ''}'.toLowerCase();
-          final String url = '${item['browser_download_url'] ?? ''}'.trim();
-          if (name.endsWith('.apk') && url.isNotEmpty) {
-            apkUrl = url;
-            if (name.contains('arm64')) break;
-          }
-        }
-      }
-    }
-    final String pub = '${raw['published_at'] ?? ''}'.trim();
-    return _ReleaseInfo(
-      tag: tag,
-      name: '${raw['name'] ?? tag}'.trim(),
-      body: '${raw['body'] ?? ''}'.trim(),
-      htmlUrl: '${raw['html_url'] ?? '$kRepoUrl/releases'}'.trim(),
-      apkUrl: apkUrl,
-      publishedAt: pub.length >= 10 ? pub.substring(0, 10) : pub,
-      isPrerelease: raw['prerelease'] == true,
-    );
-  }
-
   Future<void> _openUrl(String url) async {
     final bool ok = await NativeBridge.instance.openExternalUrl(url);
     if (!ok && mounted) {
@@ -185,124 +114,14 @@ class _AboutPageState extends State<AboutPage> {
     }
   }
 
-  void _showReleaseDialog(_ReleaseInfo rel, {required bool isNewer}) {
-    final PrismPalette p = PrismPalette.of(context);
-    showPrismSheet<void>(
-      context: context,
-      title: isNewer ? '发现新版本 ${rel.tag}' : '版本详情 ${rel.tag}',
-      builder: (BuildContext ctx) {
-        return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: <Widget>[
-                  PrismStatusChip(
-                    label: isNewer ? '可更新' : '已是最新',
-                    backgroundColor: isNewer
-                        ? p.accentContainer
-                        : p.successContainer,
-                    foregroundColor: isNewer
-                        ? p.onAccentContainer
-                        : p.onSuccessContainer,
-                  ),
-                  if (rel.isPrerelease)
-                    PrismStatusChip(
-                      label: '预发布版',
-                      backgroundColor: p.warningContainer,
-                      foregroundColor: p.onWarningContainer,
-                    ),
-                  if (rel.publishedAt.isNotEmpty)
-                    PrismStatusChip(
-                      label: '发布于 ${rel.publishedAt}',
-                      backgroundColor: p.surfaceBlock,
-                      foregroundColor: p.textSecondary,
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              PrismBlock(
-                child: rel.body.isEmpty
-                    ? Text(
-                        '${rel.name}\n暂无详细更新说明，可前往 GitHub Releases 查看完整构建说明。',
-                        style: PrismTypography.footnote.copyWith(
-                          color: p.textSecondary,
-                        ),
-                      )
-                    : MarkdownBody(
-                        data: rel.body,
-                        styleSheet: MarkdownStyleSheet.fromTheme(
-                          Theme.of(ctx),
-                        ).copyWith(
-                          p: PrismTypography.footnote.copyWith(
-                            color: p.textPrimary,
-                          ),
-                        ),
-                      ),
-              ),
-              const SizedBox(height: 16),
-              if (rel.apkUrl.isNotEmpty) ...<Widget>[
-                SizedBox(
-                  height: 44,
-                  child: FilledButton.icon(
-                    onPressed: () {
-                      Navigator.of(ctx).pop();
-                      unawaited(_openUrl(rel.apkUrl));
-                    },
-                    icon: const Icon(Icons.download_rounded, size: 18),
-                    label: const Text('直接下载 APK 安装包'),
-                  ),
-                ),
-                const SizedBox(height: 8),
-              ],
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: SizedBox(
-                      height: 42,
-                      child: OutlinedButton.icon(
-                        onPressed: () {
-                          Navigator.of(ctx).pop();
-                          unawaited(_openUrl(rel.htmlUrl));
-                        },
-                        icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                        label: const Text('前往 Releases'),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: SizedBox(
-                      height: 42,
-                      child: OutlinedButton.icon(
-                        onPressed: () async {
-                          final String link = rel.apkUrl.isNotEmpty
-                              ? rel.apkUrl
-                              : rel.htmlUrl;
-                          await Clipboard.setData(ClipboardData(text: link));
-                          if (!ctx.mounted) return;
-                          Navigator.of(ctx).pop();
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('已复制下载链接')),
-                            );
-                          }
-                        },
-                        icon: const Icon(Icons.copy_rounded, size: 16),
-                        label: const Text('复制链接'),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        );
-      },
+  void _showReleaseDialog(AppReleaseInfo rel, {required bool isNewer}) {
+    unawaited(
+      showAppUpdateSheet(
+        context,
+        release: rel,
+        currentVersion: _rawVersion,
+        isNewer: isNewer,
+      ),
     );
   }
 
@@ -310,62 +129,40 @@ class _AboutPageState extends State<AboutPage> {
     if (_checkingUpdate) return;
     setState(() {
       _checkingUpdate = true;
-      _updateMessage = '正在连接 GitHub Releases…';
+      _updateMessage = '正在并发探测国内加速更新源…';
     });
-    final Options ghOpts = Options(
-      headers: const <String, Object?>{
-        'Accept': 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-      },
-      validateStatus: (int? s) => s != null && s < 500,
-    );
     try {
-      _ReleaseInfo? release;
-      final Response<dynamic> latestRes = await HttpPool.instance.publicDio
-          .get<dynamic>(
-            'https://api.github.com/repos/$kRepoOwner/$kRepoName/releases/latest',
-            options: ghOpts,
-          );
-      if (latestRes.statusCode == 200) {
-        release = _parseReleaseMap(latestRes.data);
-      } else if (latestRes.statusCode == 404) {
-        // 尚无正式版时回退查询含预发布在内的最近一次 Release
-        final Response<dynamic> listRes = await HttpPool.instance.publicDio
-            .get<dynamic>(
-              'https://api.github.com/repos/$kRepoOwner/$kRepoName/releases?per_page=1',
-              options: ghOpts,
-            );
-        if (listRes.statusCode == 200 &&
-            listRes.data is List &&
-            (listRes.data as List).isNotEmpty) {
-          release = _parseReleaseMap((listRes.data as List).first);
-        }
-      } else if (latestRes.statusCode == 403) {
-        if (!mounted) return;
-        setState(() => _updateMessage = 'GitHub API 访问受限，请稍后再试或点击下方仓库查看');
+      final UpdateCheckResult res = await AppUpdateService.instance
+          .checkLatest();
+      if (!mounted) return;
+      if (res.errorMessage != null) {
+        setState(() {
+          _latestRelease = null;
+          _hasUpdate = false;
+          _updateMessage = res.errorMessage;
+        });
         return;
       }
-
-      if (!mounted) return;
+      final AppReleaseInfo? release = res.release;
       if (release == null) {
         setState(() {
           _latestRelease = null;
           _hasUpdate = false;
-          _updateMessage = '当前 v$_rawVersion · 仓库尚无正式发行版（已是最新构建）';
+          _updateMessage = '当前 v${res.currentVersion} · 仓库尚无正式发行版（已是最新构建）';
         });
         return;
       }
 
-      final int cmp = AboutPage.compareSemver(release.tag, _rawVersion);
-      final bool isNewer = cmp > 0;
       setState(() {
+        _rawVersion = res.currentVersion;
         _latestRelease = release;
-        _hasUpdate = isNewer;
-        _updateMessage = isNewer
-            ? '发现新版本 ${release!.tag}（当前 v$_rawVersion）· 点击查看下载'
-            : '当前已是最新版本（v$_rawVersion · 远程 ${release!.tag}）';
+        _hasUpdate = res.isNewer;
+        _updateMessage = res.isNewer
+            ? '发现新版本 ${release.tag}（${release.sourceLabel}）· 点击应用内直装'
+            : '当前已是最新版本（v${res.currentVersion} · 远程 ${release.tag}）';
       });
-      if (isNewer) {
+      if (res.isNewer) {
+        unawaited(AppUpdateService.instance.markVersionPrompted(release.tag));
         _showReleaseDialog(release, isNewer: true);
       }
     } catch (_) {
@@ -448,7 +245,7 @@ class _AboutPageState extends State<AboutPage> {
             children: <Widget>[
               PrismListTile(
                 title: _hasUpdate ? '发现新版本 ${_latestRelease?.tag ?? ''}' : '检查更新',
-                subtitle: _updateMessage ?? '直连 GitHub Releases 检查最新版本与更新日志',
+                subtitle: _updateMessage ?? '国内多源竞速检查 · SHA-256 强制校验直装',
                 leadingIcon: Icons.system_update_outlined,
                 leadingTint: _hasUpdate ? p.success : p.accent,
                 minimalIcon: true,

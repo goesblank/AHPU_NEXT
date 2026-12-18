@@ -309,18 +309,33 @@ abstract final class EamsParser {
     return courses;
   }
 
-  /// 解析考试安排 HTML（已排考试 + 待定课程）。
+  /// 解析考试安排 HTML（仅解析「我的教学任务」考试表，彻底过滤下方「学期上课列表」）。
   static ({List<ExamItem> exams, List<UnscheduledExam> unscheduled})
   parseExamTableHtml(String html, {String defaultBatchName = ''}) {
     final List<ExamItem> exams = <ExamItem>[];
     final List<UnscheduledExam> unscheduled = <UnscheduledExam>[];
 
-    for (final HtmlTableData table in parseAllHtmlTables(html)) {
+    // 教务考试页下方常附带「学期上课列表」表格，需按语义边界截断，只解析「我的教学任务」考试表
+    final String examSectionHtml = _sliceMyExamTaskSection(html);
+
+    for (final HtmlTableData table in parseAllHtmlTables(examSectionHtml)) {
       if (!table.headers.any((String h) => h.contains('课程名称'))) continue;
+      final bool isExamTable = table.headers.any(
+        (String h) =>
+            h.contains('考试日期') ||
+            h.contains('考试时间') ||
+            h.contains('考试地点') ||
+            h.contains('考试类型') ||
+            h.contains('座位号') ||
+            h.contains('考试情况') ||
+            h.contains('考场'),
+      );
+      if (!isExamTable) continue;
+
       for (final Map<String, String> row in table.toMaps()) {
         final String name = (row['课程名称'] ?? '').trim();
         if (name.isEmpty) continue;
-        final String code = _firstNonEmpty(<String?>[row['课程代码'], row['课程序号']]);
+        final String code = _firstNonEmpty(<String?>[row['课程序号'], row['课程代码']]);
         final String dateRaw = _firstNonEmpty(<String?>[
           row['考试日期'],
           row['考试时间'],
@@ -331,7 +346,18 @@ abstract final class EamsParser {
         ]);
         final String room = _firstNonEmpty(<String?>[row['考试地点'], row['考场']]);
         final String seat = _firstNonEmpty(<String?>[row['座位号'], row['座号']]);
-        final String status = _firstNonEmpty(<String?>[row['考试情况'], row['状态']]);
+        final String examType = _firstNonEmpty(<String?>[row['考试类型']]);
+        final String status = _firstNonEmpty(<String?>[
+          row['考试情况'],
+          row['状态'],
+          examType,
+        ]);
+        final String rowBatch = _firstNonEmpty(<String?>[
+          row['批次'],
+          row['考试批次'],
+          defaultBatchName,
+          examType,
+        ]);
 
         final RegExpMatch? dateMatch = RegExp(
           r'(\d{4})[-/](\d{1,2})[-/](\d{1,2})',
@@ -366,7 +392,7 @@ abstract final class EamsParser {
             timeRange: range,
             room: room,
             seat: seat,
-            batchName: defaultBatchName,
+            batchName: rowBatch,
             status: status,
           ),
         );
@@ -375,6 +401,17 @@ abstract final class EamsParser {
 
     exams.sort((ExamItem a, ExamItem b) => a.date.compareTo(b.date));
     return (exams: exams, unscheduled: unscheduled);
+  }
+
+  /// 截取教务考试页中的「我的教学任务」区段，排除尾部「学期上课列表」常规课程表。
+  static String _sliceMyExamTaskSection(String html) {
+    final int lessonListIdx = html.indexOf('学期上课列表');
+    if (lessonListIdx <= 0) return html;
+    final String head = html.substring(0, lessonListIdx);
+    if (head.contains('<table') || head.contains('<TABLE')) {
+      return head;
+    }
+    return html;
   }
 
   /// 将树维 `0111100...` 有效周位图转为 1-based 教学周号列表。

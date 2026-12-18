@@ -14,6 +14,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -53,8 +55,79 @@ jobs:
           flutter build apk --release --target-platform android-arm64 \
             --dart-define=APP_CHANNEL=release
 
+      - name: Generate domestic update manifest (latest.json)
+        id: manifest
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          APK_PATH="build/app/outputs/flutter-apk/app-release.apk"
+          SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          SIZE_BYTES=$(stat -c%s "$APK_PATH")
+          PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          PREV_TAG=$(git describe --tags --abbrev=0 "${TAG_NAME}^" 2>/dev/null || true)
+          if [ -n "$PREV_TAG" ]; then
+            NOTES=$(git log --pretty=format:"- %s" "${PREV_TAG}..HEAD" | head -n 30)
+          else
+            NOTES=$(git log --pretty=format:"- %s" -n 15)
+          fi
+          export SHA256 SIZE_BYTES PUBLISHED_AT NOTES
+          python3 - <<'PY'
+          import json, os
+
+          tag = os.environ["TAG_NAME"].strip()
+          repo = os.environ["REPO_SLUG"].strip()
+          sha = os.environ["SHA256"].strip().lower()
+          size = int(os.environ["SIZE_BYTES"])
+          pub = os.environ["PUBLISHED_AT"].strip()
+          notes = os.environ.get("NOTES", "").strip()
+          body = f"{notes}\n\nSHA-256: `{sha}`" if notes else f"SHA-256: `{sha}`"
+
+          manifest = {
+              "tag": tag,
+              "version": tag.lstrip("vV"),
+              "name": f"AHPU Next {tag}",
+              "body": body,
+              "publishedAt": pub,
+              "apkUrl": f"https://github.com/{repo}/releases/download/{tag}/app-release.apk",
+              "htmlUrl": f"https://github.com/{repo}/releases/tag/{tag}",
+              "sha256": sha,
+              "sizeBytes": size,
+              "isPrerelease": "-" in tag,
+              "mirrors": [
+                  "https://gh-proxy.com/",
+                  "https://ghfast.top/",
+                  "https://ghproxy.net/",
+              ],
+          }
+          with open("latest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          PY
+          cat latest.json
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: build/app/outputs/flutter-apk/app-release.apk
+          files: |
+            build/app/outputs/flutter-apk/app-release.apk
+            latest.json
+
+      - name: Sync latest.json to release-meta branch & purge CDN
+        env:
+          REPO_SLUG: ${{ github.repository }}
+          TAG_NAME: ${{ github.ref_name }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TMP_DIR=$(mktemp -d)
+          cp latest.json "$TMP_DIR/latest.json"
+          cd "$TMP_DIR"
+          git init -b release-meta
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add latest.json
+          git commit -m "chore(release): update latest.json for ${TAG_NAME}"
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${REPO_SLUG}.git"
+          git push --force origin release-meta
+          curl -fsSL "https://purge.jsdelivr.net/gh/${REPO_SLUG}@release-meta/latest.json" || true

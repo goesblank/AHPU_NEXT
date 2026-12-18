@@ -140,7 +140,7 @@ class _AppearancePageState extends State<AppearancePage> {
                       ],
                     ),
                     const SizedBox(height: PrismSpacing.sm),
-                    // FlClash 标杆 6 列整齐圆形色板（外环 + 间隙 + 实心圆 + 白勾）
+                    // 6 列整齐圆形色板（外环 + 间隙 + 实心圆 + 白勾）
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: PrismSeedPreset.values.map((
@@ -195,7 +195,7 @@ class _AppearancePageState extends State<AppearancePage> {
                   PrismListTile(
                     title: '悬浮胶囊导航坞',
                     subtitle: cfg.useFloatingDock
-                        ? '已开启 FlClash 风格悬浮胶囊底栏'
+                        ? '已开启悬浮胶囊底栏，切换更轻盈通透'
                         : '当前使用经典贴底导航栏',
                     leadingIcon: Icons.dock_outlined,
                     minimalIcon: true,

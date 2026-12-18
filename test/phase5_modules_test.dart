@@ -1,14 +1,19 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:ahpu_next/app/pages/info_pages.dart';
 import 'package:ahpu_next/core/auth/ahpu_auth_engine.dart';
 import 'package:ahpu_next/core/config/campus_config.dart';
 import 'package:ahpu_next/core/net/webvpn_codec.dart';
 import 'package:ahpu_next/core/storage/hot_cache.dart';
 import 'package:ahpu_next/core/storage/secure_vault.dart';
+import 'package:ahpu_next/core/update/app_update_service.dart';
 import 'package:ahpu_next/features/bulletin/bulletin_controller.dart';
 import 'package:ahpu_next/features/bulletin/bulletin_page.dart';
 import 'package:ahpu_next/features/calendar/calendar_page.dart';
 import 'package:ahpu_next/features/campus_map/campus_map_data.dart';
 import 'package:ahpu_next/features/library/library_controller.dart';
+import 'package:ahpu_next/features/pe_test/pe_test_page.dart';
 import 'package:ahpu_next/features/second_class/second_class_controller.dart';
 import 'package:ahpu_next/features/second_class/second_class_detail_page.dart';
 import 'package:ahpu_next/features/second_class/second_class_models.dart';
@@ -20,6 +25,7 @@ import 'package:ahpu_next/features/timetable/timetable_settings_page.dart';
 import 'package:ahpu_next/features/weather/weather_controller.dart';
 import 'package:ahpu_next/features/weather/weather_models.dart';
 import 'package:ahpu_next/features/weather/weather_sheet.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -708,4 +714,226 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('Chaoxing mobile correction, PE test routing & domestic update service', () {
+    test('corrects desktop Chaoxing space landing back to mobile homework page', () {
+      const String mobileUrl = 'https://mooc1-api.chaoxing.com/work/stu-work';
+      expect(
+        CampusWebViewPage.resolveMobileDesktopCorrection(
+          'https://i.chaoxing.com/base',
+          desktopHosts: const <String>{'i.chaoxing.com'},
+          mobileLandingUrl: mobileUrl,
+        ),
+        mobileUrl,
+      );
+      expect(
+        CampusWebViewPage.resolveMobileDesktopCorrection(
+          'https://i.chaoxing.com/',
+          desktopHosts: const <String>{'i.chaoxing.com'},
+          mobileLandingUrl: mobileUrl,
+        ),
+        mobileUrl,
+      );
+      expect(
+        CampusWebViewPage.resolveMobileDesktopCorrection(
+          'https://mooc1-api.chaoxing.com/work/stu-work',
+          desktopHosts: const <String>{'i.chaoxing.com'},
+          mobileLandingUrl: mobileUrl,
+        ),
+        isNull,
+      );
+    });
+
+    test('absorbs automated navigation in back stack tracker and supports uni.navigateTo', () {
+      final WebViewBackStackTracker tracker = WebViewBackStackTracker();
+      final DateTime t0 = DateTime(2026, 12, 18, 15, 0);
+      tracker.resetForEntry('http://2ndc.local/login_ahpu.jsp');
+      tracker.onPageFinished('http://2ndc.local/yb/#/', at: t0);
+      tracker.absorbNextNavigation();
+      tracker.onNavigated(
+        'http://2ndc.local/yb/#/page_hd/detail/detail?info=1',
+        at: t0.add(const Duration(seconds: 4)),
+      );
+      expect(tracker.canGoBack, isFalse);
+
+      final String script = SecondClassWebPage.buildPostLoginHashScript(
+        '/page_hd/detail/detail?info=%7B%22acid%22%3A%22x1%22%7D',
+      );
+      expect(script, contains('uni.navigateTo'));
+      expect(script, contains('scheduleRecheck'));
+      expect(
+        SecondClassWebPage.extractRoutePath(
+          '#/page_hd/detail/detail?info=abc',
+        ),
+        '/page_hd/detail/detail',
+      );
+    });
+
+    test('decodes PE test host in cleartext list and rewrites port via WebVPN', () {
+      expect(CampusHosts.peTest, isNotEmpty);
+      expect(kCampusCleartextHosts, contains(CampusHosts.peTest));
+      final Uri direct = PeTestPage.resolveEntryUri(useWebVpn: false);
+      expect(direct.scheme, 'http');
+      expect(direct.port, 8003);
+      expect(direct.path, '/Account/Login');
+
+      final Uri proxied = PeTestPage.resolveEntryUri(useWebVpn: true);
+      expect(WebVpnCodec.instance.isWebVpnUri(proxied), isTrue);
+      final Uri restored = WebVpnCodec.instance.restoreUri(proxied);
+      expect(restored.host, CampusHosts.peTest);
+      expect(restored.port, 8003);
+      expect(restored.path, '/Account/Login');
+    });
+
+    test('skips third-party mirrors when sha256 is missing and enforces sha256 with mirror failover', () async {
+      const AppReleaseInfo noShaRelease = AppReleaseInfo(
+        tag: 'v1.2.0',
+        name: 'v1.2.0',
+        body: '',
+        htmlUrl: 'https://github.com/goesblank/AHPU_NEXT/releases/tag/v1.2.0',
+        apkUrl:
+            'https://github.com/goesblank/AHPU_NEXT/releases/download/v1.2.0/app-release.apk',
+        mirrors: <String>['https://mirror1.example/'],
+      );
+      final List<ApkDownloadCandidate> noShaCands =
+          AppUpdateService.buildDownloadCandidates(noShaRelease);
+      expect(noShaCands, hasLength(1));
+      expect(noShaCands.single.isThirdPartyMirror, isFalse);
+
+      // 构造合法 ZIP 头假 APK 并计算其真实 SHA-256，以及被篡改的镜像返回体
+      final Uint8List validApkBytes = Uint8List.fromList(<int>[
+        0x50,
+        0x4B,
+        0x03,
+        0x04,
+        ...List<int>.filled(128, 0x41),
+      ]);
+      final Uint8List tamperedApkBytes = Uint8List.fromList(<int>[
+        0x50,
+        0x4B,
+        0x03,
+        0x04,
+        ...List<int>.filled(128, 0x42),
+      ]);
+      final Directory tmpDir = await Directory.systemTemp.createTemp(
+        'ahpu_update_test_',
+      );
+      addTearDown(() async {
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      });
+      final File refFile = File('${tmpDir.path}/ref.apk')
+        ..writeAsBytesSync(validApkBytes);
+      final String expectedSha = await AppUpdateService.computeFileSha256(
+        refFile,
+      );
+
+      final List<String> requestedUrls = <String>[];
+      final Dio fakeDio = Dio()
+        ..httpClientAdapter = _FakeUpdateAdapter((RequestOptions opt) async {
+          requestedUrls.add(opt.uri.toString());
+          if (opt.uri.toString().startsWith('https://bad-mirror.example/')) {
+            return ResponseBody.fromBytes(tamperedApkBytes, 200);
+          }
+          return ResponseBody.fromBytes(validApkBytes, 200);
+        });
+
+      final AppUpdateService svc = AppUpdateService(
+        dio: fakeDio,
+        cache: HotCache.inMemory(),
+        versionProvider: () async => '1.0.0',
+        tempDirProvider: () async => tmpDir,
+      );
+
+      final AppReleaseInfo verifiedRel = AppReleaseInfo(
+        tag: 'v1.2.0',
+        name: 'v1.2.0',
+        body: '修复问题',
+        htmlUrl: 'https://github.com/goesblank/AHPU_NEXT/releases/tag/v1.2.0',
+        apkUrl:
+            'https://github.com/goesblank/AHPU_NEXT/releases/download/v1.2.0/app-release.apk',
+        sha256: expectedSha,
+        mirrors: const <String>[
+          'https://bad-mirror.example/',
+          'https://good-mirror.example/',
+        ],
+      );
+
+      final String savedPath = await svc.downloadAndVerifyApk(verifiedRel);
+      expect(File(savedPath).existsSync(), isTrue);
+      expect(requestedUrls.first, startsWith('https://bad-mirror.example/'));
+      expect(requestedUrls[1], startsWith('https://good-mirror.example/'));
+      expect(await AppUpdateService.computeFileSha256(File(savedPath)), expectedSha);
+    });
+
+    test('races domestic manifest sources and enforces one-time popup per release tag', () async {
+      final HotCache cache = HotCache.inMemory();
+      final String manifestJson = jsonEncode(<String, Object?>{
+        'tag': 'v1.3.0',
+        'version': '1.3.0',
+        'name': 'AHPU Next v1.3.0',
+        'body': '- 国内加速更新',
+        'publishedAt': '2026-12-18T12:00:00Z',
+        'apkUrl':
+            'https://github.com/goesblank/AHPU_NEXT/releases/download/v1.3.0/app-release.apk',
+        'htmlUrl': 'https://github.com/goesblank/AHPU_NEXT/releases/tag/v1.3.0',
+        'sha256':
+            '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      });
+
+      final Dio raceDio = Dio()
+        ..httpClientAdapter = _FakeUpdateAdapter((RequestOptions opt) async {
+          if (opt.uri.host == 'slow.example') {
+            await Future<void>.delayed(const Duration(seconds: 3));
+            return ResponseBody.fromString('not-json', 500);
+          }
+          return ResponseBody.fromString(manifestJson, 200);
+        });
+
+      final AppUpdateService svc = AppUpdateService(
+        dio: raceDio,
+        cache: cache,
+        versionProvider: () async => '1.0.0',
+        manifestTimeout: const Duration(milliseconds: 800),
+      );
+
+      final Stopwatch sw = Stopwatch()..start();
+      final UpdateCheckResult res = await svc.checkLatest(
+        overrideManifestSources: const <({String label, String url})>[
+          (label: 'SlowNode', url: 'https://slow.example/latest.json'),
+          (label: 'FastNode', url: 'https://fast.example/latest.json'),
+        ],
+      );
+      sw.stop();
+
+      expect(res.isNewer, isTrue);
+      expect(res.release?.tag, 'v1.3.0');
+      expect(res.release?.sourceLabel, 'FastNode');
+      expect(sw.elapsedMilliseconds, lessThan(700));
+
+      // 一次性弹窗去重校验：首次弹出后标记，再次检查不再重复提示
+      await svc.markVersionPrompted('v1.3.0');
+      expect(
+        await cache.get<String>('settings', 'update_last_prompted_tag'),
+        'v1.3.0',
+      );
+    });
+  });
+}
+
+class _FakeUpdateAdapter implements HttpClientAdapter {
+  _FakeUpdateAdapter(this._handler);
+
+  final Future<ResponseBody> Function(RequestOptions options) _handler;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) {
+    return _handler(options);
+  }
+
+  @override
+  void close({bool force = false}) {}
 }

@@ -522,39 +522,24 @@ class _StudyTabState extends State<StudyTab> {
                                   ),
                                 ),
                                 const SizedBox(height: PrismSpacing.sm),
-                                for (
-                                  int i = 0;
-                                  i < latestScores.length && i < 3;
-                                  i++
-                                ) ...<Widget>[
-                                  Row(
-                                    children: <Widget>[
-                                      Expanded(
-                                        child: Text(
-                                          latestScores[i].courseName,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: PrismTypography.footnote
-                                              .copyWith(color: p.textPrimary),
-                                        ),
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: <Widget>[
+                                    Text(
+                                      '查看全部成绩',
+                                      style: PrismTypography.footnote.copyWith(
+                                        color: p.accent,
+                                        fontWeight: FontWeight.w600,
                                       ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        latestScores[i].score.isEmpty
-                                            ? '--'
-                                            : latestScores[i].score,
-                                        style: PrismTypography.headline
-                                            .copyWith(
-                                              color: latestScores[i].passed
-                                                  ? p.success
-                                                  : p.danger,
-                                            ),
-                                      ),
-                                    ],
-                                  ),
-                                  if (i < latestScores.length - 1 && i < 2)
-                                    const SizedBox(height: 6),
-                                ],
+                                    ),
+                                    Icon(
+                                      Icons.arrow_forward_rounded,
+                                      size: 16,
+                                      color: p.accent,
+                                    ),
+                                  ],
+                                ),
                               ],
                             ],
                           ),
@@ -647,6 +632,59 @@ class _StudyTabState extends State<StudyTab> {
                           ),
                         );
                       },
+                    ),
+                    const SizedBox(height: PrismSpacing.cardGap),
+
+                    // 5. 体质测试成绩入口卡（校园网直连 + 校外 WebVPN 尝试）
+                    PrismCard(
+                      onTap: () => context.push('/apps/pe-test'),
+                      child: Row(
+                        children: <Widget>[
+                          Container(
+                            width: 40,
+                            height: 40,
+                            decoration: ShapeDecoration(
+                              color: p.successContainer,
+                              shape: PrismShape.rounded(PrismRadius.md),
+                            ),
+                            child: Icon(
+                              Icons.directions_run_rounded,
+                              size: 21,
+                              color: p.onSuccessContainer,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  '体质测试成绩',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: PrismTypography.headline.copyWith(
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '校内体测系统 · 校园网直连，校外自动尝试 WebVPN',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: PrismTypography.caption1.copyWith(
+                                    color: p.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            color: p.textTertiary,
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),

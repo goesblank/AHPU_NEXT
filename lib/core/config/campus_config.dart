@@ -21,7 +21,10 @@ const String _webVpnIvHex = '4341534232303231456e4c696e6b2121';
 
 // 仅支持明文 HTTP 的校内主机列表（逗号分隔后整体 hex 编码；Gradle 构建期同步写入 NSC）
 const String _cleartextHostsHex =
-    '6964732e616870752e6564752e636e2c786a7778742e616870752e6564752e636e2c692e616870752e6564752e636e2c326e64632e616870752e6564752e636e2c747973662e616870752e6564752e636e2c79642e786a7778742e616870752e6564752e636e2c7778736d6172742e616870752e6564752e636e';
+    '6964732e616870752e6564752e636e2c786a7778742e616870752e6564752e636e2c692e616870752e6564752e636e2c326e64632e616870752e6564752e636e2c747973662e616870752e6564752e636e2c79642e786a7778742e616870752e6564752e636e2c7778736d6172742e616870752e6564752e636e2c3137322e31362e352e313234';
+
+// 校内体质测试成绩系统内网主机（hex 编码）
+const String _peTestHostHex = '3137322e31362e352e313234';
 
 // 通行密钥导出内置 AES-128 密钥（hex 编码）
 const String _passkeyVaultKeyHex = '41485055323032364b65795661756c74';
@@ -94,4 +97,18 @@ abstract final class CampusHosts {
 
   /// 第二课堂系统主机。
   static final String secondClass = '2ndc.$kCampusRootDomain';
+
+  /// 校内体质测试成绩系统主机（仅限校园网直连，校外尝试经 WebVPN 转发）。
+  static final String peTest = _decodeHex(_peTestHostHex);
+
+  /// 校内体质测试成绩系统端口。
+  static const int peTestPort = 8003;
+
+  /// 体质测试成绩系统登录入口 URI。
+  static Uri get peTestLoginUri => Uri(
+    scheme: 'http',
+    host: peTest,
+    port: peTestPort,
+    path: '/Account/Login',
+  );
 }

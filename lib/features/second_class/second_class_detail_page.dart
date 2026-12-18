@@ -10,6 +10,8 @@ import '../../core/auth/auth_exceptions.dart';
 import '../../core/auth/campus_services.dart';
 import '../../core/config/campus_config.dart';
 import '../../core/design/prism.dart';
+import '../../core/logging/app_log.dart';
+import '../../core/net/webview_back_stack.dart';
 import '../../core/net/webvpn_codec.dart';
 import 'second_class_controller.dart';
 import 'second_class_models.dart';
@@ -1648,8 +1650,9 @@ class _SecondClassEvaluationPageState
 }
 
 /// 第二课堂官方网页版承载页：先预建立 `2ndc` 会话并注入全部 Cookie，
-/// 经 `/login_ahpu.jsp` 自动登录并等待前端 `localStorage.userInfo` 就绪后再单次跳转到
-/// 指定 `postLoginHashRoute`，同时内置防循环熔断，彻底避免详情空白与无限重复加载。
+/// 经 `/login_ahpu.jsp` 自动登录并等待前端 `localStorage.userInfo` 就绪后再跳转到
+/// 指定 `postLoginHashRoute`（优先 `uni.navigateTo`，兜底 `location.hash` 并带防覆盖复检），
+/// 同时接入 [WebViewBackStackTracker] 与防循环熔断，彻底解决详情不跳转与无法返回退出的问题。
 class SecondClassWebPage extends StatefulWidget {
   const SecondClassWebPage({
     super.key,
@@ -1660,23 +1663,40 @@ class SecondClassWebPage extends StatefulWidget {
   final String title;
   final String? postLoginHashRoute;
 
+  /// 提取 hash 路由的路径部分（不含 `#` 与 query），用于判断是否已成功落地目标页。
+  static String extractRoutePath(String hashRoute) {
+    final String stripped = hashRoute.trim().replaceFirst(RegExp(r'^#+'), '');
+    final int qIdx = stripped.indexOf('?');
+    return qIdx >= 0 ? stripped.substring(0, qIdx) : stripped;
+  }
+
   /// 构造等待 `/yb/` 前端完成 `userId`/`userInfo` 落地后再安全跳转目标 hash 路由的脚本。
   static String buildPostLoginHashScript(String hashRoute) {
-    final String normalized = hashRoute.startsWith('#')
-        ? hashRoute
-        : '#$hashRoute';
+    final String cleanRoute = hashRoute.trim().replaceFirst(RegExp(r'^#+'), '');
+    final String normalized = '#$cleanRoute';
+    final String routePath = extractRoutePath(cleanRoute);
     final String targetJson = jsonEncode(normalized);
+    final String routeJson = jsonEncode(cleanRoute);
+    final String pathJson = jsonEncode(routePath);
     return '''
 (function() {
   var target = $targetJson;
-  if (!target) return;
-  if (window.location.hash === target) return;
+  var route = $routeJson;
+  var routePath = $pathJson;
+  if (!target || !route) return;
+  function isOnTarget() {
+    var h = window.location.hash || '';
+    if (h === target) return true;
+    return routePath && h.indexOf(routePath) !== -1;
+  }
+  if (isOnTarget()) return;
   var token = Date.now() + '_' + Math.random();
   window.__ahpuPostLoginNavToken = token;
   var startedAt = Date.now();
   var initialHash = window.location.hash || '';
   var hasAuthQuery = initialHash.indexOf('yb_uid=') !== -1 || window.location.search.indexOf('yb_uid=') !== -1;
-  var minWaitMs = hasAuthQuery ? 500 : 150;
+  var minWaitMs = hasAuthQuery ? 650 : 250;
+  var recheckCount = 0;
   function hasValidSession() {
     try {
       var uid = window.localStorage && window.localStorage.getItem('userId');
@@ -1684,7 +1704,7 @@ class SecondClassWebPage extends StatefulWidget {
       var rawInfo = window.localStorage.getItem('userInfo');
       if (!rawInfo) return false;
       var parsed = JSON.parse(rawInfo);
-      return !!(parsed && parsed.data);
+      return !!(parsed && (parsed.data || parsed.xh || parsed.xm || parsed.id));
     } catch (_) {
       return false;
     }
@@ -1696,34 +1716,72 @@ class SecondClassWebPage extends StatefulWidget {
       return false;
     }
   }
-  function navigate() {
-    if (window.__ahpuPostLoginNavToken !== token) return;
-    window.__ahpuPostLoginNavToken = '';
+  function applyRoute() {
+    if (isOnTarget()) return;
     try {
       if (window.uni && typeof window.uni.hideLoading === 'function') {
         window.uni.hideLoading();
       }
     } catch (_) {}
-    if (window.location.hash !== target) {
-      window.location.hash = target;
+    try {
+      if (window.uni && typeof window.uni.navigateTo === 'function') {
+        window.uni.navigateTo({
+          url: route,
+          fail: function() {
+            if (!isOnTarget()) window.location.hash = target;
+          }
+        });
+        window.setTimeout(function() {
+          if (!isOnTarget()) window.location.hash = target;
+        }, 260);
+        return;
+      }
+    } catch (_) {}
+    window.location.hash = target;
+  }
+  function scheduleRecheck() {
+    if (recheckCount >= 2) {
+      if (window.__ahpuPostLoginNavToken === token) {
+        window.__ahpuPostLoginNavToken = '';
+      }
+      return;
     }
+    recheckCount++;
+    window.setTimeout(function() {
+      if (window.__ahpuPostLoginNavToken !== token) return;
+      if (!isOnTarget()) {
+        applyRoute();
+        scheduleRecheck();
+      } else {
+        window.__ahpuPostLoginNavToken = '';
+      }
+    }, 850);
+  }
+  function navigate() {
+    if (window.__ahpuPostLoginNavToken !== token) return;
+    applyRoute();
+    scheduleRecheck();
   }
   function tick() {
     if (window.__ahpuPostLoginNavToken !== token) return;
+    if (isOnTarget()) {
+      window.__ahpuPostLoginNavToken = '';
+      return;
+    }
     var elapsed = Date.now() - startedAt;
     if (elapsed >= minWaitMs && hasValidSession()) {
       navigate();
       return;
     }
-    if (elapsed >= 4500 && hasUserIdOnly()) {
+    if (elapsed >= 3800 && hasUserIdOnly()) {
       navigate();
       return;
     }
-    if (elapsed >= 8000) {
-      window.__ahpuPostLoginNavToken = '';
+    if (elapsed >= 7000) {
+      navigate();
       return;
     }
-    window.setTimeout(tick, 200);
+    window.setTimeout(tick, 220);
   }
   window.setTimeout(tick, minWaitMs);
 })();
@@ -1735,14 +1793,24 @@ class SecondClassWebPage extends StatefulWidget {
 }
 
 class _SecondClassWebPageState extends State<SecondClassWebPage> {
+  static final ScopedLogger _log = AppLog.logger('features.second_class.web');
+
+  final WebViewBackStackTracker _backTracker = WebViewBackStackTracker();
   WebViewController? _web;
   bool _preparing = true;
-  bool _appliedHash = false;
+  bool _reachedTarget = false;
+  int _jumpAttempts = 0;
   bool _canGoBack = false;
   double _progress = 0;
   String? _error;
   int _rapidNavCount = 0;
   DateTime _lastNavAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  String get _targetRoutePath {
+    final String? h = widget.postLoginHashRoute;
+    if (h == null || h.trim().isEmpty) return '';
+    return SecondClassWebPage.extractRoutePath(h);
+  }
 
   @override
   void initState() {
@@ -1754,11 +1822,70 @@ class _SecondClassWebPageState extends State<SecondClassWebPage> {
     final WebViewController? c = _web;
     if (c == null) return;
     try {
-      final bool can = await c.canGoBack();
+      final bool webCan = await c.canGoBack();
+      final bool can = webCan && _backTracker.canGoBack && _error == null;
       if (mounted && can != _canGoBack) {
         setState(() => _canGoBack = can);
       }
     } catch (_) {}
+  }
+
+  String _sanitizeUrlForLog(String raw) {
+    final Uri? u = Uri.tryParse(raw);
+    if (u == null) return '';
+    final String fragPath = u.fragment.split('?').first;
+    return '${u.host}${u.path}${fragPath.isEmpty ? '' : '#$fragPath'}';
+  }
+
+  void _maybeNavigateToPostHash(WebViewController ctrl, String url) {
+    final String? hash = widget.postLoginHashRoute;
+    if (hash == null || hash.trim().isEmpty) return;
+    if (!url.contains('/yb/') || url.contains('/authserver/')) return;
+    final String targetPath = _targetRoutePath;
+    if (targetPath.isNotEmpty && url.contains(targetPath)) {
+      if (!_reachedTarget) {
+        _reachedTarget = true;
+        // 首次成功落地目标详情页时，吸收前置登录与首页栈，使第一次系统返回即可直接退出网页版
+        _backTracker.resetForEntry(url);
+        _backTracker.onPageFinished(url);
+        if (mounted && _canGoBack) {
+          setState(() => _canGoBack = false);
+        }
+        _log.info(
+          'web.target_reached',
+          fields: <String, Object?>{'targetPath': targetPath},
+        );
+      }
+      return;
+    }
+    if (_reachedTarget || _jumpAttempts >= 3) return;
+    _jumpAttempts++;
+    _backTracker.absorbNextNavigation();
+    _log.debug(
+      'web.hash_nav_inject',
+      fields: <String, Object?>{
+        'attempt': _jumpAttempts,
+        'url': _sanitizeUrlForLog(url),
+        'targetPath': targetPath,
+      },
+    );
+    unawaited(
+      ctrl
+          .runJavaScript(SecondClassWebPage.buildPostLoginHashScript(hash))
+          .catchError((_) {}),
+    );
+  }
+
+  Future<void> _jumpToTargetManually() async {
+    final WebViewController? ctrl = _web;
+    final String? hash = widget.postLoginHashRoute;
+    if (ctrl == null || hash == null || hash.trim().isEmpty) return;
+    _reachedTarget = false;
+    _jumpAttempts = 0;
+    _backTracker.absorbNextNavigation();
+    await ctrl
+        .runJavaScript(SecondClassWebPage.buildPostLoginHashScript(hash))
+        .catchError((_) {});
   }
 
   Future<void> _init() async {
@@ -1766,13 +1893,16 @@ class _SecondClassWebPageState extends State<SecondClassWebPage> {
       setState(() {
         _preparing = true;
         _error = null;
-        _appliedHash = false;
+        _reachedTarget = false;
+        _jumpAttempts = 0;
+        _canGoBack = false;
         _rapidNavCount = 0;
       });
     }
     final Uri entry = Uri.parse(
       'http://${CampusHosts.secondClass}/login_ahpu.jsp',
     );
+    _backTracker.resetForEntry(entry.toString());
     try {
       await AhpuAuthEngine.instance.ensureService(const SecondClassContract());
       await AhpuAuthEngine.instance.syncCookiesToWebView(
@@ -1797,10 +1927,33 @@ class _SecondClassWebPageState extends State<SecondClassWebPage> {
             if (mounted) setState(() => _progress = p / 100.0);
           },
           onPageStarted: (String url) {
-            if (mounted && _error != null) setState(() => _error = null);
+            _backTracker.onNavigated(url);
+            if (mounted &&
+                (_error != null || (_canGoBack && !_backTracker.canGoBack))) {
+              setState(() {
+                _error = null;
+                if (!_backTracker.canGoBack) _canGoBack = false;
+              });
+            }
+            unawaited(_refreshBackState());
+          },
+          onUrlChange: (UrlChange change) {
+            final String? url = change.url;
+            if (url != null) {
+              _backTracker.onNavigated(url);
+              _maybeNavigateToPostHash(ctrl, url);
+              if (mounted && _canGoBack && !_backTracker.canGoBack) {
+                setState(() => _canGoBack = false);
+              }
+            }
             unawaited(_refreshBackState());
           },
           onNavigationRequest: (NavigationRequest req) {
+            final Uri? uri = Uri.tryParse(req.url);
+            if (uri == null ||
+                (uri.scheme != 'http' && uri.scheme != 'https')) {
+              return NavigationDecision.prevent;
+            }
             final DateTime now = DateTime.now();
             if (now.difference(_lastNavAt).inMilliseconds < 700) {
               _rapidNavCount++;
@@ -1809,6 +1962,10 @@ class _SecondClassWebPageState extends State<SecondClassWebPage> {
             }
             _lastNavAt = now;
             if (_rapidNavCount >= 10) {
+              _log.warning(
+                'web.loop_broken',
+                fields: <String, Object?>{'url': _sanitizeUrlForLog(req.url)},
+              );
               if (mounted) {
                 setState(() {
                   _error = '检测到二课网页端重定向异常循环，已自动停止。请先完成一次「网页补签」或点击重试。';
@@ -1816,8 +1973,7 @@ class _SecondClassWebPageState extends State<SecondClassWebPage> {
               }
               return NavigationDecision.prevent;
             }
-            final Uri? uri = Uri.tryParse(req.url);
-            if (uri != null && WebVpnCodec.instance.isWebVpnUri(uri)) {
+            if (WebVpnCodec.instance.isWebVpnUri(uri)) {
               final Uri restored = WebVpnCodec.instance.restoreUri(uri);
               if (restored.host.toLowerCase() ==
                   CampusHosts.authserver.toLowerCase()) {
@@ -1827,8 +1983,7 @@ class _SecondClassWebPageState extends State<SecondClassWebPage> {
                 return NavigationDecision.prevent;
               }
             }
-            if (uri != null &&
-                uri.scheme == 'http' &&
+            if (uri.scheme == 'http' &&
                 uri.host.toLowerCase() ==
                     CampusHosts.authserver.toLowerCase()) {
               unawaited(ctrl.loadRequest(uri.replace(scheme: 'https')));
@@ -1837,25 +1992,21 @@ class _SecondClassWebPageState extends State<SecondClassWebPage> {
             return NavigationDecision.navigate;
           },
           onPageFinished: (String url) {
+            _backTracker.onPageFinished(url);
+            _log.debug(
+              'web.page_finished',
+              fields: <String, Object?>{'url': _sanitizeUrlForLog(url)},
+            );
+            _maybeNavigateToPostHash(ctrl, url);
             unawaited(_refreshBackState());
-            final String? hash = widget.postLoginHashRoute;
-            if (!_appliedHash &&
-                hash != null &&
-                hash.isNotEmpty &&
-                url.contains('/yb/') &&
-                !url.contains('/authserver/')) {
-              _appliedHash = true;
-              unawaited(
-                ctrl
-                    .runJavaScript(
-                      SecondClassWebPage.buildPostLoginHashScript(hash),
-                    )
-                    .catchError((_) {}),
-              );
-            }
           },
           onWebResourceError: (WebResourceError err) {
             if (err.isForMainFrame == false || !mounted) return;
+            final String desc = err.description.toUpperCase();
+            if (desc.contains('ERR_ABORTED') ||
+                desc.contains('ERR_UNKNOWN_URL_SCHEME')) {
+              return;
+            }
             setState(() => _error = '第二课堂网页加载失败（${err.description}），请重试');
           },
         ),
@@ -1870,18 +2021,30 @@ class _SecondClassWebPageState extends State<SecondClassWebPage> {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
+    final bool canWebBack =
+        _canGoBack && _backTracker.canGoBack && _error == null && !_preparing;
+    final bool hasPostHash =
+        widget.postLoginHashRoute != null &&
+        widget.postLoginHashRoute!.trim().isNotEmpty;
+
     return PopScope(
-      canPop: !_canGoBack || _error != null,
+      canPop: !canWebBack,
       onPopInvokedWithResult: (bool didPop, _) {
         if (didPop) return;
         final NavigatorState nav = Navigator.of(context);
         final WebViewController? ctrl = _web;
-        if (ctrl == null) {
+        if (ctrl == null || _error != null || !_backTracker.canGoBack) {
+          setState(() => _canGoBack = false);
+          nav.pop();
+          return;
+        }
+        if (_backTracker.recordBackAttempt()) {
+          setState(() => _canGoBack = false);
           nav.pop();
           return;
         }
         unawaited(() async {
-          if (await ctrl.canGoBack()) {
+          if (await ctrl.canGoBack() && _backTracker.canGoBack) {
             await ctrl.goBack();
             await _refreshBackState();
           } else if (mounted) {
@@ -1899,6 +2062,12 @@ class _SecondClassWebPageState extends State<SecondClassWebPage> {
           ),
           title: Text(widget.title),
           actions: <Widget>[
+            if (hasPostHash && _web != null)
+              IconButton(
+                tooltip: '直达当前活动',
+                onPressed: _jumpToTargetManually,
+                icon: const Icon(Icons.my_location_rounded),
+              ),
             IconButton(
               tooltip: '重新加载',
               onPressed: _init,

@@ -15,6 +15,7 @@ import '../features/electricity/electricity_controller.dart';
 import '../features/electricity/electricity_page.dart';
 import '../features/library/library_controller.dart';
 import '../features/library/library_page.dart';
+import '../features/pe_test/pe_test_page.dart';
 import '../features/second_class/second_class_controller.dart';
 import '../features/second_class/second_class_page.dart';
 import '../features/services/campus_webview_page.dart';
@@ -42,6 +43,7 @@ GoRouter buildAppRouter({
   required SecondClassController secondClassController,
   required BulletinController bulletinController,
   required LibraryController libraryController,
+  bool enableAutoUpdateCheck = false,
 }) {
   return GoRouter(
     initialLocation: '/',
@@ -80,6 +82,7 @@ GoRouter buildAppRouter({
                     bulletinController: bulletinController,
                     authEngine: authEngine,
                     useFloatingDock: dock,
+                    enableAutoUpdateCheck: enableAutoUpdateCheck,
                   ),
                   StudyTab(
                     academicController: academicController,
@@ -186,8 +189,14 @@ GoRouter buildAppRouter({
         path: '/apps/chaoxing',
         builder: (_, _) => const CampusWebViewPage(
           title: '学习通作业',
-          directUrl: 'https://i.chaoxing.com/',
+          directUrl: 'https://mooc1-api.chaoxing.com/work/stu-work',
+          redirectDesktopHosts: <String>{'i.chaoxing.com'},
+          mobileLandingUrl: 'https://mooc1-api.chaoxing.com/work/stu-work',
         ),
+      ),
+      GoRoute(
+        path: '/apps/pe-test',
+        builder: (_, _) => const PeTestPage(),
       ),
     ],
   );

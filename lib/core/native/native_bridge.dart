@@ -228,4 +228,44 @@ class NativeBridge {
       return false;
     }
   }
+
+  /// 检查 Android 8+ 是否已授予本应用「安装未知应用」权限。
+  Future<bool> canRequestPackageInstalls() async {
+    try {
+      return await _channel.invokeMethod<bool>('canRequestPackageInstalls') ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 打开系统「安装未知应用」授权设置页。
+  Future<bool> openInstallUnknownAppsSettings() async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'openInstallUnknownAppsSettings',
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 通过 `FileProvider` 调起 Android 系统安装器安装已校验完成的本地 APK。
+  Future<bool> installApk(String filePath) async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'installApk',
+            <String, Object?>{'filePath': filePath},
+          ) ??
+          false;
+    } catch (error, stackTrace) {
+      _log.warning(
+        'apk.install_failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return false;
+    }
+  }
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
@@ -5,6 +7,7 @@ import '../../core/auth/ahpu_auth_engine.dart';
 import '../../core/calendar/ahpu_calendar.dart';
 import '../../core/config/app_meta.dart';
 import '../../core/design/prism.dart';
+import '../../core/update/app_update_service.dart';
 import '../../features/bulletin/bulletin_controller.dart';
 import '../../features/electricity/electricity_controller.dart';
 import '../../features/electricity/electricity_models.dart';
@@ -14,6 +17,7 @@ import '../../features/timetable/timetable_models.dart';
 import '../../features/weather/weather_controller.dart';
 import '../../features/weather/weather_models.dart';
 import '../../features/weather/weather_sheet.dart';
+import '../widgets/update_dialog.dart';
 
 /// 首页校园服务宫格入口描述。
 class _MiniAppEntry {
@@ -30,10 +34,10 @@ class _MiniAppEntry {
   final Color tint;
 }
 
-/// 首页校园仪表盘（对齐 Stitch / FlClash M3 Expressive Bento 布局）：
+/// 首页校园仪表盘（Prism M3 Expressive Bento 布局）：
 /// 透明渐隐顶栏 + 首行 2 列等宽 Bento 摘要卡（宿舍电费 + 信息公告）
 /// + 全宽今日课表卡（含清晰天气微胶囊）+ 对称 3×3 校园服务宫格。
-class HomeTab extends StatelessWidget {
+class HomeTab extends StatefulWidget {
   const HomeTab({
     super.key,
     required this.weatherController,
@@ -42,6 +46,7 @@ class HomeTab extends StatelessWidget {
     required this.bulletinController,
     required this.useFloatingDock,
     this.authEngine,
+    this.enableAutoUpdateCheck = false,
   });
 
   final WeatherController weatherController;
@@ -51,6 +56,14 @@ class HomeTab extends StatelessWidget {
   final bool useFloatingDock;
   final AhpuAuthEngine? authEngine;
 
+  /// 是否在冷启动后静默探测新发行版并弹出一次性更新提示窗（测试环境默认关闭）。
+  final bool enableAutoUpdateCheck;
+
+  @override
+  State<HomeTab> createState() => _HomeTabState();
+}
+
+class _HomeTabState extends State<HomeTab> {
   static const List<String> _weekdays = <String>[
     '周一',
     '周二',
@@ -60,6 +73,48 @@ class HomeTab extends StatelessWidget {
     '周六',
     '周日',
   ];
+
+  Timer? _updateTimer;
+  bool _updateChecked = false;
+
+  WeatherController get weatherController => widget.weatherController;
+  ElectricityController get electricityController => widget.electricityController;
+  TimetableController get timetableController => widget.timetableController;
+  BulletinController get bulletinController => widget.bulletinController;
+  bool get useFloatingDock => widget.useFloatingDock;
+  AhpuAuthEngine? get authEngine => widget.authEngine;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.enableAutoUpdateCheck && !_updateChecked) {
+      _updateChecked = true;
+      _updateTimer = Timer(const Duration(milliseconds: 2600), () {
+        if (mounted) unawaited(_checkStartupUpdate());
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _updateTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _checkStartupUpdate() async {
+    final UpdateCheckResult? res = await AppUpdateService.instance
+        .checkForStartupPopup();
+    final AppReleaseInfo? rel = res?.release;
+    if (!mounted || res == null || rel == null) return;
+    await AppUpdateService.instance.markVersionPrompted(rel.tag);
+    if (!mounted) return;
+    await showAppUpdateSheet(
+      context,
+      release: rel,
+      currentVersion: res.currentVersion,
+      isNewer: true,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
