@@ -1,16 +1,16 @@
 {
-  "tag": "v0.1.7",
-  "version": "0.1.7",
-  "name": "AHPU Next v0.1.7",
-  "body": "- fix(ci): 修复插值花括号与新增单测构造签名\n- feat(v0.1.7): 规范化 GPL-3.0 开源、升级铃铛动态中心并打通考试全组件联动\n\nSHA-256: `4439b1f79f92373e3052b476a47b3eced605f44d64cb82e24ff95745aea6e94f`",
-  "publishedAt": "2026-12-18T15:54:41Z",
-  "apkUrl": "https://github.com/goesblank/AHPU_NEXT/releases/download/v0.1.7/app-release.apk",
-  "htmlUrl": "https://github.com/goesblank/AHPU_NEXT/releases/tag/v0.1.7",
-  "sha256": "4439b1f79f92373e3052b476a47b3eced605f44d64cb82e24ff95745aea6e94f",
-  "sizeBytes": 34768424,
-  "isPrerelease": false,
-  "mirrors": [
-    "https://gh-proxy.com/",
-    "https://ghproxy.net/"
-  ]
+    "tag":  "v0.1.7",
+    "version":  "0.1.7",
+    "name":  "AHPU Next v0.1.7",
+    "body":  "规范化开源与考试全组件联动版：\n- 正式采用 GNU GPL v3.0 开源并移除冗余定位权限，关于页新增开源声明与第三方许可\n- 首页铃铛升级为动态速报中心（红点提示 + 更新/考试/校园公告聚合）\n- 全面打通考试与首页明日预览、考前天气、4 尺寸桌面小组件、考前闹钟、.ics 导出及校历网格红标\n- 修复首页周末无课重复文案与成绩五级制徽章重复副标",
+    "publishedAt":  "2026-12-18T15:54:41Z",
+    "apkUrl":  "https://github.com/goesblank/AHPU_NEXT/releases/download/v0.1.7/app-release.apk",
+    "htmlUrl":  "https://github.com/goesblank/AHPU_NEXT/releases/tag/v0.1.7",
+    "sha256":  "4439b1f79f92373e3052b476a47b3eced605f44d64cb82e24ff95745aea6e94f",
+    "sizeBytes":  34768424,
+    "isPrerelease":  false,
+    "mirrors":  [
+                    "https://gh-proxy.com/",
+                    "https://ghproxy.net/"
+                ]
 }
