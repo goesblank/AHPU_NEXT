@@ -46,6 +46,7 @@ class _PeTestPageState extends State<PeTestPage> {
   bool _canGoBack = false;
   double _progress = 0;
   String? _error;
+  Timer? _loadTimeoutTimer;
 
   @override
   void initState() {
@@ -53,6 +54,12 @@ class _PeTestPageState extends State<PeTestPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_load());
     });
+  }
+
+  @override
+  void dispose() {
+    _loadTimeoutTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _refreshBackState() async {
@@ -69,6 +76,7 @@ class _PeTestPageState extends State<PeTestPage> {
 
   Future<void> _load({bool? forceWebVpn}) async {
     if (!mounted) return;
+    _loadTimeoutTimer?.cancel();
     setState(() {
       _preparing = true;
       _error = null;
@@ -116,6 +124,7 @@ class _PeTestPageState extends State<PeTestPage> {
               unawaited(_refreshBackState());
             },
             onPageFinished: (String url) {
+              _loadTimeoutTimer?.cancel();
               _backTracker.onPageFinished(url);
               unawaited(NativeBridge.instance.flushWebViewCookies());
               unawaited(_refreshBackState());
@@ -150,6 +159,7 @@ class _PeTestPageState extends State<PeTestPage> {
               return NavigationDecision.navigate;
             },
             onHttpError: (HttpResponseError err) {
+              _loadTimeoutTimer?.cancel();
               final int status = err.response?.statusCode ?? 0;
               _log.warning(
                 'pe_test.http_error',
@@ -166,8 +176,8 @@ class _PeTestPageState extends State<PeTestPage> {
                   status == 504) {
                 setState(() {
                   _error = _useWebVpn
-                      ? '学校 WebVPN 网关暂未放行该体测内网地址（HTTP $status）。请连接校园 Wi-Fi 后切换「校内直连」再试。'
-                      : '体测系统暂不可用（HTTP $status），请确认当前已连接校园网后重试。';
+                      ? '学校 WebVPN 暂未放行该体测内网服务（HTTP $status），且旧体测入口可能已下线或仅限特定时段校园网内访问。建议在校园 Wi-Fi 下或通过「安徽工程大学体育学院团委」公众号查询。'
+                      : '体测系统暂不可用（HTTP $status），该内网入口可能已调整，建议关注体育学院官方通知查询成绩。';
                 });
               }
             },
@@ -197,6 +207,14 @@ class _PeTestPageState extends State<PeTestPage> {
         ..loadRequest(target);
 
       if (!mounted) return;
+      _loadTimeoutTimer = Timer(const Duration(seconds: 6), () {
+        if (!mounted || _error != null || _progress >= 0.99) return;
+        setState(() {
+          _error = _useWebVpn
+              ? '体测内网连接超时，学校 WebVPN 暂未放行该服务。请连接校园 Wi-Fi 或通过体育学院官方渠道查询。'
+              : '直连校园内网体测服务器超时，请确认已连接校园 Wi-Fi（若该内网服务已停用，请通过体育学院官方渠道查询）。';
+        });
+      });
       setState(() {
         _web = ctrl;
         _preparing = false;

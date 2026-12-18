@@ -241,7 +241,6 @@ class AppUpdateService {
   /// 客户端内置默认国内镜像前缀（若 `latest.json` 下发了更新的 `mirrors`，将优先使用清单下发列表）。
   static const List<String> defaultMirrorPrefixes = <String>[
     'https://gh-proxy.com/',
-    'https://ghfast.top/',
     'https://ghproxy.net/',
   ];
 
@@ -262,11 +261,6 @@ class AppUpdateService {
           label: 'Cloudflare CDN',
           url:
               'https://testingcf.jsdelivr.net/gh/$kRepoOwner/$kRepoName@$manifestBranch/latest.json',
-        ),
-        (
-          label: 'GHFast',
-          url:
-              'https://ghfast.top/https://raw.githubusercontent.com/$kRepoOwner/$kRepoName/$manifestBranch/latest.json',
         ),
         (
           label: 'GHProxy',

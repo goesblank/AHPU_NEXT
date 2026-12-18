@@ -1515,7 +1515,7 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                       Icons.wifi_tethering_rounded,
                       p.success,
                       '校内外网络自动切换',
-                      '校园网下自动直连教务、电费与体测系统；校外自动经学校 Enlink WebVPN 加密转发，账号密码仅加密保存在本机安全存储。',
+                      '校园网下自动直连教务与电费系统；校外自动经学校 Enlink WebVPN 加密转发，账号密码仅加密保存在本机安全存储。',
                     ),
                     Divider(height: 18, color: p.divider),
                     tipRow(

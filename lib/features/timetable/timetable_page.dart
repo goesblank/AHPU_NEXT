@@ -103,13 +103,19 @@ class _TimetablePageState extends State<TimetablePage> {
 
   void _jumpToWeek(int week, int maxWeeks) {
     final int target = week.clamp(1, maxWeeks);
+    final int delta = (target - _selectedWeek).abs();
     setState(() => _selectedWeek = target);
     if (_pageCtrl.hasClients) {
-      _pageCtrl.animateToPage(
-        target - 1,
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeOutCubic,
-      );
+      if (delta <= 2) {
+        _pageCtrl.animateToPage(
+          target - 1,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+        );
+      } else {
+        // 大跨度切周直接跳转，避免途径十几张网格重绘造成卡顿
+        _pageCtrl.jumpToPage(target - 1);
+      }
     }
   }
 
@@ -393,6 +399,12 @@ class _TimetablePageState extends State<TimetablePage> {
             children: <Widget>[
               if (widget.controller.loading)
                 LinearProgressIndicator(minHeight: 2, color: p.accent),
+              _buildWeekSwitchBar(
+                p: p,
+                sem: sem,
+                snap: snap,
+                currentWeek: currentWeek,
+              ),
               if (widget.controller.error != null)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
@@ -451,6 +463,150 @@ class _TimetablePageState extends State<TimetablePage> {
             ],
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildWeekSwitchBar({
+    required PrismPalette p,
+    required AhpuSemesterCalendar sem,
+    required TimetableSnapshot? snap,
+    required int currentWeek,
+  }) {
+    final List<DateTime> dates = sem.datesOfWeek(_selectedWeek);
+    final DateTime mon = dates.first;
+    final DateTime sun = dates.last;
+    final String rangeText = '${mon.month}.${mon.day}–${sun.month}.${sun.day}';
+    final bool canPrev = _selectedWeek > 1;
+    final bool canNext = _selectedWeek < sem.maxWeeks;
+    final bool isCurrent = _selectedWeek == currentWeek;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(6, 4, 6, 2),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        decoration: ShapeDecoration(
+          color: p.surfaceCard,
+          shape: PrismShape.rounded(14),
+        ),
+        child: Row(
+          children: <Widget>[
+            IconButton(
+              tooltip: '上一周',
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              padding: EdgeInsets.zero,
+              onPressed: canPrev
+                  ? () => _jumpToWeek(_selectedWeek - 1, sem.maxWeeks)
+                  : null,
+              icon: Icon(
+                Icons.chevron_left_rounded,
+                size: 20,
+                color: canPrev ? p.textPrimary : p.textTertiary,
+              ),
+            ),
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => showTimetableWeekPickerSheet(
+                  context,
+                  sem: sem,
+                  snapshot: snap,
+                  selectedWeek: _selectedWeek,
+                  onWeekSelected: (int w) => _jumpToWeek(w, sem.maxWeeks),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 4,
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: <Widget>[
+                      Flexible(
+                        child: Text(
+                          '第 $_selectedWeek 周 · $rangeText',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PrismTypography.caption1.copyWith(
+                            color: p.textPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      if (isCurrent) ...<Widget>[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1.5,
+                          ),
+                          decoration: ShapeDecoration(
+                            color: p.accentContainer,
+                            shape: PrismShape.pill(),
+                          ),
+                          child: Text(
+                            '本周',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                              color: p.onAccentContainer,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.unfold_more_rounded,
+                        size: 15,
+                        color: p.textSecondary,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (!isCurrent)
+              Padding(
+                padding: const EdgeInsets.only(right: 2),
+                child: GestureDetector(
+                  onTap: () => _jumpToWeek(currentWeek, sem.maxWeeks),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: ShapeDecoration(
+                      color: p.accentContainer,
+                      shape: PrismShape.pill(),
+                    ),
+                    child: Text(
+                      '回本周',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: p.onAccentContainer,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            IconButton(
+              tooltip: '下一周',
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              padding: EdgeInsets.zero,
+              onPressed: canNext
+                  ? () => _jumpToWeek(_selectedWeek + 1, sem.maxWeeks)
+                  : null,
+              icon: Icon(
+                Icons.chevron_right_rounded,
+                size: 20,
+                color: canNext ? p.textPrimary : p.textTertiary,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

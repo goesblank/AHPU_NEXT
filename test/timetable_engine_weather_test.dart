@@ -1,9 +1,11 @@
 import 'package:ahpu_next/core/auth/ahpu_auth_engine.dart';
+import 'package:ahpu_next/core/calendar/ahpu_calendar.dart';
 import 'package:ahpu_next/core/design/prism.dart';
 import 'package:ahpu_next/core/storage/hot_cache.dart';
 import 'package:ahpu_next/core/storage/secure_vault.dart';
 import 'package:ahpu_next/features/timetable/timetable_controller.dart';
 import 'package:ahpu_next/features/timetable/timetable_models.dart';
+import 'package:ahpu_next/features/timetable/timetable_page.dart';
 import 'package:ahpu_next/features/timetable/timetable_schedule_engine.dart';
 import 'package:ahpu_next/features/timetable/timetable_sheets.dart';
 import 'package:ahpu_next/features/weather/weather_models.dart';
@@ -325,6 +327,113 @@ void main() {
       expect(find.text('星期'), findsOneWidget);
       expect(find.text('起始节'), findsOneWidget);
       expect(find.text('结束节'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('320dp + 1.3x 字体缩放下课表快捷切周条与 4 列周历弹窗交互正常且无溢出', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 680);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(
+        DateTime(2026, 9, 14),
+      );
+      final List<DateTime> week5Dates = sem.datesOfWeek(5);
+      final TimetableSnapshot snap = TimetableSnapshot(
+        termCode: sem.termCode,
+        fetchedAt: DateTime(2026, 9, 14),
+        courses: const <CourseItem>[
+          CourseItem(
+            id: 'c_week',
+            name: '机器人学',
+            slots: <CourseSlot>[
+              CourseSlot(
+                dayOfWeek: 2,
+                startNode: 3,
+                endNode: 4,
+                weeks: <int>[1, 2, 3, 4, 5],
+                teacher: '王老师',
+                room: 'X512',
+              ),
+            ],
+          ),
+        ],
+        exams: <ExamItem>[
+          ExamItem(
+            courseName: '机器人学',
+            date: week5Dates[2],
+            timeRange: '14:30-16:30',
+            room: '5教102',
+            seat: '12',
+          ),
+        ],
+      );
+
+      final HotCache cache = HotCache.inMemory();
+      final AhpuAuthEngine auth = AhpuAuthEngine(vault: SecureVault.inMemory());
+      final TimetableController controller = TimetableController(
+        auth: auth,
+        cache: cache,
+      );
+      await cache.put('timetable', 'snapshot_v1', snap.toJson());
+      controller.hydrateSync();
+
+      int? pickedWeek;
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 680),
+            textScaler: TextScaler.linear(1.3),
+          ),
+          child: MaterialApp(
+            theme: PrismTheme.build(brightness: Brightness.light),
+            home: Builder(
+              builder: (BuildContext context) {
+                return Scaffold(
+                  body: Column(
+                    children: <Widget>[
+                      Expanded(child: TimetablePage(controller: controller)),
+                      TextButton(
+                        onPressed: () => showTimetableWeekPickerSheet(
+                          context,
+                          sem: sem,
+                          snapshot: snap,
+                          selectedWeek: 1,
+                          onWeekSelected: (int w) => pickedWeek = w,
+                        ),
+                        child: const Text('打开周历'),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 验证快捷上一周/下一周按钮存在且可点击
+      expect(find.byTooltip('上一周'), findsOneWidget);
+      expect(find.byTooltip('下一周'), findsOneWidget);
+      await tester.tap(find.byTooltip('上一周'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      // 打开 4 列周历网格弹窗并验证考试周角标与跳转回调
+      await tester.tap(find.text('打开周历'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('切换教学周'), findsOneWidget);
+      expect(find.text('第5周'), findsOneWidget);
+      expect(find.text('考'), findsOneWidget);
+
+      await tester.tap(find.text('第5周'));
+      await tester.pumpAndSettle();
+      expect(pickedWeek, 5);
       expect(tester.takeException(), isNull);
     });
   });

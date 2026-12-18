@@ -59,8 +59,8 @@ class AboutPage extends StatefulWidget {
 }
 
 class _AboutPageState extends State<AboutPage> {
-  String _rawVersion = '0.1.1';
-  String _version = '0.1.1';
+  String _rawVersion = '0.1.2';
+  String _version = '0.1.2';
   int _versionTapCount = 0;
   bool _checkingUpdate = false;
   String? _updateMessage;

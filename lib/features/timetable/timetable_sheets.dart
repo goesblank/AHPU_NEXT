@@ -549,7 +549,7 @@ void showTimetableDeleteScopeSheet(
   );
 }
 
-/// 切换教学周弹窗。
+/// 切换教学周弹窗（4 列等宽周历网格：含每周起止日期、课节数、本周与考试周标识及一键回本周）。
 void showTimetableWeekPickerSheet(
   BuildContext context, {
   required AhpuSemesterCalendar sem,
@@ -559,41 +559,228 @@ void showTimetableWeekPickerSheet(
 }) {
   showPrismSheet<void>(
     context: context,
-    title: '切换教学周（支持左右滑动）',
+    title: '切换教学周',
     builder: (BuildContext ctx) {
       final PrismPalette p = PrismPalette.of(ctx);
       final int curWeek = sem.weekOf(DateTime.now()).clamp(1, sem.maxWeeks);
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-        child: Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: List<Widget>.generate(sem.maxWeeks, (int i) {
-            final int w = i + 1;
-            final bool selected = w == selectedWeek;
-            final bool isCur = w == curWeek;
-            int count = 0;
-            if (snapshot != null) {
-              for (int d = 1; d <= 7; d++) {
-                count += snapshot.classesOn(week: w, dayOfWeek: d).length;
-              }
-            }
-            return PrismStatusChip(
-              label: isCur
-                  ? '第$w周·本周'
-                  : (count > 0 ? '第$w周($count)' : '第$w周'),
-              backgroundColor: selected
-                  ? p.accent
-                  : (isCur ? p.accentContainer : p.surfaceBlock),
-              foregroundColor: selected
-                  ? p.onAccent
-                  : (isCur ? p.onAccentContainer : p.textPrimary),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                onWeekSelected(w);
-              },
-            );
-          }),
+      final Set<int> examWeeks = <int>{};
+      if (snapshot != null) {
+        for (final ExamItem ex in snapshot.exams) {
+          final int ew = sem.weekOf(ex.date);
+          if (ew >= 1 && ew <= sem.maxWeeks) {
+            examWeeks.add(ew);
+          }
+        }
+      }
+
+      const int cols = 4;
+      final int rowCount = (sem.maxWeeks + cols - 1) ~/ cols;
+      final List<DateTime> selectedDates = sem.datesOfWeek(selectedWeek);
+      final String selectedRange =
+          '${selectedDates.first.month}.${selectedDates.first.day}–${selectedDates.last.month}.${selectedDates.last.day}';
+
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: ShapeDecoration(
+                color: p.surfaceBlock,
+                shape: PrismShape.rounded(PrismRadius.md),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          '当前查看：第 $selectedWeek 周（$selectedRange）',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PrismTypography.footnote.copyWith(
+                            color: p.textPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          examWeeks.isEmpty
+                              ? '支持点击任一周次跳转，或在课表页左右滑动切周'
+                              : '橙色「考」标记表示该教学周有考试安排',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PrismTypography.caption2.copyWith(
+                            color: p.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (selectedWeek != curWeek) ...<Widget>[
+                    const SizedBox(width: 8),
+                    FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: () {
+                        Navigator.of(ctx).pop();
+                        onWeekSelected(curWeek);
+                      },
+                      child: Text('回第$curWeek周'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            for (int r = 0; r < rowCount; r++) ...<Widget>[
+              if (r > 0) const SizedBox(height: 8),
+              Row(
+                children: List<Widget>.generate(cols, (int c) {
+                  final int w = r * cols + c + 1;
+                  if (w > sem.maxWeeks) {
+                    return const Expanded(child: SizedBox.shrink());
+                  }
+                  final bool selected = w == selectedWeek;
+                  final bool isCur = w == curWeek;
+                  final bool hasExam = examWeeks.contains(w);
+                  int count = 0;
+                  if (snapshot != null) {
+                    for (int d = 1; d <= 7; d++) {
+                      count += snapshot.classesOn(week: w, dayOfWeek: d).length;
+                    }
+                  }
+                  final List<DateTime> wDates = sem.datesOfWeek(w);
+                  final String wRange =
+                      '${wDates.first.month}.${wDates.first.day}-${wDates.last.month}.${wDates.last.day}';
+
+                  final Color bg = selected
+                      ? p.accent
+                      : (isCur ? p.accentContainer : p.surfaceBlock);
+                  final Color fg = selected
+                      ? p.onAccent
+                      : (isCur ? p.onAccentContainer : p.textPrimary);
+                  final Color subFg = selected
+                      ? p.onAccent.withValues(alpha: 0.85)
+                      : (isCur
+                            ? p.onAccentContainer.withValues(alpha: 0.8)
+                            : p.textSecondary);
+
+                  return Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.only(
+                        left: c == 0 ? 0 : 4,
+                        right: c == cols - 1 ? 0 : 4,
+                      ),
+                      child: GestureDetector(
+                        onTap: () {
+                          Navigator.of(ctx).pop();
+                          onWeekSelected(w);
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 8,
+                          ),
+                          decoration: ShapeDecoration(
+                            color: bg,
+                            shape: PrismShape.rounded(
+                              PrismRadius.md,
+                              side: isCur && !selected
+                                  ? BorderSide(color: p.accent, width: 1.2)
+                                  : BorderSide.none,
+                            ),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Flexible(
+                                    child: Text(
+                                      '第$w周',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: fg,
+                                      ),
+                                    ),
+                                  ),
+                                  if (hasExam) ...<Widget>[
+                                    const SizedBox(width: 2),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 3,
+                                        vertical: 0.5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: selected
+                                            ? p.onAccent.withValues(alpha: 0.22)
+                                            : p.warningContainer,
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Text(
+                                        '考',
+                                        style: TextStyle(
+                                          fontSize: 8.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: selected
+                                              ? p.onAccent
+                                              : p.onWarningContainer,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                wRange,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  color: subFg,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                isCur
+                                    ? (count > 0 ? '本周·$count节' : '本周')
+                                    : (count > 0 ? '$count节' : '无课'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: isCur
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: subFg,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              ),
+            ],
+          ],
         ),
       );
     },

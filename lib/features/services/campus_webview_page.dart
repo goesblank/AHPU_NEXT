@@ -54,6 +54,170 @@ class CampusWebViewPage extends StatefulWidget {
   /// 纠偏目标移动端地址（配合 [redirectDesktopHosts] 使用）。
   final String? mobileLandingUrl;
 
+  /// 构造页面内导航交互兼容脚本：
+  /// 1) 接管 `window.open` 与 `<a target="_blank">`，改为当前 WebView 同窗跳转；
+  /// 2) 针对超星学习通（`*.chaoxing.com`）接管 `jsBridge.postNotification`（如 `CLIENT_OPEN_URL`）
+  ///    与作业列表项 `li[data]` / `[data-url]` 点击事件，彻底解决移动端作业页无法点开具体内容的问题。
+  static String buildInteractionCompatScript({required bool isChaoxing}) {
+    final String chaoxingFlag = isChaoxing ? 'true' : 'false';
+    return '''
+(function() {
+  if (window.__ahpuNextNavCompatInstalled) return;
+  window.__ahpuNextNavCompatInstalled = true;
+  var IS_CHAOXING = $chaoxingFlag;
+
+  function normalizeTargetUrl(raw) {
+    if (!raw || typeof raw !== 'string') return '';
+    var s = raw.trim();
+    if (!s || s === '#' || s.indexOf('javascript:') === 0 || s.indexOf('mailto:') === 0 || s.indexOf('tel:') === 0) {
+      return '';
+    }
+    try {
+      var u = new URL(s, window.location.href);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+      if (u.protocol === 'http:' && (u.hostname === 'chaoxing.com' || u.hostname.slice(-13) === '.chaoxing.com')) {
+        u.protocol = 'https:';
+      }
+      return u.href;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function navigateSameWindow(raw) {
+    var target = normalizeTargetUrl(raw);
+    if (!target || target === window.location.href) return false;
+    window.location.href = target;
+    return true;
+  }
+
+  // 1) 统一接管 window.open，避免 WebView 默认屏蔽新窗口弹窗导致点击无反应
+  var origOpen = window.open;
+  window.open = function(url) {
+    if (navigateSameWindow(url)) return window;
+    try {
+      return origOpen ? origOpen.apply(window, arguments) : null;
+    } catch (_) {
+      return null;
+    }
+  };
+
+  // 2) 拦截带 target="_blank" 的超链接点击，改为同窗打开
+  document.addEventListener('click', function(ev) {
+    var el = ev.target;
+    while (el && el !== document) {
+      if (el.tagName === 'A') {
+        var targetAttr = (el.getAttribute('target') || '').toLowerCase();
+        var href = el.getAttribute('href') || '';
+        if (targetAttr === '_blank' && href) {
+          var normalized = normalizeTargetUrl(href);
+          if (normalized) {
+            ev.preventDefault();
+            window.location.href = normalized;
+            return;
+          }
+        }
+        break;
+      }
+      el = el.parentElement;
+    }
+  }, true);
+
+  if (!IS_CHAOXING) return;
+
+  // 3) 接管超星移动端 jsBridge.postNotification（CLIENT_OPEN_URL 等桥接跳转）
+  function extractBridgeUrl(params) {
+    if (!params) return '';
+    if (typeof params === 'string') {
+      var trimmed = params.trim();
+      if (trimmed.charAt(0) === '{') {
+        try {
+          return extractBridgeUrl(JSON.parse(trimmed));
+        } catch (_) {}
+      }
+      return trimmed;
+    }
+    if (typeof params === 'object') {
+      var keys = ['webUrl', 'url', 'href', 'link', 'targetUrl', 'redirectUrl'];
+      for (var i = 0; i < keys.length; i++) {
+        var v = params[keys[i]];
+        if (typeof v === 'string' && v.trim()) return v.trim();
+      }
+      if (params.data) return extractBridgeUrl(params.data);
+    }
+    return '';
+  }
+
+  function patchBridgeObj(bridge) {
+    if (!bridge || bridge.__ahpuPatched) return;
+    bridge.__ahpuPatched = true;
+    var origPost = typeof bridge.postNotification === 'function' ? bridge.postNotification.bind(bridge) : null;
+    bridge.postNotification = function(name, params) {
+      var upper = typeof name === 'string' ? name.toUpperCase() : '';
+      var candidate = extractBridgeUrl(params);
+      if (candidate && (upper.indexOf('OPEN') >= 0 || upper.indexOf('URL') >= 0 || upper.indexOf('WEB') >= 0 || candidate.indexOf('http') === 0 || candidate.indexOf('/') === 0)) {
+        if (navigateSameWindow(candidate)) return;
+      }
+      if (origPost) {
+        try { return origPost(name, params); } catch (_) {}
+      }
+    };
+  }
+
+  function tryPatchChaoxingBridges() {
+    if (window.jsBridge) patchBridgeObj(window.jsBridge);
+    if (window.AppUtils && typeof window.AppUtils.openUrl === 'function' && !window.AppUtils.__ahpuPatched) {
+      window.AppUtils.__ahpuPatched = true;
+      window.AppUtils.openUrl = function(arg) {
+        var u = extractBridgeUrl(arg);
+        if (u) navigateSameWindow(u);
+      };
+    }
+  }
+  tryPatchChaoxingBridges();
+  var patchTries = 0;
+  var patchTimer = setInterval(function() {
+    tryPatchChaoxingBridges();
+    if (++patchTries >= 12) clearInterval(patchTimer);
+  }, 300);
+
+  // 4) 兜底捕获超星作业/课程列表项点击（li[data] / [data-url] / [data-href]）
+  function looksLikeChaoxingRoute(raw) {
+    if (!raw || typeof raw !== 'string') return false;
+    var s = raw.trim();
+    if (/^https?:\\/\\//i.test(s)) return true;
+    return /^\\/(?:work|mooc-ans|mooc2-ans|exam|mycourse|course|api|visit|ztnodedetailcontroller)/i.test(s);
+  }
+
+  document.addEventListener('click', function(ev) {
+    var node = ev.target;
+    var candidate = '';
+    while (node && node !== document) {
+      if (node.getAttribute) {
+        var attrs = ['data', 'data-url', 'data-href', 'url'];
+        for (var i = 0; i < attrs.length; i++) {
+          var v = node.getAttribute(attrs[i]);
+          if (looksLikeChaoxingRoute(v)) {
+            candidate = v.trim();
+            break;
+          }
+        }
+        if (candidate) break;
+      }
+      node = node.parentElement;
+    }
+    if (!candidate) return;
+    var beforeHref = window.location.href;
+    setTimeout(function() {
+      if (window.location.href === beforeHref) {
+        navigateSameWindow(candidate);
+      }
+    }, 120);
+  }, false);
+})();
+''';
+  }
+
   /// 判断是否为应自动纠正回移动端的桌面误入地址（例如超星登录后误入 `i.chaoxing.com` PC 空间）。
   static String? resolveMobileDesktopCorrection(
     String url, {
@@ -338,6 +502,21 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
                 );
                 return;
               }
+              // 注入同窗跳转与超星移动端 jsBridge 兼容脚本，确保点击具体作业/外链可正常打开
+              final String lowerFinishedHost =
+                  Uri.tryParse(url)?.host.toLowerCase() ?? '';
+              final bool isChaoxingPage =
+                  lowerFinishedHost == 'chaoxing.com' ||
+                  lowerFinishedHost.endsWith('.chaoxing.com');
+              unawaited(
+                ctrl
+                    .runJavaScript(
+                      CampusWebViewPage.buildInteractionCompatScript(
+                        isChaoxing: isChaoxingPage,
+                      ),
+                    )
+                    .catchError((_) {}),
+              );
               // 若指定了登录后 SPA hash 路由（例如二课活动详情页），在进入 /yb/ 后无缝跳转
               final String? postHash = widget.postLoginHashRoute;
               if (!_appliedPostHash &&
@@ -397,12 +576,18 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
               });
             },
             onHttpError: (HttpResponseError err) {
+              final int? status = err.response?.statusCode;
+              final String errUrl = err.request?.uri.toString() ?? '';
+              if (status == 404 &&
+                  errUrl.toLowerCase().endsWith('/favicon.ico')) {
+                return;
+              }
               _log.warning(
                 'webview.http_error',
                 fields: <String, Object?>{
                   'title': widget.title,
-                  'status': err.response?.statusCode,
-                  'url': err.request?.uri.toString(),
+                  'status': status,
+                  'url': errUrl,
                 },
               );
             },

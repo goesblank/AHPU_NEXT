@@ -1,7 +1,7 @@
 name: ahpu_next
 description: "AHPU Next — 安徽工程大学原生校园客户端"
 publish_to: 'none'
-version: 0.1.1+10101
+version: 0.1.2+10102
 
 environment:
   sdk: ^3.13.3
@@ -40,8 +40,5 @@ flutter:
   assets:
     - PRIVACY.md
     - assets/icons/
-    - assets/map/ahpu_campuses.json
-    - assets/map/ahpu_main.geojson
-    - assets/map/ahpu_iec.geojson
     - assets/map/ahpu_main_illustrated.jpg
     - assets/map/ahpu_iec_illustrated.jpg

@@ -13,6 +13,7 @@ import 'package:ahpu_next/features/bulletin/bulletin_controller.dart';
 import 'package:ahpu_next/features/bulletin/bulletin_page.dart';
 import 'package:ahpu_next/features/calendar/calendar_page.dart';
 import 'package:ahpu_next/features/campus_map/campus_map_data.dart';
+import 'package:ahpu_next/features/campus_map/campus_map_page.dart';
 import 'package:ahpu_next/features/library/library_controller.dart';
 import 'package:ahpu_next/features/pe_test/pe_test_page.dart';
 import 'package:ahpu_next/features/second_class/second_class_controller.dart';
@@ -77,30 +78,41 @@ void main() {
     });
   });
 
-  group('CampusRoadGraph A* shortest path', () {
-    test('finds shortest walking route across graph nodes', () {
-      const CampusRoadGraph graph = CampusRoadGraph(
-        nodes: <GeoPoint>[
-          GeoPoint(118.4050, 31.3375),
-          GeoPoint(118.4060, 31.3390),
-          GeoPoint(118.4071, 31.3395),
-        ],
-        adjacency: <int, List<({int to, double distMeters})>>{
-          0: <({int to, double distMeters})>[(to: 1, distMeters: 180)],
-          1: <({int to, double distMeters})>[
-            (to: 0, distMeters: 180),
-            (to: 2, distMeters: 120),
-          ],
-          2: <({int to, double distMeters})>[(to: 1, distMeters: 120)],
-        },
+  group('CampusMap illustrated-only viewer', () {
+    test('provides main and iec illustrated map specs', () {
+      expect(IllustratedCampusSpec.all.length, 2);
+      expect(
+        IllustratedCampusSpec.forCampus('main').assetPath,
+        'assets/map/ahpu_main_illustrated.jpg',
       );
-      final route = graph.shortestPath(
-        const GeoPoint(118.4050, 31.3375),
-        const GeoPoint(118.4071, 31.3395),
+      expect(
+        IllustratedCampusSpec.forCampus('iec').assetPath,
+        'assets/map/ahpu_iec_illustrated.jpg',
       );
-      expect(route, isNotNull);
-      expect(route!.distanceMeters, greaterThan(250));
-      expect(route.path.length, greaterThanOrEqualTo(3));
+    });
+
+    testWidgets('renders clean illustrated map without vector toggle or search bar', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 680);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(const MaterialApp(home: CampusMapPage()));
+      await tester.pump();
+
+      expect(find.text('校园地图'), findsOneWidget);
+      expect(find.text('校本部'), findsOneWidget);
+      expect(find.text('国际工程师学院'), findsOneWidget);
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      expect(find.text('切矢量'), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.text('食堂餐饮'), findsNothing);
+
+      await tester.tap(find.text('国际工程师学院'));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
     });
   });
 
@@ -759,6 +771,33 @@ void main() {
       expect(
         kCampusCleartextHosts,
         contains('seat.$kCampusRootDomain'),
+      );
+
+      final String cxScript = CampusWebViewPage.buildInteractionCompatScript(
+        isChaoxing: true,
+      );
+      expect(cxScript, contains('var IS_CHAOXING = true;'));
+      expect(cxScript, contains('window.open = function'));
+      expect(cxScript, contains('postNotification'));
+      expect(cxScript, contains('AppUtils.openUrl'));
+      expect(cxScript, contains('data-url'));
+
+      final String genericScript =
+          CampusWebViewPage.buildInteractionCompatScript(isChaoxing: false);
+      expect(genericScript, contains('var IS_CHAOXING = false;'));
+      expect(genericScript, contains('window.open = function'));
+
+      expect(
+        AppUpdateService.manifestSources.any(
+          (s) => s.url.contains('ghfast.top'),
+        ),
+        isFalse,
+      );
+      expect(
+        AppUpdateService.defaultMirrorPrefixes.any(
+          (String m) => m.contains('ghfast.top'),
+        ),
+        isFalse,
       );
     });
 

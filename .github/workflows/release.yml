@@ -157,7 +157,6 @@ jobs:
               "isPrerelease": "-" in tag,
               "mirrors": [
                   "https://gh-proxy.com/",
-                  "https://ghfast.top/",
                   "https://ghproxy.net/",
               ],
           }
