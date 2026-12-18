@@ -976,7 +976,7 @@ private fun Widget4x4Content(runtime: WidgetRuntimeState) {
             showTomorrow -> {
                 val earlySuffix = if (runtime.tomorrowHasEarlyEight) " · 明日早八" else ""
                 val prefix = if (runtime.finishedTodayCount > 0) "今日已上完 · " else ""
-                "$prefix明日课表$earlySuffix"
+                "${prefix}明日课表${earlySuffix}"
             }
             payload.prefs.dualColumn -> "${payload.weekLabel} · 今明课表"
             else -> "${payload.weekLabel} · ${runtime.todayTitle}"
