@@ -318,51 +318,33 @@ class _ElectricityPageState extends State<ElectricityPage> {
                           ),
                         ],
                       ),
-                      if (points.length == 1) ...<Widget>[
-                        const SizedBox(height: 10),
-                        PrismBlock(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
-                          ),
-                          radius: PrismRadius.sm,
-                          child: Row(
-                            children: <Widget>[
-                              Icon(
-                                Icons.timeline_rounded,
-                                size: 16,
-                                color: p.accent,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  '已记录 1 天数据，累积 2 天及以上将自动连成趋势曲线',
-                                  style: PrismTypography.caption1.copyWith(
-                                    color: p.textSecondary,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ] else if (points.length >= 2) ...<Widget>[
-                        const SizedBox(height: 10),
+                      if (points.length >= 2) ...<Widget>[
+                        const SizedBox(height: 12),
                         _ElecTrendStatsRow(points: points),
                       ],
                       const SizedBox(height: PrismSpacing.md),
-                      SizedBox(
-                        height: 212,
-                        child: points.isEmpty
-                            ? Center(
-                                child: Text(
-                                  '完成查询后自动累积自然日余额曲线',
-                                  style: PrismTypography.footnote.copyWith(
-                                    color: p.textSecondary,
-                                  ),
-                                ),
-                              )
-                            : _ElecLineChart(points: points),
-                      ),
+                      if (points.isEmpty)
+                        PrismBlock(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 36,
+                          ),
+                          child: Center(
+                            child: Text(
+                              '完成查询后自动累积自然日余额曲线',
+                              style: PrismTypography.footnote.copyWith(
+                                color: p.textSecondary,
+                              ),
+                            ),
+                          ),
+                        )
+                      else if (points.length == 1)
+                        _SingleDayTrendView(point: points.first)
+                      else
+                        SizedBox(
+                          height: 214,
+                          child: _ElecLineChart(points: points),
+                        ),
                     ],
                   ),
                 ),
@@ -440,6 +422,156 @@ class _ElecTrendStatsRow extends StatelessWidget {
   }
 }
 
+/// 单日余额基准点可视化画布（避免 1 个数据点在空坐标系中孤立与标签重叠）。
+class _SingleDayTrendView extends StatelessWidget {
+  const _SingleDayTrendView({required this.point});
+
+  final DailyElecPoint point;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    final String dateText = '${point.date.month}月${point.date.day}日';
+    return Container(
+      height: 186,
+      decoration: ShapeDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: <Color>[
+            p.accent.withValues(alpha: p.isDark ? 0.14 : 0.08),
+            p.surfaceBlock.withValues(alpha: p.isDark ? 0.65 : 0.55),
+          ],
+        ),
+        shape: PrismShape.rounded(PrismRadius.md),
+      ),
+      child: Stack(
+        children: <Widget>[
+          Positioned.fill(
+            child: CustomPaint(
+              painter: _SingleDayGridPainter(
+                lineColor: p.divider.withValues(alpha: p.isDark ? 0.36 : 0.55),
+                accentColor: p.accent.withValues(alpha: 0.35),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Column(
+              children: <Widget>[
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: <Widget>[
+                    PrismStatusChip(
+                      label: '已记录首日基准',
+                      backgroundColor: p.surfaceCard,
+                      foregroundColor: p.textSecondary,
+                      dotColor: p.accent,
+                    ),
+                    Text(
+                      dateText,
+                      style: PrismTypography.caption1.copyWith(
+                        color: p.textSecondary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+                const Spacer(),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 5,
+                  ),
+                  decoration: ShapeDecoration(
+                    color: p.accent,
+                    shape: PrismShape.pill(),
+                  ),
+                  child: Text(
+                    '${point.balanceYuan.toStringAsFixed(2)} 元',
+                    style: PrismTypography.metric(
+                      13.5,
+                      fontWeight: FontWeight.w700,
+                      color: p.onAccent,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  width: 18,
+                  height: 18,
+                  decoration: BoxDecoration(
+                    color: p.accent.withValues(alpha: 0.22),
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: Container(
+                    width: 10,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      color: p.accent,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: p.surfaceCard, width: 2),
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  '明日再次查询后将自动连成每日耗电趋势曲线',
+                  textAlign: TextAlign.center,
+                  style: PrismTypography.caption2.copyWith(
+                    color: p.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SingleDayGridPainter extends CustomPainter {
+  const _SingleDayGridPainter({
+    required this.lineColor,
+    required this.accentColor,
+  });
+
+  final Color lineColor;
+  final Color accentColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Paint guide = Paint()
+      ..color = lineColor
+      ..strokeWidth = 0.8;
+    for (final double frac in const <double>[0.32, 0.56, 0.78]) {
+      final double y = size.height * frac;
+      double x = 14;
+      while (x < size.width - 14) {
+        canvas.drawLine(
+          Offset(x, y),
+          Offset(math.min(x + 4, size.width - 14), y),
+          guide,
+        );
+        x += 9;
+      }
+    }
+    // 水平柔和中轴参考线
+    final Paint centerLine = Paint()
+      ..color = accentColor
+      ..strokeWidth = 1.2;
+    final double cy = size.height * 0.56;
+    canvas.drawLine(Offset(24, cy), Offset(size.width - 24, cy), centerLine);
+  }
+
+  @override
+  bool shouldRepaint(covariant _SingleDayGridPainter oldDelegate) =>
+      oldDelegate.lineColor != lineColor ||
+      oldDelegate.accentColor != accentColor;
+}
+
 class _ElecLineChart extends StatelessWidget {
   const _ElecLineChart({required this.points});
 
@@ -448,7 +580,6 @@ class _ElecLineChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    final bool singlePoint = points.length == 1;
     final List<FlSpot> spots = <FlSpot>[
       for (int i = 0; i < points.length; i++)
         FlSpot(i.toDouble(), points[i].balanceYuan),
@@ -465,24 +596,24 @@ class _ElecLineChart extends StatelessWidget {
         : (rawSpan <= 28 ? 8.0 : (rawSpan / 3.5).ceilToDouble());
     final double chartMinY = math.max(
       0.0,
-      ((minVal - yInterval * 0.7) / yInterval).floor() * yInterval,
+      ((minVal - yInterval * 0.65) / yInterval).floor() * yInterval,
     );
     final double chartMaxY = math.max(
       chartMinY + yInterval * 2,
-      ((maxVal + yInterval * 0.7) / yInterval).ceil() * yInterval,
+      ((maxVal + yInterval * 0.65) / yInterval).ceil() * yInterval,
     );
-    final double minX = singlePoint ? -1.0 : -0.2;
-    final double maxX = singlePoint ? 1.0 : (points.length - 1) + 0.2;
-    final double xStep = singlePoint
-        ? 1.0
-        : math.max(1.0, ((points.length - 1) / 4).ceilToDouble());
+    final double xStep = math.max(1.0, ((points.length - 1) / 4).ceilToDouble());
 
-    return Padding(
-      padding: const EdgeInsets.only(right: 8, top: 8),
+    return Container(
+      padding: const EdgeInsets.fromLTRB(6, 14, 14, 8),
+      decoration: ShapeDecoration(
+        color: p.surfaceBlock.withValues(alpha: p.isDark ? 0.5 : 0.45),
+        shape: PrismShape.rounded(PrismRadius.md),
+      ),
       child: LineChart(
         LineChartData(
-          minX: minX,
-          maxX: maxX,
+          minX: -0.15,
+          maxX: (points.length - 1) + 0.15,
           minY: chartMinY,
           maxY: chartMaxY,
           clipData: const FlClipData.none(),
@@ -491,39 +622,16 @@ class _ElecLineChart extends StatelessWidget {
             drawVerticalLine: false,
             horizontalInterval: yInterval,
             getDrawingHorizontalLine: (_) => FlLine(
-              color: p.divider.withValues(alpha: p.isDark ? 0.5 : 0.75),
+              color: p.divider.withValues(alpha: p.isDark ? 0.5 : 0.72),
               strokeWidth: 0.9,
               dashArray: const <int>[4, 4],
             ),
           ),
-          extraLinesData: singlePoint
-              ? ExtraLinesData(
-                  horizontalLines: <HorizontalLine>[
-                    HorizontalLine(
-                      y: points.first.balanceYuan,
-                      color: p.accent.withValues(alpha: 0.45),
-                      strokeWidth: 1.2,
-                      dashArray: const <int>[5, 4],
-                      label: HorizontalLineLabel(
-                        show: true,
-                        alignment: Alignment.topRight,
-                        padding: const EdgeInsets.only(right: 4, bottom: 4),
-                        style: PrismTypography.caption2.copyWith(
-                          color: p.accent,
-                          fontWeight: FontWeight.w700,
-                        ),
-                        labelResolver: (_) =>
-                            '当前 ${points.first.balanceYuan.toStringAsFixed(2)} 元',
-                      ),
-                    ),
-                  ],
-                )
-              : const ExtraLinesData(),
           borderData: FlBorderData(
             show: true,
             border: Border(
               bottom: BorderSide(
-                color: p.divider.withValues(alpha: 0.8),
+                color: p.divider.withValues(alpha: 0.75),
                 width: 1,
               ),
             ),
@@ -592,7 +700,7 @@ class _ElecLineChart extends StatelessWidget {
             bottomTitles: AxisTitles(
               sideTitles: SideTitles(
                 showTitles: true,
-                reservedSize: 28,
+                reservedSize: 26,
                 interval: 1,
                 getTitlesWidget: (double x, _) {
                   if ((x - x.round()).abs() > 0.01) {
@@ -602,22 +710,18 @@ class _ElecLineChart extends StatelessWidget {
                   if (idx < 0 || idx >= points.length) {
                     return const SizedBox.shrink();
                   }
-                  if (!singlePoint &&
-                      idx != 0 &&
+                  if (idx != 0 &&
                       idx != points.length - 1 &&
                       idx % xStep.round() != 0) {
                     return const SizedBox.shrink();
                   }
                   final DateTime d = points[idx].date;
                   return Padding(
-                    padding: const EdgeInsets.only(top: 8),
+                    padding: const EdgeInsets.only(top: 7),
                     child: Text(
                       '${d.month}/${d.day}',
                       style: PrismTypography.caption2.copyWith(
                         color: p.textSecondary,
-                        fontWeight: singlePoint
-                            ? FontWeight.w600
-                            : FontWeight.w400,
                       ),
                     ),
                   );
@@ -634,27 +738,27 @@ class _ElecLineChart extends StatelessWidget {
               barWidth: 2.8,
               isStrokeCapRound: true,
               dotData: FlDotData(
-                show: singlePoint || points.length <= 14,
+                show: points.length <= 14,
                 getDotPainter: (
                   FlSpot spot,
                   double percent,
                   LineChartBarData bar,
                   int index,
                 ) => FlDotCirclePainter(
-                  radius: singlePoint ? 6 : 3.8,
+                  radius: 4,
                   color: p.accent,
-                  strokeWidth: singlePoint ? 3.5 : 2,
+                  strokeWidth: 2,
                   strokeColor: p.surfaceCard,
                 ),
               ),
               belowBarData: BarAreaData(
-                show: !singlePoint,
+                show: true,
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   colors: <Color>[
-                    p.accent.withValues(alpha: 0.24),
-                    p.accent.withValues(alpha: 0.0),
+                    p.accent.withValues(alpha: 0.28),
+                    p.accent.withValues(alpha: 0.02),
                   ],
                 ),
               ),

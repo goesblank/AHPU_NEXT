@@ -370,14 +370,16 @@ class SecondClassController extends ChangeNotifier {
     }
   }
 
-  /// 加载活动广场首页（支持 5 个官方榜单、官方分类与关键词全校搜索）。
+  int _squareReqSeq = 0;
+
+  /// 加载活动广场首页（支持 5 个官方榜单、官方分类与关键词全校搜索，后发切换覆盖旧请求）。
   Future<void> loadSquare({
     SecondClassChannel channel = SecondClassChannel.latest,
     String keyword = '',
     String topicValue = '',
     int pageIndex = 0,
   }) async {
-    if (_loadingSquare) return;
+    final int reqSeq = ++_squareReqSeq;
     _loadingSquare = true;
     _squareChannel = channel;
     _squareKeyword = keyword.trim();
@@ -394,9 +396,12 @@ class SecondClassController extends ChangeNotifier {
         topicValue: _squareTopic,
         pageIndex: pageIndex,
       );
+      if (reqSeq != _squareReqSeq) return;
       _squareActivities = parsed;
-      _hasMoreSquare = parsed.length >= 10;
+      _hasMoreSquare =
+          _squareChannel != SecondClassChannel.eligible && parsed.length >= 10;
     } on CampusException catch (e, st) {
+      if (reqSeq != _squareReqSeq) return;
       _error = e.message;
       _log.warning(
         'square.campus_error',
@@ -409,11 +414,14 @@ class SecondClassController extends ChangeNotifier {
         stackTrace: e.originalStackTrace ?? st,
       );
     } catch (e, st) {
+      if (reqSeq != _squareReqSeq) return;
       _error = '活动广场加载失败，请稍后重试';
       _log.warning('square.failed', error: e, stackTrace: st);
     } finally {
-      _loadingSquare = false;
-      notifyListeners();
+      if (reqSeq == _squareReqSeq) {
+        _loadingSquare = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -483,6 +491,51 @@ class SecondClassController extends ChangeNotifier {
           'kcnr': topicValue,
         },
       );
+    } else if (channel == SecondClassChannel.eligible) {
+      // 学校服务端 ActivityForStu?type=3 恒返回空数组，改为拉取「正在报名(type=2)」
+      // 多页结果并按服务端为当前账号计算的 show=1 资格标志与名额状态精确筛选。
+      final String edt = _formatEdt(DateTime.now());
+      final List<SecondClassActivity> eligible = <SecondClassActivity>[];
+      final Set<String> seen = <String>{};
+      for (int pIdx = 0; pIdx < 4; pIdx++) {
+        final Object? pageRaw = await _send(
+          path: '/wxController/ActivityForStu',
+          method: 'GET',
+          query: <String, String>{
+            'pageIndex': '$pIdx',
+            'type': SecondClassChannel.enrolling.typeCode,
+            'hdxs': '20',
+            'edt': edt,
+          },
+          userIdParam: 'userId',
+        );
+        final List<SecondClassActivity> batch = parseActivityList(pageRaw);
+        for (final SecondClassActivity a in batch) {
+          if (a.id.isNotEmpty && seen.add(a.id) && a.isEligibleAt()) {
+            eligible.add(a);
+          }
+        }
+        if (batch.length < 20 || eligible.length >= 20) break;
+      }
+      if (eligible.length < 6) {
+        final Object? latestRaw = await _send(
+          path: '/wxController/ActivityForStu',
+          method: 'GET',
+          query: const <String, String>{
+            'pageIndex': '0',
+            'type': '0',
+            'hdxs': '20',
+            'edt': '',
+          },
+          userIdParam: 'userId',
+        );
+        for (final SecondClassActivity a in parseActivityList(latestRaw)) {
+          if (a.id.isNotEmpty && seen.add(a.id) && a.isEligibleAt()) {
+            eligible.add(a);
+          }
+        }
+      }
+      return eligible;
     } else {
       final String edt = channel == SecondClassChannel.enrolling
           ? _formatEdt(DateTime.now())

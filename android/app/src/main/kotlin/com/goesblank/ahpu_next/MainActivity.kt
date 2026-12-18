@@ -148,6 +148,21 @@ class MainActivity : FlutterActivity() {
                         }.getOrDefault(false)
                         result.success(opened)
                     }
+                    "openExternalUrl" -> {
+                        val url = call.argument<String>("url").orEmpty().trim()
+                        val opened = if (url.startsWith("https://") || url.startsWith("http://")) {
+                            runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(intent)
+                                true
+                            }.getOrDefault(false)
+                        } else {
+                            false
+                        }
+                        result.success(opened)
+                    }
                     else -> result.notImplemented()
                 }
             }

@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/auth/ahpu_auth_engine.dart';
@@ -1646,7 +1648,8 @@ class _SecondClassEvaluationPageState
 }
 
 /// 第二课堂官方网页版承载页：先预建立 `2ndc` 会话并注入全部 Cookie，
-/// 经 `/login_ahpu.jsp` 自动登录后再跳转到指定 `postLoginHashRoute`，解决详情空白问题。
+/// 经 `/login_ahpu.jsp` 自动登录并等待前端 `localStorage.userInfo` 就绪后再单次跳转到
+/// 指定 `postLoginHashRoute`，同时内置防循环熔断，彻底避免详情空白与无限重复加载。
 class SecondClassWebPage extends StatefulWidget {
   const SecondClassWebPage({
     super.key,
@@ -1657,6 +1660,76 @@ class SecondClassWebPage extends StatefulWidget {
   final String title;
   final String? postLoginHashRoute;
 
+  /// 构造等待 `/yb/` 前端完成 `userId`/`userInfo` 落地后再安全跳转目标 hash 路由的脚本。
+  static String buildPostLoginHashScript(String hashRoute) {
+    final String normalized = hashRoute.startsWith('#')
+        ? hashRoute
+        : '#$hashRoute';
+    final String targetJson = jsonEncode(normalized);
+    return '''
+(function() {
+  var target = $targetJson;
+  if (!target) return;
+  if (window.location.hash === target) return;
+  var token = Date.now() + '_' + Math.random();
+  window.__ahpuPostLoginNavToken = token;
+  var startedAt = Date.now();
+  var initialHash = window.location.hash || '';
+  var hasAuthQuery = initialHash.indexOf('yb_uid=') !== -1 || window.location.search.indexOf('yb_uid=') !== -1;
+  var minWaitMs = hasAuthQuery ? 500 : 150;
+  function hasValidSession() {
+    try {
+      var uid = window.localStorage && window.localStorage.getItem('userId');
+      if (!uid) return false;
+      var rawInfo = window.localStorage.getItem('userInfo');
+      if (!rawInfo) return false;
+      var parsed = JSON.parse(rawInfo);
+      return !!(parsed && parsed.data);
+    } catch (_) {
+      return false;
+    }
+  }
+  function hasUserIdOnly() {
+    try {
+      return !!(window.localStorage && window.localStorage.getItem('userId'));
+    } catch (_) {
+      return false;
+    }
+  }
+  function navigate() {
+    if (window.__ahpuPostLoginNavToken !== token) return;
+    window.__ahpuPostLoginNavToken = '';
+    try {
+      if (window.uni && typeof window.uni.hideLoading === 'function') {
+        window.uni.hideLoading();
+      }
+    } catch (_) {}
+    if (window.location.hash !== target) {
+      window.location.hash = target;
+    }
+  }
+  function tick() {
+    if (window.__ahpuPostLoginNavToken !== token) return;
+    var elapsed = Date.now() - startedAt;
+    if (elapsed >= minWaitMs && hasValidSession()) {
+      navigate();
+      return;
+    }
+    if (elapsed >= 4500 && hasUserIdOnly()) {
+      navigate();
+      return;
+    }
+    if (elapsed >= 8000) {
+      window.__ahpuPostLoginNavToken = '';
+      return;
+    }
+    window.setTimeout(tick, 200);
+  }
+  window.setTimeout(tick, minWaitMs);
+})();
+''';
+  }
+
   @override
   State<SecondClassWebPage> createState() => _SecondClassWebPageState();
 }
@@ -1665,7 +1738,11 @@ class _SecondClassWebPageState extends State<SecondClassWebPage> {
   WebViewController? _web;
   bool _preparing = true;
   bool _appliedHash = false;
+  bool _canGoBack = false;
   double _progress = 0;
+  String? _error;
+  int _rapidNavCount = 0;
+  DateTime _lastNavAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
   void initState() {
@@ -1673,7 +1750,26 @@ class _SecondClassWebPageState extends State<SecondClassWebPage> {
     unawaited(_init());
   }
 
+  Future<void> _refreshBackState() async {
+    final WebViewController? c = _web;
+    if (c == null) return;
+    try {
+      final bool can = await c.canGoBack();
+      if (mounted && can != _canGoBack) {
+        setState(() => _canGoBack = can);
+      }
+    } catch (_) {}
+  }
+
   Future<void> _init() async {
+    if (mounted) {
+      setState(() {
+        _preparing = true;
+        _error = null;
+        _appliedHash = false;
+        _rapidNavCount = 0;
+      });
+    }
     final Uri entry = Uri.parse(
       'http://${CampusHosts.secondClass}/login_ahpu.jsp',
     );
@@ -1681,6 +1777,8 @@ class _SecondClassWebPageState extends State<SecondClassWebPage> {
       await AhpuAuthEngine.instance.ensureService(const SecondClassContract());
       await AhpuAuthEngine.instance.syncCookiesToWebView(
         extraUris: <Uri>[
+          Uri.parse('https://${CampusHosts.authserver}/authserver/login'),
+          Uri.parse('http://${CampusHosts.secondClass}/'),
           entry,
           Uri.parse('http://${CampusHosts.secondClass}/yb/'),
         ],
@@ -1698,7 +1796,26 @@ class _SecondClassWebPageState extends State<SecondClassWebPage> {
           onProgress: (int p) {
             if (mounted) setState(() => _progress = p / 100.0);
           },
+          onPageStarted: (String url) {
+            if (mounted && _error != null) setState(() => _error = null);
+            unawaited(_refreshBackState());
+          },
           onNavigationRequest: (NavigationRequest req) {
+            final DateTime now = DateTime.now();
+            if (now.difference(_lastNavAt).inMilliseconds < 700) {
+              _rapidNavCount++;
+            } else {
+              _rapidNavCount = 0;
+            }
+            _lastNavAt = now;
+            if (_rapidNavCount >= 10) {
+              if (mounted) {
+                setState(() {
+                  _error = '检测到二课网页端重定向异常循环，已自动停止。请先完成一次「网页补签」或点击重试。';
+                });
+              }
+              return NavigationDecision.prevent;
+            }
             final Uri? uri = Uri.tryParse(req.url);
             if (uri != null && WebVpnCodec.instance.isWebVpnUri(uri)) {
               final Uri restored = WebVpnCodec.instance.restoreUri(uri);
@@ -1710,9 +1827,17 @@ class _SecondClassWebPageState extends State<SecondClassWebPage> {
                 return NavigationDecision.prevent;
               }
             }
+            if (uri != null &&
+                uri.scheme == 'http' &&
+                uri.host.toLowerCase() ==
+                    CampusHosts.authserver.toLowerCase()) {
+              unawaited(ctrl.loadRequest(uri.replace(scheme: 'https')));
+              return NavigationDecision.prevent;
+            }
             return NavigationDecision.navigate;
           },
           onPageFinished: (String url) {
+            unawaited(_refreshBackState());
             final String? hash = widget.postLoginHashRoute;
             if (!_appliedHash &&
                 hash != null &&
@@ -1720,15 +1845,18 @@ class _SecondClassWebPageState extends State<SecondClassWebPage> {
                 url.contains('/yb/') &&
                 !url.contains('/authserver/')) {
               _appliedHash = true;
-              final String fullHash = hash.startsWith('#') ? hash : '#$hash';
               unawaited(
                 ctrl
                     .runJavaScript(
-                      'setTimeout(function(){ window.location.hash = "$fullHash"; }, 350);',
+                      SecondClassWebPage.buildPostLoginHashScript(hash),
                     )
                     .catchError((_) {}),
               );
             }
+          },
+          onWebResourceError: (WebResourceError err) {
+            if (err.isForMainFrame == false || !mounted) return;
+            setState(() => _error = '第二课堂网页加载失败（${err.description}），请重试');
           },
         ),
       )
@@ -1742,33 +1870,100 @@ class _SecondClassWebPageState extends State<SecondClassWebPage> {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.title),
-        actions: <Widget>[
-          IconButton(
-            onPressed: () {
-              _appliedHash = false;
-              _web?.reload();
-            },
-            icon: const Icon(Icons.refresh_rounded),
+    return PopScope(
+      canPop: !_canGoBack || _error != null,
+      onPopInvokedWithResult: (bool didPop, _) {
+        if (didPop) return;
+        final NavigatorState nav = Navigator.of(context);
+        final WebViewController? ctrl = _web;
+        if (ctrl == null) {
+          nav.pop();
+          return;
+        }
+        unawaited(() async {
+          if (await ctrl.canGoBack()) {
+            await ctrl.goBack();
+            await _refreshBackState();
+          } else if (mounted) {
+            setState(() => _canGoBack = false);
+            nav.pop();
+          }
+        }());
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          leading: IconButton(
+            tooltip: '关闭网页',
+            onPressed: () => Navigator.of(context).pop(),
+            icon: const Icon(Icons.close_rounded),
           ),
-        ],
-      ),
-      body: Column(
-        children: <Widget>[
-          if (_progress > 0 && _progress < 1.0)
-            LinearProgressIndicator(
-              value: _progress,
-              minHeight: 2,
-              color: p.accent,
+          title: Text(widget.title),
+          actions: <Widget>[
+            IconButton(
+              tooltip: '重新加载',
+              onPressed: _init,
+              icon: const Icon(Icons.refresh_rounded),
             ),
-          Expanded(
-            child: _preparing || _web == null
-                ? const Center(child: CircularProgressIndicator())
-                : WebViewWidget(controller: _web!),
-          ),
-        ],
+          ],
+        ),
+        body: Column(
+          children: <Widget>[
+            if (_progress > 0 && _progress < 1.0)
+              LinearProgressIndicator(
+                value: _progress,
+                minHeight: 2,
+                color: p.accent,
+              ),
+            Expanded(
+              child: _preparing || _web == null
+                  ? const Center(child: CircularProgressIndicator())
+                  : _error != null
+                  ? Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Center(
+                        child: PrismCard(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: <Widget>[
+                              Text(
+                                _error!,
+                                style: PrismTypography.body.copyWith(
+                                  color: p.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: PrismSpacing.md),
+                              Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: FilledButton(
+                                      onPressed: _init,
+                                      child: const Text('重试加载'),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: OutlinedButton(
+                                      onPressed: () async {
+                                        await context.push(
+                                          '/settings/portal?web=1',
+                                        );
+                                        if (mounted) await _init();
+                                      },
+                                      child: const Text('网页补签'),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    )
+                  : WebViewWidget(controller: _web!),
+            ),
+          ],
+        ),
       ),
     );
   }

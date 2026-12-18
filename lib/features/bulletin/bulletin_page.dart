@@ -15,7 +15,9 @@ class BulletinPage extends StatefulWidget {
 }
 
 class _BulletinPageState extends State<BulletinPage> {
+  final TextEditingController _searchCtrl = TextEditingController();
   String _filter = 'all';
+  String _query = '';
 
   @override
   void initState() {
@@ -25,6 +27,12 @@ class _BulletinPageState extends State<BulletinPage> {
         if (mounted) widget.controller.refresh();
       });
     }
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
   }
 
   void _openSubscriptionSheet() {
@@ -134,7 +142,8 @@ class _BulletinPageState extends State<BulletinPage> {
       body: ListenableBuilder(
         listenable: widget.controller,
         builder: (BuildContext context, _) {
-          final List<BulletinItem> visible = switch (_filter) {
+          final String q = _query.trim().toLowerCase();
+          final List<BulletinItem> bySource = switch (_filter) {
             'jwc' => widget.controller.items
                 .where((BulletinItem e) => e.source == BulletinSource.jwc)
                 .toList(growable: false),
@@ -143,12 +152,49 @@ class _BulletinPageState extends State<BulletinPage> {
                 .toList(growable: false),
             _ => widget.controller.items,
           };
+          final List<BulletinItem> visible = q.isEmpty
+              ? bySource
+              : bySource
+                    .where(
+                      (BulletinItem e) =>
+                          e.title.toLowerCase().contains(q) ||
+                          e.source.label.toLowerCase().contains(q) ||
+                          e.date.toLowerCase().contains(q),
+                    )
+                    .toList(growable: false);
 
           return Column(
             children: <Widget>[
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-                child: PrismSegmentedControl<String>(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: TextField(
+                  controller: _searchCtrl,
+                  textInputAction: TextInputAction.search,
+                  onChanged: (String v) => setState(() => _query = v),
+                  decoration: InputDecoration(
+                    hintText: '搜索公告标题、来源或日期（如 考试 / 放假）',
+                    isDense: true,
+                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                    suffixIcon: _query.isNotEmpty
+                        ? IconButton(
+                            tooltip: '清空搜索',
+                            onPressed: () {
+                              _searchCtrl.clear();
+                              setState(() => _query = '');
+                            },
+                            icon: const Icon(Icons.close_rounded, size: 18),
+                          )
+                        : null,
+                    filled: true,
+                    fillColor: p.surfaceCard,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: PrismMorphingSegmentedControl<String>(
+                  height: 36,
+                  unselectedColor: p.surfaceCard,
                   selected: _filter,
                   onChanged: (String v) => setState(() => _filter = v),
                   items: const <PrismSegmentItem<String>>[
@@ -158,6 +204,20 @@ class _BulletinPageState extends State<BulletinPage> {
                   ],
                 ),
               ),
+              if (q.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                  child: Row(
+                    children: <Widget>[
+                      Text(
+                        '共找到 ${visible.length} 条相关公告',
+                        style: PrismTypography.caption1.copyWith(
+                          color: p.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               Expanded(
                 child: RefreshIndicator(
                   color: p.accent,
@@ -176,7 +236,10 @@ class _BulletinPageState extends State<BulletinPage> {
                                   child: widget.controller.loading
                                       ? const CircularProgressIndicator()
                                       : Text(
-                                          widget.controller.error ?? '下拉拉取最新校园公告',
+                                          q.isNotEmpty
+                                              ? '未找到包含「${_query.trim()}」的公告'
+                                              : (widget.controller.error ??
+                                                    '下拉拉取最新校园公告'),
                                           style: PrismTypography.footnote
                                               .copyWith(color: p.textSecondary),
                                         ),

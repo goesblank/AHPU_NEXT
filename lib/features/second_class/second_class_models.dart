@@ -568,6 +568,7 @@ class SecondClassActivity {
     this.canEnrollMessage = '',
     this.starRating = 0,
     this.creditTiers = const <CreditTierInfo>[],
+    this.serverShowEligible,
   });
 
   final String id;
@@ -611,7 +612,24 @@ class SecondClassActivity {
   final double starRating;
   final List<CreditTierInfo> creditTiers;
 
+  /// 服务端 `ActivityForStu` 返回的按当前学生身份预判资格标志（`show == 1` 为符合报名条件）。
+  final bool? serverShowEligible;
+
   FiveEduCategory? get category => FiveEduCategory.match(categoryName);
+
+  /// 当前账号是否符合该活动的报名要求且名额/时间未截止。
+  bool isEligibleAt([DateTime? now]) {
+    final DateTime clock = now ?? DateTime.now();
+    if (isEnrolled) return false;
+    if (statusAt(clock) == SecondClassActivityStatus.ended) return false;
+    if (capacity > 0 && enrolledCount >= capacity) return false;
+    if (canEnrollMessage.isNotEmpty) return false;
+    final DateTime? ee = enrolEndDateTime;
+    if (ee != null && clock.isAfter(ee)) return false;
+    if (serverShowEligible != null) return serverShowEligible!;
+    final String aud = audience.trim();
+    return aud.isEmpty || aud.contains('全体') || aud.contains('全校');
+  }
 
   bool get showGradePublicity =>
       activityFormCode == null || activityFormCode != 0;
@@ -774,6 +792,7 @@ class SecondClassActivity {
       canEnrollMessage: canEnrollMessage,
       starRating: starRating,
       creditTiers: creditTiers,
+      serverShowEligible: serverShowEligible,
     );
   }
 
@@ -1056,6 +1075,11 @@ class SecondClassActivity {
       canEnrollMessage: canEnrollNorm,
       starRating: _parseNum(raw['star'] ?? raw['starRating']) ?? 0.0,
       creditTiers: List<CreditTierInfo>.unmodifiable(tiers),
+      serverShowEligible: raw.containsKey('show') || raw.containsKey('SHOW')
+          ? ('${raw['show'] ?? raw['SHOW']}' == '1' ||
+                raw['show'] == true ||
+                raw['SHOW'] == true)
+          : null,
     );
   }
 }

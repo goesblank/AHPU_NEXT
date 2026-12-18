@@ -1,12 +1,16 @@
+import 'package:ahpu_next/app/pages/info_pages.dart';
 import 'package:ahpu_next/core/auth/ahpu_auth_engine.dart';
 import 'package:ahpu_next/core/config/campus_config.dart';
 import 'package:ahpu_next/core/net/webvpn_codec.dart';
 import 'package:ahpu_next/core/storage/hot_cache.dart';
 import 'package:ahpu_next/core/storage/secure_vault.dart';
 import 'package:ahpu_next/features/bulletin/bulletin_controller.dart';
+import 'package:ahpu_next/features/bulletin/bulletin_page.dart';
+import 'package:ahpu_next/features/calendar/calendar_page.dart';
 import 'package:ahpu_next/features/campus_map/campus_map_data.dart';
 import 'package:ahpu_next/features/library/library_controller.dart';
 import 'package:ahpu_next/features/second_class/second_class_controller.dart';
+import 'package:ahpu_next/features/second_class/second_class_detail_page.dart';
 import 'package:ahpu_next/features/second_class/second_class_models.dart';
 import 'package:ahpu_next/features/services/campus_webview_page.dart';
 import 'package:ahpu_next/features/timetable/timetable_controller.dart';
@@ -594,6 +598,114 @@ void main() {
       expect(page.hasMore, isTrue);
       expect(page.records.first.title, '同学0');
       expect(page.records.first.badge, '同意');
+    });
+  });
+
+  group('SecondClass eligibility, web hash script, update check, calendar & bulletin search', () {
+    test('evaluates server show=1/0 eligibility accurately', () {
+      final DateTime now = DateTime(2026, 12, 18, 14, 0);
+      final SecondClassActivity eligible = SecondClassActivity.fromServerJson(
+        const <String, dynamic>{
+          'acid': 'a1',
+          'name': '全校讲座',
+          'show': 1,
+          'acstatus': 5,
+          'bmcount': 10,
+          'bmrs': 50,
+          'enrolenddatetime': '2026-12-20 18:00:00',
+        },
+      );
+      final SecondClassActivity internalBlocked =
+          SecondClassActivity.fromServerJson(const <String, dynamic>{
+            'acid': 'a2',
+            'name': '其他班内部团日',
+            'show': 0,
+            'mxdx': '内部成员',
+            'acstatus': 5,
+            'bmcount': 5,
+            'bmrs': 40,
+            'enrolenddatetime': '2026-12-20 18:00:00',
+          });
+      final SecondClassActivity full = SecondClassActivity.fromServerJson(
+        const <String, dynamic>{
+          'acid': 'a3',
+          'name': '已满活动',
+          'show': 1,
+          'acstatus': 5,
+          'bmcount': 30,
+          'bmrs': 30,
+          'enrolenddatetime': '2026-12-20 18:00:00',
+        },
+      );
+
+      expect(eligible.isEligibleAt(now), isTrue);
+      expect(internalBlocked.isEligibleAt(now), isFalse);
+      expect(full.isEligibleAt(now), isFalse);
+    });
+
+    test('builds session-ready post-login hash navigation script', () {
+      final String script = SecondClassWebPage.buildPostLoginHashScript(
+        '/page_hd/detail/detail?info=%7B%22acid%22%3A%22abc%22%7D',
+      );
+      expect(script, contains('localStorage.getItem(\'userId\')'));
+      expect(script, contains('localStorage.getItem(\'userInfo\')'));
+      expect(script, contains('#/page_hd/detail/detail'));
+      expect(script, contains('__ahpuPostLoginNavToken'));
+    });
+
+    test('compares GitHub release semver tags accurately', () {
+      expect(AboutPage.compareSemver('v2.3.0', '1.0.0'), greaterThan(0));
+      expect(AboutPage.compareSemver('v1.0.0', '1.0.0'), 0);
+      expect(AboutPage.compareSemver('v1.0.0-beta.1', '1.0.0'), 0);
+      expect(AboutPage.compareSemver('v0.9.9', '1.0.0'), lessThan(0));
+      expect(AboutPage.compareSemver('1.0.1', '1.0.0'), greaterThan(0));
+    });
+
+    testWidgets('BulletinPage filters announcements in real time by search query', (
+      WidgetTester tester,
+    ) async {
+      final HotCache cache = HotCache.inMemory();
+      await cache.put('bulletin', 'items', <Map<String, dynamic>>[
+        const BulletinItem(
+          title: '关于2026-2027学年第一学期期末考试安排的通知',
+          url: 'https://example.org/1',
+          source: BulletinSource.jwc,
+          date: '2026-12-10',
+        ).toJson(),
+        const BulletinItem(
+          title: '2027年寒假放假及值班安排通知',
+          url: 'https://example.org/2',
+          source: BulletinSource.www,
+          date: '2026-12-15',
+        ).toJson(),
+      ]);
+      final BulletinController ctrl = BulletinController(cache: cache)
+        ..hydrateSync();
+
+      await tester.pumpWidget(MaterialApp(home: BulletinPage(controller: ctrl)));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('期末考试安排'), findsOneWidget);
+      expect(find.textContaining('寒假放假'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), '寒假');
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('寒假放假'), findsOneWidget);
+      expect(find.textContaining('期末考试安排'), findsNothing);
+      expect(find.text('共找到 1 条相关公告'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('CalendarPage renders 2026-2027-1 official weeks and winter vacation cleanly', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(const MaterialApp(home: CalendarPage()));
+      await tester.pumpAndSettle();
+
+      expect(find.text('2026-2027学年第一学期'), findsOneWidget);
+      expect(find.text('回今天'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 }

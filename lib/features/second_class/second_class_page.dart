@@ -137,12 +137,14 @@ class _SecondClassPageState extends State<SecondClassPage>
   void _openWarningDetail() {
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => _SecondClassWarningDetailPage(
+        builder: (BuildContext detailCtx) => _SecondClassWarningDetailPage(
           controller: widget.controller,
           onEditConfig: _showWarningConfigSheet,
           onTapGap: (FiveEduCategory cat) {
-            Navigator.of(context).pop();
-            _jumpToFindGapCategory(cat);
+            Navigator.of(detailCtx).pop();
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _jumpToFindGapCategory(cat);
+            });
           },
         ),
       ),
@@ -1490,16 +1492,62 @@ class _SecondClassPageState extends State<SecondClassPage>
 
           if (list.isEmpty && !widget.controller.loadingSquare)
             PrismCard(
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 28),
-                  child: Text(
-                    all.isEmpty ? '当前榜单暂无活动，试试切换「最新活动」或搜索关键词' : '当前五育/状态筛选下暂无匹配活动',
-                    textAlign: TextAlign.center,
-                    style: PrismTypography.footnote.copyWith(
-                      color: p.textSecondary,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 22),
+                child: Column(
+                  children: <Widget>[
+                    Text(
+                      all.isEmpty
+                          ? (_channel == SecondClassChannel.eligible
+                                ? '当前暂无符合本账号报名条件的活动'
+                                : '当前榜单暂无活动，试试切换其他榜单或搜索关键词')
+                          : '当前五育/状态筛选下暂无匹配活动',
+                      textAlign: TextAlign.center,
+                      style: PrismTypography.footnote.copyWith(
+                        color: p.textSecondary,
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.center,
+                      children: <Widget>[
+                        if (_squareCatFilter != null)
+                          PrismStatusChip(
+                            label: '查看全部五育',
+                            onTap: () =>
+                                setState(() => _squareCatFilter = null),
+                          ),
+                        if (_channel == SecondClassChannel.eligible)
+                          PrismStatusChip(
+                            label: '查看全部正在报名',
+                            backgroundColor: p.surfaceBlock,
+                            foregroundColor: p.textPrimary,
+                            onTap: () {
+                              setState(() {
+                                _channel = SecondClassChannel.enrolling;
+                                _hideEndedSquare = false;
+                              });
+                              unawaited(_reloadSquare());
+                            },
+                          ),
+                        if (_channel != SecondClassChannel.latest)
+                          PrismStatusChip(
+                            label: '切换最新活动',
+                            backgroundColor: p.surfaceBlock,
+                            foregroundColor: p.textPrimary,
+                            onTap: () {
+                              setState(() {
+                                _channel = SecondClassChannel.latest;
+                                _hideEndedSquare = false;
+                              });
+                              unawaited(_reloadSquare());
+                            },
+                          ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             )

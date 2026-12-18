@@ -215,4 +215,17 @@ class NativeBridge {
       return false;
     }
   }
+
+  /// 调用系统默认浏览器打开外部 HTTP(S) 链接（用于 GitHub Releases 下载与官方校历页面）。
+  Future<bool> openExternalUrl(String url) async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'openExternalUrl',
+            <String, Object?>{'url': url},
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
 }

@@ -625,6 +625,251 @@ class HomeTab extends StatelessWidget {
                         );
                       },
                     ),
+                    // 2.5 首页近期考试安排提醒卡片（有未结束考试时自动出现，遵循 homeMaxExams 设置）
+                    ListenableBuilder(
+                      listenable: timetableController,
+                      builder: (BuildContext context, _) {
+                        final TimetableSnapshot? snap =
+                            timetableController.snapshot;
+                        if (snap == null || snap.exams.isEmpty) {
+                          return const SizedBox.shrink();
+                        }
+                        final DateTime todayStart = DateTime(
+                          now.year,
+                          now.month,
+                          now.day,
+                        );
+                        final List<ExamItem> upcoming = snap.exams
+                            .where((ExamItem e) => !e.isFinishedAt(now))
+                            .toList()
+                          ..sort(
+                            (ExamItem a, ExamItem b) =>
+                                a.date.compareTo(b.date),
+                          );
+                        if (upcoming.isEmpty) return const SizedBox.shrink();
+                        final int maxExams =
+                            timetableController.settings.homeMaxExams;
+                        final List<ExamItem> shown = upcoming
+                            .take(maxExams)
+                            .toList(growable: false);
+
+                        return Padding(
+                          padding: const EdgeInsets.only(
+                            top: PrismSpacing.cardGap,
+                          ),
+                          child: PrismCard(
+                            onTap: () => context.push('/apps/exams'),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Row(
+                                  children: <Widget>[
+                                    Icon(
+                                      Icons.assignment_turned_in_rounded,
+                                      size: 18,
+                                      color: p.danger,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      '考试安排',
+                                      style: PrismTypography.headline.copyWith(
+                                        color: p.textPrimary,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '近期 ${upcoming.length} 场',
+                                      style: PrismTypography.caption1.copyWith(
+                                        color: p.textSecondary,
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    Icon(
+                                      Icons.chevron_right_rounded,
+                                      size: 18,
+                                      color: p.textTertiary,
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: PrismSpacing.sm),
+                                PrismBlock(
+                                  child: Column(
+                                    children: <Widget>[
+                                      for (
+                                        int i = 0;
+                                        i < shown.length;
+                                        i++
+                                      ) ...<Widget>[
+                                        Builder(
+                                          builder: (BuildContext context) {
+                                            final ExamItem ex = shown[i];
+                                            final DateTime exDay = DateTime(
+                                              ex.date.year,
+                                              ex.date.month,
+                                              ex.date.day,
+                                            );
+                                            final int diffDays = exDay
+                                                .difference(todayStart)
+                                                .inDays;
+                                            final String countdown =
+                                                diffDays <= 0
+                                                ? '今天考试'
+                                                : (diffDays == 1
+                                                      ? '明天考试'
+                                                      : '还有 $diffDays 天');
+                                            final bool urgent = diffDays <= 3;
+                                            final String wd =
+                                                _weekdays[(ex.date.weekday - 1)
+                                                    .clamp(0, 6)];
+                                            final String seatLabel =
+                                                ex.seat.isEmpty
+                                                ? ''
+                                                : (ex.seat.contains('座')
+                                                      ? ex.seat
+                                                      : '${ex.seat}号座');
+                                            return Row(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: <Widget>[
+                                                Container(
+                                                  width: 3.5,
+                                                  height: 44,
+                                                  margin: const EdgeInsets.only(
+                                                    top: 2,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: p.danger,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          2,
+                                                        ),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 10),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: <Widget>[
+                                                      Row(
+                                                        children: <Widget>[
+                                                          Expanded(
+                                                            child: Text(
+                                                              ex.courseName,
+                                                              maxLines: 1,
+                                                              overflow:
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                              style: PrismTypography
+                                                                  .subheadline
+                                                                  .copyWith(
+                                                                    color: p
+                                                                        .textPrimary,
+                                                                    fontWeight:
+                                                                        FontWeight
+                                                                            .w700,
+                                                                  ),
+                                                            ),
+                                                          ),
+                                                          const SizedBox(
+                                                            width: 8,
+                                                          ),
+                                                          Text(
+                                                            countdown,
+                                                            style: PrismTypography
+                                                                .caption1
+                                                                .copyWith(
+                                                                  color: urgent
+                                                                      ? p.danger
+                                                                      : p.textSecondary,
+                                                                  fontWeight:
+                                                                      urgent
+                                                                      ? FontWeight
+                                                                            .w700
+                                                                      : FontWeight
+                                                                            .w500,
+                                                                ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                      const SizedBox(height: 2),
+                                                      Text(
+                                                        '${ex.date.month}月${ex.date.day}日 $wd ${ex.timeRange}',
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: PrismTypography
+                                                            .caption1
+                                                            .copyWith(
+                                                              color: p
+                                                                  .textSecondary,
+                                                            ),
+                                                      ),
+                                                      if (ex.room.isNotEmpty ||
+                                                          seatLabel
+                                                              .isNotEmpty) ...<Widget>[
+                                                        const SizedBox(
+                                                          height: 2,
+                                                        ),
+                                                        Row(
+                                                          children: <Widget>[
+                                                            Expanded(
+                                                              child: Text(
+                                                                ex.room.isEmpty
+                                                                    ? '考场待定'
+                                                                    : ex.room,
+                                                                maxLines: 1,
+                                                                overflow:
+                                                                    TextOverflow
+                                                                        .ellipsis,
+                                                                style: PrismTypography
+                                                                    .caption2
+                                                                    .copyWith(
+                                                                      color: p
+                                                                          .textTertiary,
+                                                                    ),
+                                                              ),
+                                                            ),
+                                                            if (seatLabel
+                                                                .isNotEmpty)
+                                                              Text(
+                                                                seatLabel,
+                                                                style: PrismTypography
+                                                                    .caption2
+                                                                    .copyWith(
+                                                                      color: p
+                                                                          .textSecondary,
+                                                                      fontWeight:
+                                                                          FontWeight
+                                                                              .w600,
+                                                                    ),
+                                                              ),
+                                                          ],
+                                                        ),
+                                                      ],
+                                                    ],
+                                                  ),
+                                                ),
+                                              ],
+                                            );
+                                          },
+                                        ),
+                                        if (i < shown.length - 1)
+                                          Divider(
+                                            height: 14,
+                                            color: p.divider,
+                                          ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                     const SizedBox(height: PrismSpacing.cardGap),
 
                     // 3. 校园服务对称 3×3 宫格（去重后无冗余项，视觉克制紧凑）
@@ -716,36 +961,139 @@ class HomeTab extends StatelessWidget {
   }
 
   void _showAnnouncementSheet(BuildContext context) {
+    final DateTime now = DateTime.now();
+    final AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(now);
     showPrismSheet<void>(
       context: context,
-      title: '使用说明与公告',
+      title: '公告与使用说明',
       builder: (BuildContext ctx) {
         final PrismPalette p = PrismPalette.of(ctx);
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+        Widget tipRow(IconData icon, Color tint, String title, String desc) {
+          return Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              PrismBlock(
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(icon, size: 17, color: tint),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     Text(
-                      '欢迎使用 $kAppName',
-                      style: PrismTypography.headline.copyWith(
+                      title,
+                      style: PrismTypography.subheadline.copyWith(
                         color: p.textPrimary,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 2),
                     Text(
-                      '所有校园数据均直连学校官方系统并在本机加密保存，支持校内直连与校外 Enlink WebVPN 自动切换。可在「我的 → 外观与动效」中自由定制 6 款主题种子色、悬浮导航坞与 8 款桌面图标。',
-                      style: PrismTypography.footnote.copyWith(
+                      desc,
+                      style: PrismTypography.caption1.copyWith(
                         color: p.textSecondary,
+                        height: 1.4,
                       ),
                     ),
                   ],
                 ),
+              ),
+            ],
+          );
+        }
+
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              PrismBlock(
+                color: p.accentContainer,
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            '$kAppName · ${sem.title}',
+                            style: PrismTypography.headline.copyWith(
+                              color: p.onAccentContainer,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            '当前 ${sem.statusLabelAt(now)} · 零第三方服务器 · 直连官方系统',
+                            style: PrismTypography.caption1.copyWith(
+                              color: p.onAccentContainer.withValues(alpha: 0.85),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              PrismBlock(
+                child: Column(
+                  children: <Widget>[
+                    tipRow(
+                      Icons.verified_user_outlined,
+                      p.success,
+                      '隐私与校内外自动切换',
+                      '账号凭据与课表成绩均仅加密保存在本机，自动识别校内直连或校外 Enlink WebVPN，一次统一认证全站通用。',
+                    ),
+                    Divider(height: 18, color: p.divider),
+                    tipRow(
+                      Icons.grid_view_rounded,
+                      p.accent,
+                      '网格课表、二课与桌面小组件',
+                      '课表支持左右滑切周与考试叠显；二课支持五育预警、可报名筛选与全名单检索；支持 2×2 / 4×2 / 4×4 / 4×6 四尺寸桌面小组件。',
+                    ),
+                    Divider(height: 18, color: p.divider),
+                    tipRow(
+                      Icons.palette_outlined,
+                      p.info,
+                      '外观与个性定制',
+                      '前往「我的 → 外观、主题色与图标」可切换 6 款主题种子色、浅/深/跟随系统、悬浮导航坞与 8 款原地切换桌面图标。',
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: SizedBox(
+                      height: 42,
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          context.push('/settings/about');
+                        },
+                        icon: const Icon(Icons.system_update_outlined, size: 17),
+                        label: const Text('检查更新'),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: SizedBox(
+                      height: 42,
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          context.push('/settings/diagnostics');
+                        },
+                        icon: const Icon(Icons.bug_report_outlined, size: 17),
+                        label: const Text('诊断与日志'),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

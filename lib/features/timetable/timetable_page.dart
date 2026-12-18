@@ -1424,28 +1424,32 @@ class _TimetablePageState extends State<TimetablePage> {
                                       ),
                                       const SizedBox(height: 4),
                                       Center(
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 7,
-                                            vertical: 1.5,
-                                          ),
-                                          decoration: ShapeDecoration(
-                                            shape: PrismShape.pill(
-                                              side: BorderSide(
-                                                color: Colors.white.withValues(
-                                                  alpha: 0.85,
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 1.5,
+                                            ),
+                                            decoration: ShapeDecoration(
+                                              shape: PrismShape.pill(
+                                                side: BorderSide(
+                                                  color: Colors.white
+                                                      .withValues(alpha: 0.85),
+                                                  width: 0.9,
                                                 ),
-                                                width: 0.9,
                                               ),
                                             ),
-                                          ),
-                                          child: const Text(
-                                            '考试',
-                                            style: TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 8.8,
-                                              fontWeight: FontWeight.w600,
-                                              height: 1.1,
+                                            child: const Text(
+                                              '考试',
+                                              maxLines: 1,
+                                              softWrap: false,
+                                              style: TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 8.8,
+                                                fontWeight: FontWeight.w600,
+                                                height: 1.1,
+                                              ),
                                             ),
                                           ),
                                         ),
@@ -1621,13 +1625,22 @@ class _DetailRow extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Icon(icon, size: 17, color: p.accent),
+        SizedBox(
+          height: 22,
+          child: Center(child: Icon(icon, size: 16, color: p.accent)),
+        ),
         const SizedBox(width: 8),
         SizedBox(
-          width: 64,
-          child: Text(
-            label,
-            style: PrismTypography.caption1.copyWith(color: p.textSecondary),
+          width: 68,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 1.5),
+            child: Text(
+              label,
+              style: PrismTypography.footnote.copyWith(
+                color: p.textSecondary,
+                height: 1.35,
+              ),
+            ),
           ),
         ),
         Expanded(
@@ -1636,6 +1649,7 @@ class _DetailRow extends StatelessWidget {
             style: PrismTypography.body.copyWith(
               color: p.textPrimary,
               fontWeight: FontWeight.w500,
+              height: 1.4,
             ),
           ),
         ),

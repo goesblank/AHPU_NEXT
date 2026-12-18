@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/calendar/ahpu_calendar.dart';
 import '../../core/design/prism.dart';
+import '../../core/native/native_bridge.dart';
 
 enum _CalendarTab { overview, schedule }
 
@@ -34,12 +37,29 @@ class _CalendarPageState extends State<CalendarPage> {
     final AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(now);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('校历与作息')),
+      appBar: AppBar(
+        title: const Text('校历与作息'),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => setState(() => _selectedDate = DateTime.now()),
+            child: const Text('回今天'),
+          ),
+          IconButton(
+            tooltip: '教务处校历原页',
+            onPressed: () => unawaited(
+              NativeBridge.instance.openExternalUrl(
+                AhpuCalendar.officialCalendarListUri.toString(),
+              ),
+            ),
+            icon: const Icon(Icons.open_in_new_rounded, size: 20),
+          ),
+        ],
+      ),
       body: Column(
         children: <Widget>[
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-            child: PrismSegmentedControl<_CalendarTab>(
+            child: PrismMorphingSegmentedControl<_CalendarTab>(
               selected: _tab,
               onChanged: (_CalendarTab v) => setState(() => _tab = v),
               items: const <PrismSegmentItem<_CalendarTab>>[
@@ -140,7 +160,7 @@ class _CalendarPageState extends State<CalendarPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
-                '${_selectedDate.year}年${_selectedDate.month}月${_selectedDate.day}日 · 周${_dayLabels[_selectedDate.weekday - 1]} · ${selectedWeek <= 0 ? '预备周' : '第 $selectedWeek 周'}',
+                '${_selectedDate.year}年${_selectedDate.month}月${_selectedDate.day}日 · 周${_dayLabels[_selectedDate.weekday - 1]} · ${selectedWeek <= 0 ? '预备周' : (selectedWeek > sem.maxWeeks ? '寒假第 ${selectedWeek - sem.maxWeeks} 周' : '第 $selectedWeek 周')}',
                 style: PrismTypography.headline.copyWith(color: p.textPrimary),
               ),
               const SizedBox(height: 6),
@@ -209,9 +229,23 @@ class _CalendarPageState extends State<CalendarPage> {
                 ],
               ),
               const SizedBox(height: 8),
-              for (int w = 0; w <= sem.maxWeeks; w++) ...<Widget>[
+              for (int w = 0; w <= sem.maxWeeks + sem.vacationWeeks; w++) ...<Widget>[
+                if (w == sem.maxWeeks + 1) ...<Widget>[
+                  const SizedBox(height: 6),
+                  Row(
+                    children: <Widget>[
+                      PrismStatusChip(
+                        label: '寒假（4 周 · 1月16日起，2月20日元宵节）',
+                        backgroundColor: p.infoContainer,
+                        foregroundColor: p.onInfoContainer,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                ],
                 _WeekRow(
                   week: w,
+                  isVacation: w > sem.maxWeeks,
                   dates: sem.datesOfWeek(w),
                   sem: sem,
                   today: now,
@@ -220,6 +254,93 @@ class _CalendarPageState extends State<CalendarPage> {
                 ),
                 const SizedBox(height: 4),
               ],
+            ],
+          ),
+        ),
+        const SizedBox(height: PrismSpacing.cardGap),
+        // 教务处官方重要事项时间轴（报到注册 / 节假日 / 期中检查 / 考试实践周 / 寒假）
+        PrismCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                '本学期重要安排',
+                style: PrismTypography.headline.copyWith(color: p.textPrimary),
+              ),
+              const SizedBox(height: 10),
+              for (int i = 0; i < sem.milestones.length; i++) ...<Widget>[
+                if (i > 0) const SizedBox(height: 8),
+                PrismBlock(
+                  onTap: sem.milestones[i].start == null
+                      ? null
+                      : () => setState(
+                          () => _selectedDate = sem.milestones[i].start!,
+                        ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  radius: PrismRadius.sm,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: p.accent,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 7),
+                          Expanded(
+                            child: Text(
+                              sem.milestones[i].title,
+                              style: PrismTypography.subheadline.copyWith(
+                                color: p.textPrimary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          if (sem.milestones[i].start != null)
+                            Icon(
+                              Icons.arrow_outward_rounded,
+                              size: 14,
+                              color: p.textTertiary,
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        sem.milestones[i].detail,
+                        style: PrismTypography.caption1.copyWith(
+                          color: p.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: <Widget>[
+                  Text(
+                    AhpuCalendar.motto,
+                    style: PrismTypography.caption2.copyWith(
+                      color: p.textTertiary,
+                    ),
+                  ),
+                  Text(
+                    AhpuCalendar.spirit,
+                    style: PrismTypography.caption2.copyWith(
+                      color: p.textTertiary,
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
@@ -315,6 +436,7 @@ class _CalendarPageState extends State<CalendarPage> {
 class _WeekRow extends StatelessWidget {
   const _WeekRow({
     required this.week,
+    this.isVacation = false,
     required this.dates,
     required this.sem,
     required this.today,
@@ -323,6 +445,7 @@ class _WeekRow extends StatelessWidget {
   });
 
   final int week;
+  final bool isVacation;
   final List<DateTime> dates;
   final AhpuSemesterCalendar sem;
   final DateTime today;
@@ -335,13 +458,23 @@ class _WeekRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
+    final bool isExamWeek = week == 19 || week == 20;
     return Row(
       children: <Widget>[
         SizedBox(
           width: 44,
           child: Text(
-            week == 0 ? '预备' : '第$week周',
-            style: PrismTypography.caption2.copyWith(color: p.textTertiary),
+            week == 0
+                ? '预备'
+                : (isVacation ? '寒假' : '第$week周'),
+            style: PrismTypography.caption2.copyWith(
+              color: isExamWeek
+                  ? p.warning
+                  : (isVacation ? p.info : p.textTertiary),
+              fontWeight: (isExamWeek || isVacation)
+                  ? FontWeight.w600
+                  : FontWeight.w400,
+            ),
           ),
         ),
         for (final DateTime d in dates)
