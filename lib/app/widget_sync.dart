@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import '../core/calendar/ahpu_calendar.dart';
 import '../core/design/prism.dart';
+import '../features/electricity/electricity_controller.dart';
+import '../features/electricity/electricity_models.dart';
 import '../features/timetable/timetable_controller.dart';
 import '../features/timetable/timetable_models.dart';
 import '../features/timetable/timetable_schedule_engine.dart';
@@ -16,6 +18,7 @@ Map<String, dynamic> buildWidgetSyncPayload({
   required TimetableController timetable,
   required WeatherController weather,
   required PrismThemeConfig themeConfig,
+  ElectricityController? electricity,
   DateTime? now,
 }) {
   final DateTime clock = now ?? DateTime.now();
@@ -137,7 +140,13 @@ Map<String, dynamic> buildWidgetSyncPayload({
       'showRoom': ttCfg.widgetShowRoom,
       'showNodes': ttCfg.widgetShowNodes,
       'showRemaining': ttCfg.widgetShowRemaining,
+      'liveUpdatesEnabled': ttCfg.liveUpdatesEnabled,
+      'liveUpdatesLeadMinutes': ttCfg.liveUpdatesLeadMinutes,
+      'liveUpdatesShowExam': ttCfg.liveUpdatesShowExam,
+      'liveElectricityEnabled': ttCfg.liveElectricityEnabled,
+      'liveElectricityThresholdYuan': ttCfg.liveElectricityThresholdYuan,
     },
+    'electricity': _encodeElectricity(electricity),
     'weather': <String, dynamic>{
       'enabled': weatherActive && weatherSnap != null,
       'tempText': weatherSnap == null
@@ -183,6 +192,7 @@ String encodeWidgetSyncPayload({
   required TimetableController timetable,
   required WeatherController weather,
   required PrismThemeConfig themeConfig,
+  ElectricityController? electricity,
   DateTime? now,
 }) {
   return jsonEncode(
@@ -190,9 +200,36 @@ String encodeWidgetSyncPayload({
       timetable: timetable,
       weather: weather,
       themeConfig: themeConfig,
+      electricity: electricity,
       now: now,
     ),
   );
+}
+
+Map<String, dynamic> _encodeElectricity(ElectricityController? ctrl) {
+  final ElecRecord? latest = ctrl?.latest;
+  final ElecRoom? room = ctrl?.room;
+  if (latest == null) {
+    return const <String, dynamic>{
+      'hasData': false,
+      'balanceYuan': 0.0,
+      'buildingName': '',
+      'roomLabel': '',
+      'recordedAt': '',
+    };
+  }
+  final String building = room?.building.name ?? '';
+  final String roomNo = room?.roomNo ?? '';
+  final String roomLabel = building.isNotEmpty && roomNo.isNotEmpty
+      ? '$building · $roomNo'
+      : (building.isNotEmpty ? building : roomNo);
+  return <String, dynamic>{
+    'hasData': true,
+    'balanceYuan': latest.balanceYuan,
+    'buildingName': building,
+    'roomLabel': roomLabel,
+    'recordedAt': latest.recordedAt.toIso8601String(),
+  };
 }
 
 Map<String, dynamic> _encodeCourseState(ScheduledCourseState st) {

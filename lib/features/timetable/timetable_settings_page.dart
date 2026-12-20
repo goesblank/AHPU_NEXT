@@ -9,9 +9,11 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/design/prism.dart';
 import '../../core/native/native_bridge.dart';
 import 'timetable_controller.dart';
+import 'timetable_live_update_page.dart';
 import 'timetable_models.dart';
 import 'timetable_widget_studio_page.dart';
 
+export 'timetable_live_update_page.dart';
 export 'timetable_widget_studio_page.dart';
 
 /// 课表完整设置主页（外观 / 首页与桌面 / 提醒 / 课表管理）。
@@ -294,6 +296,17 @@ class TimetableSettingsPage extends StatelessWidget {
                       MaterialPageRoute<void>(
                         builder: (_) =>
                             TimetableWidgetSettingsPage(controller: controller),
+                      ),
+                    ),
+                  ),
+                  PrismListTile(
+                    title: '课表实况通知',
+                    subtitle: s.liveUpdatesSummaryLabel,
+                    onTap: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(
+                        builder: (_) => TimetableLiveUpdateSettingsPage(
+                          controller: controller,
+                        ),
                       ),
                     ),
                   ),

@@ -270,22 +270,35 @@ class ProfileTab extends StatelessWidget {
                         listenable: ttCtrl,
                         builder: (BuildContext context, _) {
                           final TimetableSettings s = ttCtrl.settings;
-                          return PrismListTile(
-                            title: '今日已上完与明日预览',
-                            subtitle: s.showTomorrowOnHome
-                                ? '放学后自动预览明日课表、早八与周末无课提示'
-                                : '已关闭，放学后仅显示今日课程已结束',
-                            leadingIcon: Icons.event_repeat_rounded,
-                            minimalIcon: true,
-                            showChevron: false,
-                            trailing: Switch.adaptive(
-                              value: s.showTomorrowOnHome,
-                              onChanged: (bool v) => unawaited(
-                                ttCtrl.updateSettings(
-                                  s.copyWith(showTomorrowOnHome: v),
+                          return Column(
+                            children: <Widget>[
+                              PrismListTile(
+                                title: '今日已上完与明日预览',
+                                subtitle: s.showTomorrowOnHome
+                                    ? '放学后自动预览明日课表、早八与周末无课提示'
+                                    : '已关闭，放学后仅显示今日课程已结束',
+                                leadingIcon: Icons.event_repeat_rounded,
+                                minimalIcon: true,
+                                showChevron: false,
+                                trailing: Switch.adaptive(
+                                  value: s.showTomorrowOnHome,
+                                  onChanged: (bool v) => unawaited(
+                                    ttCtrl.updateSettings(
+                                      s.copyWith(showTomorrowOnHome: v),
+                                    ),
+                                  ),
                                 ),
                               ),
-                            ),
+                              PrismListTile(
+                                title: '课表实况通知',
+                                subtitle: s.liveUpdatesSummaryLabel,
+                                leadingIcon:
+                                    Icons.notifications_active_outlined,
+                                minimalIcon: true,
+                                onTap: () =>
+                                    context.push('/settings/live-updates'),
+                              ),
+                            ],
                           );
                         },
                       ),

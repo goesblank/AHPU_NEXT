@@ -22,6 +22,7 @@ import '../features/services/campus_webview_page.dart';
 import '../features/timetable/timetable_controller.dart';
 import '../features/timetable/timetable_models.dart';
 import '../features/timetable/timetable_page.dart';
+import '../features/timetable/timetable_settings_page.dart';
 import '../features/weather/weather_controller.dart';
 import 'pages/appearance_page.dart';
 import 'pages/diagnostics_page.dart';
@@ -130,6 +131,21 @@ GoRouter buildAppRouter({
         path: '/settings/about',
         builder: (BuildContext context, GoRouterState state) =>
             const AboutPage(),
+      ),
+      GoRoute(
+        path: '/settings/live-updates',
+        builder: (BuildContext context, GoRouterState state) =>
+            ListenableBuilder(
+              listenable: electricityController,
+              builder: (BuildContext context, _) =>
+                  TimetableLiveUpdateSettingsPage(
+                    controller: timetableController,
+                    electricityBalanceYuan:
+                        electricityController.latest?.balanceYuan,
+                    electricityBuildingName:
+                        electricityController.room?.building.name,
+                  ),
+            ),
       ),
       // Phase 4 完整原生页面
       GoRoute(

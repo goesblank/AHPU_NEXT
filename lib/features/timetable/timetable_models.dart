@@ -420,6 +420,11 @@ class TimetableSettings {
     this.classReminderLeadMinutes = 15,
     this.nextDayReminderEnabled = false,
     this.nextDayReminderMinute = 22 * 60,
+    this.liveUpdatesEnabled = false,
+    this.liveUpdatesLeadMinutes = 20,
+    this.liveUpdatesShowExam = true,
+    this.liveElectricityEnabled = true,
+    this.liveElectricityThresholdYuan = 20.0,
   });
 
   static const String layoutFocusTimeline = 'focusTimeline';
@@ -437,6 +442,13 @@ class TimetableSettings {
   static const String themeDark = 'dark';
 
   static const List<int> leadMinuteOptions = <int>[5, 10, 15, 20, 30];
+  static const List<int> liveLeadMinuteOptions = <int>[10, 15, 20, 30];
+  static const List<double> liveElectricityThresholdOptions = <double>[
+    10,
+    20,
+    30,
+    50,
+  ];
   static const List<int> nextDayMinuteOptions = <int>[
     20 * 60,
     20 * 60 + 30,
@@ -480,6 +492,33 @@ class TimetableSettings {
   final int classReminderLeadMinutes;
   final bool nextDayReminderEnabled;
   final int nextDayReminderMinute;
+
+  // 课表实况通知（课前/课中/考前/考试中 + 宿舍低电费）
+  final bool liveUpdatesEnabled;
+  final int liveUpdatesLeadMinutes;
+  final bool liveUpdatesShowExam;
+  final bool liveElectricityEnabled;
+  final double liveElectricityThresholdYuan;
+
+  String get liveElectricityThresholdLabel {
+    final double rounded = liveElectricityThresholdYuan.roundToDouble();
+    if ((liveElectricityThresholdYuan - rounded).abs() < 0.01) {
+      return '${rounded.toInt()}';
+    }
+    return liveElectricityThresholdYuan.toStringAsFixed(1);
+  }
+
+  String get liveUpdatesSummaryLabel {
+    if (!liveUpdatesEnabled) {
+      return '未开启 · 课前/课中、考试与低电费实况提醒';
+    }
+    final List<String> parts = <String>['已开启', '课前 $liveUpdatesLeadMinutes 分钟'];
+    if (liveUpdatesShowExam) parts.add('考试联动');
+    if (liveElectricityEnabled) {
+      parts.add('电费 <$liveElectricityThresholdLabel 元');
+    }
+    return parts.join(' · ');
+  }
 
   String get widgetLayoutLabel => switch (widgetLayoutMode) {
     layoutDualColumn => '今明双栏',
@@ -573,6 +612,11 @@ class TimetableSettings {
     int? classReminderLeadMinutes,
     bool? nextDayReminderEnabled,
     int? nextDayReminderMinute,
+    bool? liveUpdatesEnabled,
+    int? liveUpdatesLeadMinutes,
+    bool? liveUpdatesShowExam,
+    bool? liveElectricityEnabled,
+    double? liveElectricityThresholdYuan,
   }) {
     final String resolvedLayout = widgetLayoutMode != null
         ? _normalizeLayoutMode(widgetLayoutMode)
@@ -618,6 +662,15 @@ class TimetableSettings {
           nextDayReminderEnabled ?? this.nextDayReminderEnabled,
       nextDayReminderMinute:
           nextDayReminderMinute ?? this.nextDayReminderMinute,
+      liveUpdatesEnabled: liveUpdatesEnabled ?? this.liveUpdatesEnabled,
+      liveUpdatesLeadMinutes:
+          (liveUpdatesLeadMinutes ?? this.liveUpdatesLeadMinutes).clamp(5, 60),
+      liveUpdatesShowExam: liveUpdatesShowExam ?? this.liveUpdatesShowExam,
+      liveElectricityEnabled:
+          liveElectricityEnabled ?? this.liveElectricityEnabled,
+      liveElectricityThresholdYuan:
+          (liveElectricityThresholdYuan ?? this.liveElectricityThresholdYuan)
+              .clamp(1.0, 500.0),
     );
   }
 
@@ -648,6 +701,11 @@ class TimetableSettings {
     'classReminderLeadMinutes': classReminderLeadMinutes,
     'nextDayReminderEnabled': nextDayReminderEnabled,
     'nextDayReminderMinute': nextDayReminderMinute,
+    'liveUpdatesEnabled': liveUpdatesEnabled,
+    'liveUpdatesLeadMinutes': liveUpdatesLeadMinutes,
+    'liveUpdatesShowExam': liveUpdatesShowExam,
+    'liveElectricityEnabled': liveElectricityEnabled,
+    'liveElectricityThresholdYuan': liveElectricityThresholdYuan,
   };
 
   factory TimetableSettings.fromJson(Map<String, dynamic> json) {
@@ -688,6 +746,17 @@ class TimetableSettings {
           json['nextDayReminderEnabled'] as bool? ?? false,
       nextDayReminderMinute:
           (json['nextDayReminderMinute'] as num?)?.toInt() ?? 22 * 60,
+      liveUpdatesEnabled: json['liveUpdatesEnabled'] as bool? ?? false,
+      liveUpdatesLeadMinutes:
+          ((json['liveUpdatesLeadMinutes'] as num?)?.toInt() ?? 20).clamp(
+            5,
+            60,
+          ),
+      liveUpdatesShowExam: json['liveUpdatesShowExam'] as bool? ?? true,
+      liveElectricityEnabled: json['liveElectricityEnabled'] as bool? ?? true,
+      liveElectricityThresholdYuan:
+          ((json['liveElectricityThresholdYuan'] as num?)?.toDouble() ?? 20.0)
+              .clamp(1.0, 500.0),
     );
   }
 }

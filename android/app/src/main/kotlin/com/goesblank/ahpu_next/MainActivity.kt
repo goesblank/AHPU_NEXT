@@ -10,6 +10,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import android.webkit.CookieManager
 import androidx.core.app.ActivityCompat
@@ -47,6 +48,11 @@ class MainActivity : FlutterActivity() {
         private const val NAMESPACE = "com.goesblank.ahpu_next"
         private const val MAX_NATIVE_HTTP_BYTES = 2 * 1024 * 1024
         private val WIDGET_SYNC_REV_KEY = longPreferencesKey("ahpu_widget_sync_rev")
+        private val ALLOWED_ROUTES = setOf(
+            LiveActivityController.ROUTE_TIMETABLE,
+            LiveActivityController.ROUTE_EXAMS,
+            LiveActivityController.ROUTE_ELECTRICITY,
+        )
 
         private val ICON_ALIASES = linkedMapOf(
             "default" to "$NAMESPACE.DefaultIcon",
@@ -60,10 +66,40 @@ class MainActivity : FlutterActivity() {
         )
     }
 
+    private var nativeChannel: MethodChannel? = null
+    private var pendingTargetRoute: String? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        captureRouteFromIntent(intent, dispatchIfReady = false)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureRouteFromIntent(intent, dispatchIfReady = true)
+    }
+
+    private fun captureRouteFromIntent(intent: Intent?, dispatchIfReady: Boolean) {
+        val raw = intent?.getStringExtra(LiveActivityController.EXTRA_TARGET_ROUTE)?.trim().orEmpty()
+        if (raw !in ALLOWED_ROUTES) return
+        intent?.removeExtra(LiveActivityController.EXTRA_TARGET_ROUTE)
+        val ch = nativeChannel
+        if (dispatchIfReady && ch != null) {
+            pendingTargetRoute = null
+            runOnUiThread {
+                runCatching { ch.invokeMethod("onNavigateRoute", raw) }
+            }
+        } else {
+            pendingTargetRoute = raw
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
-            .setMethodCallHandler { call, result ->
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
+        nativeChannel = channel
+        channel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getAppIcon" -> result.success(resolveActiveIconKey())
                     "setAppIcon" -> {
@@ -89,6 +125,7 @@ class MainActivity : FlutterActivity() {
                             WidgetStore.save(applicationContext, payloadJson)
                             val parsed = WidgetStore.load(applicationContext)
                             WidgetRefreshScheduler.scheduleNextRefresh(applicationContext, parsed)
+                            LiveActivityController.sync(applicationContext, parsed)
                             CoroutineScope(Dispatchers.IO).launch {
                                 forceRefreshWidget(TimetableWidget2x2())
                                 forceRefreshWidget(TimetableWidget4x2())
@@ -290,6 +327,39 @@ class MainActivity : FlutterActivity() {
                             apkPath = apkPath,
                         )
                         result.success(true)
+                    }
+                    "getLiveUpdateCapability" -> {
+                        result.success(LiveActivityController.getCapability(applicationContext))
+                    }
+                    "openLiveUpdateSettings" -> {
+                        val opened = runCatching {
+                            startActivity(LiveActivityController.buildPromotionSettingsIntent(this))
+                            true
+                        }.getOrElse {
+                            runCatching {
+                                val fallback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                        putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                                    }
+                                } else {
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                        data = Uri.parse("package:$packageName")
+                                    }
+                                }
+                                startActivity(fallback)
+                                true
+                            }.getOrDefault(false)
+                        }
+                        result.success(opened)
+                    }
+                    "previewLiveUpdate" -> {
+                        val scenario = call.argument<String>("scenario") ?: "class_ongoing"
+                        result.success(LiveActivityController.showPreview(applicationContext, scenario))
+                    }
+                    "consumePendingRoute" -> {
+                        val route = pendingTargetRoute
+                        pendingTargetRoute = null
+                        result.success(route)
                     }
                     else -> result.notImplemented()
                 }

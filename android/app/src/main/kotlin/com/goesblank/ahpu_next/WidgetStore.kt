@@ -49,6 +49,14 @@ data class WidgetWeather(
     val isSevere: Boolean,
 )
 
+data class WidgetElectricity(
+    val hasData: Boolean = false,
+    val balanceYuan: Double = 0.0,
+    val buildingName: String = "",
+    val roomLabel: String = "",
+    val recordedAt: String = "",
+)
+
 data class WidgetPrefs(
     val layoutMode: String = LAYOUT_FOCUS_TIMELINE,
     val dualColumn: Boolean = false,
@@ -63,6 +71,11 @@ data class WidgetPrefs(
     val showRoom: Boolean = true,
     val showNodes: Boolean = true,
     val showRemaining: Boolean = true,
+    val liveUpdatesEnabled: Boolean = false,
+    val liveUpdatesLeadMinutes: Int = 20,
+    val liveUpdatesShowExam: Boolean = true,
+    val liveElectricityEnabled: Boolean = true,
+    val liveElectricityThresholdYuan: Double = 20.0,
 ) {
     val effectiveLayoutMode: String
         get() = when (layoutMode) {
@@ -106,6 +119,7 @@ data class WidgetPayload(
     val paletteArgbs: List<Long>,
     val prefs: WidgetPrefs,
     val weather: WidgetWeather,
+    val electricity: WidgetElectricity = WidgetElectricity(),
     val todayExams: List<WidgetExam>,
     val tomorrowExams: List<WidgetExam>,
     val upcomingExams: List<WidgetExam>,
@@ -197,6 +211,21 @@ object WidgetStore {
             showRoom = prefsObj?.optBoolean("showRoom", true) ?: true,
             showNodes = prefsObj?.optBoolean("showNodes", true) ?: true,
             showRemaining = prefsObj?.optBoolean("showRemaining", true) ?: true,
+            liveUpdatesEnabled = prefsObj?.optBoolean("liveUpdatesEnabled", false) ?: false,
+            liveUpdatesLeadMinutes = (prefsObj?.optInt("liveUpdatesLeadMinutes", 20) ?: 20).coerceIn(5, 60),
+            liveUpdatesShowExam = prefsObj?.optBoolean("liveUpdatesShowExam", true) ?: true,
+            liveElectricityEnabled = prefsObj?.optBoolean("liveElectricityEnabled", true) ?: true,
+            liveElectricityThresholdYuan = (prefsObj?.optDouble("liveElectricityThresholdYuan", 20.0) ?: 20.0)
+                .coerceIn(1.0, 500.0),
+        )
+
+        val elecObj = root.optJSONObject("electricity")
+        val electricity = WidgetElectricity(
+            hasData = elecObj?.optBoolean("hasData", false) ?: false,
+            balanceYuan = elecObj?.optDouble("balanceYuan", 0.0) ?: 0.0,
+            buildingName = elecObj?.optString("buildingName", "").orEmpty(),
+            roomLabel = elecObj?.optString("roomLabel", "").orEmpty(),
+            recordedAt = elecObj?.optString("recordedAt", "").orEmpty(),
         )
 
         val todayList = parseCourses(root.optJSONArray("today"))
@@ -227,6 +256,7 @@ object WidgetStore {
             paletteArgbs = paletteArgbs,
             prefs = prefs,
             weather = weather,
+            electricity = electricity,
             todayExams = parseExams(root.optJSONArray("todayExams")),
             tomorrowExams = parseExams(root.optJSONArray("tomorrowExams")),
             upcomingExams = parseExams(root.optJSONArray("upcomingExams")),

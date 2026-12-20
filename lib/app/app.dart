@@ -101,6 +101,7 @@ class _AhpuNextAppState extends State<AhpuNextApp>
     _electricityController =
         widget.electricityController ?? ElectricityController.instance;
     _electricityController.hydrateSync();
+    _electricityController.addListener(_scheduleWidgetSync);
     _timetableController =
         widget.timetableController ?? TimetableController.instance;
     _timetableController.hydrateSync();
@@ -136,15 +137,36 @@ class _AhpuNextAppState extends State<AhpuNextApp>
       enableAutoUpdateCheck: widget.autoRefreshWeather,
     );
 
+    NativeBridge.instance.setRouteHandler(_handleNativeRoute);
+
     if (widget.autoRefreshWeather) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         unawaited(_weatherController.refresh());
         _scheduleWidgetSync();
+        unawaited(_consumeInitialNativeRoute());
         if (_authEngine.credential.value != null) {
           _triggerStaggeredInitialSync(forceAcademic: false);
         }
       });
     }
+  }
+
+  Future<void> _consumeInitialNativeRoute() async {
+    final String? route = await NativeBridge.instance.consumePendingRoute();
+    if (route != null && mounted) {
+      _handleNativeRoute(route);
+    }
+  }
+
+  void _handleNativeRoute(String route) {
+    const Set<String> allowed = <String>{
+      '/apps/timetable',
+      '/apps/exams',
+      '/apps/electricity',
+    };
+    if (!mounted || !allowed.contains(route)) return;
+    _router.go('/');
+    unawaited(_router.push(route));
   }
 
   void _onCredentialChanged() {
@@ -205,6 +227,7 @@ class _AhpuNextAppState extends State<AhpuNextApp>
         timetable: _timetableController,
         weather: _weatherController,
         themeConfig: _themeController.config,
+        electricity: _electricityController,
       );
       unawaited(NativeBridge.instance.syncWidgets(payload));
     });
@@ -229,7 +252,9 @@ class _AhpuNextAppState extends State<AhpuNextApp>
     WidgetsBinding.instance.removeObserver(this);
     _widgetSyncTimer?.cancel();
     _initialSyncGen++;
+    NativeBridge.instance.setRouteHandler(null);
     _authEngine.credential.removeListener(_onCredentialChanged);
+    _electricityController.removeListener(_scheduleWidgetSync);
     _timetableController.removeListener(_scheduleWidgetSync);
     _weatherController.removeListener(_scheduleWidgetSync);
     _themeController.removeListener(_scheduleWidgetSync);

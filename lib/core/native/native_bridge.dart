@@ -82,6 +82,21 @@ class NativeDownloadResult {
   final String? error;
 }
 
+/// Android 16 实况通知（Live Updates）系统能力快照。
+class LiveUpdateCapability {
+  const LiveUpdateCapability({
+    this.sdkInt = 0,
+    this.supportsPromoted = false,
+    this.canPostPromoted = false,
+    this.notificationsEnabled = true,
+  });
+
+  final int sdkInt;
+  final bool supportsPromoted;
+  final bool canPostPromoted;
+  final bool notificationsEnabled;
+}
+
 /// 精简 Android 原生通道桥接。
 ///
 /// 所有方法均优雅兼容无平台通道的测试/桌面环境。
@@ -93,6 +108,83 @@ class NativeBridge {
     'com.goesblank.ahpu_next/native',
   );
   static final ScopedLogger _log = AppLog.logger('core.native.bridge');
+
+  void Function(String route)? _routeHandler;
+
+  /// 注册由 Android 通知点击触发的路由跳转回调（用于热启动直达课表/考试/电费详情）。
+  void setRouteHandler(void Function(String route)? handler) {
+    _routeHandler = handler;
+    _channel.setMethodCallHandler((MethodCall call) async {
+      if (call.method == 'onNavigateRoute') {
+        final String route = '${call.arguments ?? ''}'.trim();
+        if (route.isNotEmpty) {
+          _routeHandler?.call(route);
+        }
+      }
+      return null;
+    });
+  }
+
+  /// 消费冷启动时由原生通知 Intent 携带的目标路由（消费后自动清空）。
+  Future<String?> consumePendingRoute() async {
+    try {
+      final String? route = await _channel.invokeMethod<String>(
+        'consumePendingRoute',
+      );
+      if (route == null || route.trim().isEmpty) return null;
+      return route.trim();
+    } on MissingPluginException {
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 查询当前设备是否支持 Android 16 原生实况通知胶囊及授权状态。
+  Future<LiveUpdateCapability> getLiveUpdateCapability() async {
+    try {
+      final Map<Object?, Object?>? raw = await _channel
+          .invokeMapMethod<Object?, Object?>('getLiveUpdateCapability');
+      if (raw == null) return const LiveUpdateCapability();
+      return LiveUpdateCapability(
+        sdkInt: (raw['sdkInt'] is num) ? (raw['sdkInt'] as num).toInt() : 0,
+        supportsPromoted: raw['supportsPromoted'] == true,
+        canPostPromoted: raw['canPostPromoted'] == true,
+        notificationsEnabled: raw['notificationsEnabled'] != false,
+      );
+    } on MissingPluginException {
+      return const LiveUpdateCapability();
+    } catch (_) {
+      return const LiveUpdateCapability();
+    }
+  }
+
+  /// 跳转系统实况通知权限页（Android 16+ 优先实况权限页，低版本回退应用通知设置）。
+  Future<bool> openLiveUpdateSettings() async {
+    try {
+      return await _channel.invokeMethod<bool>('openLiveUpdateSettings') ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 发送 30 秒真机实况通知预览（支持 `class_ongoing` / `class_upcoming` / `exam_upcoming` / `exam_ongoing` / `low_electricity`）。
+  Future<bool> previewLiveUpdate({String scenario = 'class_ongoing'}) async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'previewLiveUpdate',
+            <String, Object?>{'scenario': scenario},
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
 
   /// 获取当前已启用的桌面应用图标标识。
   Future<AppIconPreset> getAppIcon() async {

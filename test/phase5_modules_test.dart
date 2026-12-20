@@ -28,6 +28,7 @@ import 'package:ahpu_next/features/calendar/calendar_page.dart';
 import 'package:ahpu_next/features/campus_map/campus_map_data.dart';
 import 'package:ahpu_next/features/campus_map/campus_map_page.dart';
 import 'package:ahpu_next/features/electricity/electricity_controller.dart';
+import 'package:ahpu_next/features/electricity/electricity_models.dart';
 import 'package:ahpu_next/features/library/library_controller.dart';
 import 'package:ahpu_next/features/pe_test/pe_test_page.dart';
 import 'package:ahpu_next/features/second_class/second_class_controller.dart';
@@ -2115,6 +2116,167 @@ void main() {
 
       expect(find.text('优秀'), findsOneWidget);
       expect(find.text('等级制'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('v0.1.8 课表实况通知与低电费联动', () {
+    test('TimetableSettings persists live update and custom electricity threshold fields with clamping', () {
+      const TimetableSettings defaults = TimetableSettings();
+      expect(defaults.liveUpdatesEnabled, isFalse);
+      expect(defaults.liveUpdatesLeadMinutes, 20);
+      expect(defaults.liveUpdatesShowExam, isTrue);
+      expect(defaults.liveElectricityEnabled, isTrue);
+      expect(defaults.liveElectricityThresholdYuan, 20.0);
+      expect(defaults.liveUpdatesSummaryLabel, contains('未开启'));
+
+      final TimetableSettings updated = defaults.copyWith(
+        liveUpdatesEnabled: true,
+        liveUpdatesLeadMinutes: 15,
+        liveUpdatesShowExam: true,
+        liveElectricityEnabled: true,
+        liveElectricityThresholdYuan: 25.5,
+      );
+      final TimetableSettings restored = TimetableSettings.fromJson(
+        updated.toJson(),
+      );
+      expect(restored.liveUpdatesEnabled, isTrue);
+      expect(restored.liveUpdatesLeadMinutes, 15);
+      expect(restored.liveElectricityEnabled, isTrue);
+      expect(restored.liveElectricityThresholdYuan, 25.5);
+      expect(restored.liveElectricityThresholdLabel, '25.5');
+      expect(restored.liveUpdatesSummaryLabel, contains('电费 <25.5 元'));
+
+      final TimetableSettings clamped = defaults.copyWith(
+        liveUpdatesLeadMinutes: 999,
+        liveElectricityThresholdYuan: 9999,
+      );
+      expect(clamped.liveUpdatesLeadMinutes, 60);
+      expect(clamped.liveElectricityThresholdYuan, 500.0);
+    });
+
+    test('buildWidgetSyncPayload forwards live update prefs and electricity balance snapshot', () async {
+      final HotCache cache = HotCache.inMemory();
+      final TimetableController tt = TimetableController(
+        auth: AhpuAuthEngine(vault: SecureVault.inMemory()),
+        cache: cache,
+      );
+      await tt.updateSettings(
+        tt.settings.copyWith(
+          liveUpdatesEnabled: true,
+          liveUpdatesLeadMinutes: 10,
+          liveElectricityEnabled: true,
+          liveElectricityThresholdYuan: 30.0,
+        ),
+      );
+      const ElecRoom room = ElecRoom(
+        campus: AhpuDormCatalog.defaultCampus,
+        building: ElecOption(name: '梦溪7-1栋', value: '65'),
+        roomNo: '302',
+      );
+      await cache.put('electricity', 'room', room.toJson());
+      await cache.put('electricity', 'history', <Map<String, dynamic>>[
+        ElecRecord(
+          balanceYuan: 11.21,
+          recordedAt: DateTime(2026, 12, 20, 14, 0),
+        ).toJson(),
+      ]);
+      final ElectricityController elec = ElectricityController(cache: cache)
+        ..hydrateSync();
+      final WeatherController weather = WeatherController(cache: cache);
+
+      final Map<String, dynamic> payload = buildWidgetSyncPayload(
+        timetable: tt,
+        weather: weather,
+        themeConfig: const PrismThemeConfig(),
+        electricity: elec,
+        now: DateTime(2026, 12, 20, 15, 0),
+      );
+      final Map<String, dynamic> prefs =
+          payload['prefs'] as Map<String, dynamic>;
+      expect(prefs['liveUpdatesEnabled'], isTrue);
+      expect(prefs['liveUpdatesLeadMinutes'], 10);
+      expect(prefs['liveUpdatesShowExam'], isTrue);
+      expect(prefs['liveElectricityEnabled'], isTrue);
+      expect(prefs['liveElectricityThresholdYuan'], 30.0);
+
+      final Map<String, dynamic> elecMap =
+          payload['electricity'] as Map<String, dynamic>;
+      expect(elecMap['hasData'], isTrue);
+      expect(elecMap['balanceYuan'], 11.21);
+      expect(elecMap['buildingName'], '梦溪7-1栋');
+    });
+
+    test('NativeBridge live update methods degrade gracefully without platform channel', () async {
+      final LiveUpdateCapability cap =
+          await NativeBridge.instance.getLiveUpdateCapability();
+      expect(cap.supportsPromoted, isFalse);
+      expect(cap.canPostPromoted, isFalse);
+      expect(await NativeBridge.instance.consumePendingRoute(), isNull);
+      expect(
+        await NativeBridge.instance.previewLiveUpdate(
+          scenario: 'low_electricity',
+        ),
+        isFalse,
+      );
+    });
+
+    testWidgets('TimetableLiveUpdateSettingsPage switches 5 preview scenarios and saves custom threshold at 320dp', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final TimetableController tt = TimetableController(
+        auth: AhpuAuthEngine(vault: SecureVault.inMemory()),
+        cache: HotCache.inMemory(),
+      );
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 720),
+            textScaler: TextScaler.linear(1.2),
+          ),
+          child: MaterialApp(
+            theme: PrismTheme.build(brightness: Brightness.light),
+            home: TimetableLiveUpdateSettingsPage(
+              controller: tt,
+              electricityBalanceYuan: 11.21,
+              electricityBuildingName: '梦溪7-1栋',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('课表实况通知'), findsOneWidget);
+      expect(find.text('剩24分'), findsOneWidget);
+      expect(find.text('发送 30 秒实况预览'), findsOneWidget);
+
+      await tester.tap(find.text('低电费'));
+      await tester.pumpAndSettle();
+      expect(find.text('电11元'), findsOneWidget);
+      expect(find.text('电费偏低 · 剩 11.21 元'), findsOneWidget);
+
+      // 滚动到自定义低电费阈值芯片并保存自定义值 25.5
+      await tester.scrollUntilVisible(
+        find.text('自定义'),
+        220,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('自定义'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), '25.5');
+      await tester.tap(find.text('保存阈值'));
+      await tester.pumpAndSettle();
+
+      expect(tt.settings.liveElectricityThresholdYuan, 25.5);
+      expect(find.text('自定义 (25.5 元)'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
