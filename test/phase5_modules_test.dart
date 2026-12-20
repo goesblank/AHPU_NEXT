@@ -2413,9 +2413,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Tab 1: 学分总览
+      // Tab 1: 学分总览（含滚动校验底部学时明细分组卡无溢出）
       expect(find.text('第二课堂'), findsOneWidget);
       expect(find.text('五育分项'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('学时明细（2）'),
+        260,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
       expect(find.text('学时明细（2）'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
