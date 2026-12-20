@@ -5,7 +5,7 @@ library;
 const String kAppName = 'AHPU Next';
 
 /// 应用内置版本号（与 pubspec.yaml 保持同步，作为离线/测试兜底版本）。
-const String kAppVersion = '0.1.7';
+const String kAppVersion = '0.1.8';
 
 /// 应用开发者署名。
 const String kAppAuthor = 'GoesBlank';
