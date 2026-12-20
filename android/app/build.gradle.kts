@@ -8,7 +8,7 @@ plugins {
 
 android {
     namespace = "com.goesblank.ahpu_next"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = maxOf(flutter.compileSdkVersion, 36)
     ndkVersion = flutter.ndkVersion
 
     buildFeatures {
@@ -97,6 +97,7 @@ flutter {
 }
 
 dependencies {
+    implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.webkit:webkit:1.15.0")
     implementation("androidx.glance:glance-appwidget:1.2.0")
     implementation("androidx.glance:glance-material3:1.2.0")

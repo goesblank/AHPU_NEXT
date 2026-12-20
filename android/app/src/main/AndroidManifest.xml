@@ -4,6 +4,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
@@ -229,6 +230,19 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="com.goesblank.ahpu_next.ACTION_WIDGET_REFRESH" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".LiveActivityReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.goesblank.ahpu_next.ACTION_LIVE_ACTIVITY_REFRESH" />
+                <action android:name="com.goesblank.ahpu_next.ACTION_LIVE_ACTIVITY_DISMISS" />
+                <action android:name="com.goesblank.ahpu_next.ACTION_LIVE_ACTIVITY_PREVIEW_END" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.DATE_CHANGED" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
