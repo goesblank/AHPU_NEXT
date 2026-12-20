@@ -9,6 +9,7 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/goesblank/AHPU_NEXT?label=Release&color=0082EF)](https://github.com/goesblank/AHPU_NEXT/releases/latest)
 [![CI](https://github.com/goesblank/AHPU_NEXT/actions/workflows/ci.yml/badge.svg)](https://github.com/goesblank/AHPU_NEXT/actions/workflows/ci.yml)
+[![Discussions](https://img.shields.io/github/discussions/goesblank/AHPU_NEXT?label=Discussions&color=7C3AED)](https://github.com/goesblank/AHPU_NEXT/discussions)
 [![Platform](https://img.shields.io/badge/Platform-Android%20(arm64)-10B981)](https://github.com/goesblank/AHPU_NEXT/releases)
 [![Flutter](https://img.shields.io/badge/Flutter-3.47.4-02569B)](https://flutter.dev)
 
@@ -94,10 +95,11 @@
 
 ---
 
-## 开发与参与贡献
+## 开发、文档与社区共建
 
-欢迎提交 Issue、参与 [Discussions](https://github.com/goesblank/AHPU_NEXT/discussions) 或发起 Pull Request，详细构建步骤与净室规范请参阅 [CONTRIBUTING.md](CONTRIBUTING.md)。
+欢迎提交 Issue、参与 [Discussions](https://github.com/goesblank/AHPU_NEXT/discussions) 或发起 Pull Request。不写代码同样可以通过真机适配测试、提供脱敏教务异常样本、完善文档与提出交互建议参与共建！
 
+- **常用文档**：[常见问题手册（FAQ）](docs/FAQ.md) · [开发者 5 分钟架构导览](docs/ARCHITECTURE.md) · [贡献指南](CONTRIBUTING.md) · [社区行为准则](CODE_OF_CONDUCT.md)
 - **环境要求**：Dart SDK `^3.13.3` · Flutter `3.47.4` · Android JDK `21`
 - **本地验证**：
   ```bash
@@ -108,6 +110,14 @@
   ```
 - **包名隔离**：本地 Debug 包默认附加 `.debug` 后缀（`com.goesblank.ahpu_next.debug`），可与正式版同机并存互不干扰。
 - **完整更新日志**：查阅 [CHANGELOG.md](CHANGELOG.md) 或 [GitHub Releases](https://github.com/goesblank/AHPU_NEXT/releases)。
+
+### 贡献者与致谢
+
+感谢所有提交代码、反馈问题与协助真机验证的同学与开发者：
+
+<a href="https://github.com/goesblank/AHPU_NEXT/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=goesblank/AHPU_NEXT" alt="AHPU Next Contributors" />
+</a>
 
 ---
 
