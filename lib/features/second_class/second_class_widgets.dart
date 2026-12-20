@@ -826,7 +826,7 @@ class SecondClassNoticeStrip extends StatelessWidget {
       child: Column(
         children: <Widget>[
           InkWell(
-            borderRadius: BorderRadius.circular(PrismRadius.lg),
+            borderRadius: BorderRadius.circular(PrismRadius.card),
             onTap: onToggle,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),

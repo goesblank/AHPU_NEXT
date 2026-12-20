@@ -187,7 +187,7 @@ class WeatherController extends ChangeNotifier {
           _openMeteoEndpoint,
           queryParameters: <String, Object?>{
             ...baseQuery,
-            if (model != null) 'models': model,
+            'models': ?model,
           },
           options: Options(
             sendTimeout: const Duration(seconds: 6),

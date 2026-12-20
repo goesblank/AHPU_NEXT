@@ -412,7 +412,7 @@ class CampusWeatherSnapshot {
     final String? nmcWindDirect = _nmcText(realWind['direct']);
     final String? nmcWindPower = _nmcText(realWind['power']);
     final String? nmcPublish = _nmcText(real['publish_time']);
-    final String? observedAtText = _extractHhMm(nmcPublish) ?? _hhmm(fetchedAt);
+    final String observedAtText = _extractHhMm(nmcPublish) ?? _hhmm(fetchedAt);
 
     final double? aqiRaw = _nmcDouble(air['aqi']);
     final int? aqi = (aqiRaw != null && aqiRaw > 0 && aqiRaw < 999)
