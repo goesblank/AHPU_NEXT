@@ -650,9 +650,14 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                             );
                         final int maxHomeItems =
                             timetableController.settings.homeMaxItems;
-                        final CampusWeatherSnapshot? weatherSnap =
+                        final CampusWeatherSnapshot? rawWeatherSnap =
                             weatherController.enabled
                             ? weatherController.current
+                            : null;
+                        final CampusWeatherSnapshot? weatherSnap =
+                            (rawWeatherSnap != null &&
+                                !rawWeatherSnap.isStaleAt(now))
+                            ? rawWeatherSnap
                             : null;
                         final ({DateTime start, DateTime end})? nextWin =
                             plan.nextWeatherWindow;

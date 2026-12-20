@@ -19,7 +19,10 @@ class WeatherController extends ChangeNotifier {
   static final WeatherController instance = WeatherController();
   static final ScopedLogger _log = AppLog.logger('features.weather');
 
-  static const String _endpoint = 'https://api.open-meteo.com/v1/forecast';
+  static const String _nmcEndpoint = 'https://www.nmc.cn/rest/weather';
+  static const String _nmcWuhuStationId = 'YCdBx';
+  static const String _openMeteoEndpoint =
+      'https://api.open-meteo.com/v1/forecast';
   static const Duration _freshTtl = Duration(minutes: 15);
 
   final HttpPool _pool;
@@ -96,28 +99,20 @@ class WeatherController extends ChangeNotifier {
 
     final CampusZone target = _campus;
     try {
-      final Response<dynamic> res = await _pool.publicDio.get<dynamic>(
-        _endpoint,
-        queryParameters: <String, Object?>{
-          'latitude': target.latitude,
-          'longitude': target.longitude,
-          'current':
-              'temperature_2m,apparent_temperature,weather_code,wind_speed_10m',
-          'hourly':
-              'temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m',
-          'daily':
-              'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max',
-          'timezone': 'Asia/Shanghai',
-          'forecast_days': 5,
-        },
+      final List<Map<String, dynamic>?> pair = await Future.wait(
+        <Future<Map<String, dynamic>?>>[
+          _fetchNmc(),
+          _fetchOpenMeteo(target),
+        ],
       );
-      final Object? raw = res.data;
-      final Object? decoded = raw is String ? jsonDecode(raw) : raw;
-      if (decoded is! Map) {
-        throw const FormatException('天气数据格式异常');
+      final Map<String, dynamic>? nmcJson = pair[0];
+      final Map<String, dynamic>? omJson = pair[1];
+      if (nmcJson == null && omJson == null) {
+        throw const FormatException('气象服务暂不可用');
       }
-      final CampusWeatherSnapshot snap = CampusWeatherSnapshot.fromOpenMeteoJson(
-        Map<String, dynamic>.from(decoded),
+      final CampusWeatherSnapshot snap = CampusWeatherSnapshot.fromHybrid(
+        nmcJson: nmcJson,
+        openMeteoJson: omJson,
         campus: target,
         fetchedAt: DateTime.now(),
       );
@@ -125,7 +120,11 @@ class WeatherController extends ChangeNotifier {
       await _cache.put('weather', 'snap_${target.id}', snap.toJson());
       _log.debug(
         'weather.updated',
-        fields: <String, Object?>{'campus': target.id},
+        fields: <String, Object?>{
+          'campus': target.id,
+          'source': snap.sourceLabel,
+          'tempC': snap.currentTempC,
+        },
       );
     } catch (error, stackTrace) {
       _error = '天气暂时无法更新';
@@ -139,5 +138,77 @@ class WeatherController extends ChangeNotifier {
       _loading = false;
       notifyListeners();
     }
+  }
+
+  Future<Map<String, dynamic>?> _fetchNmc() async {
+    try {
+      final Response<dynamic> res = await _pool.publicDio.get<dynamic>(
+        _nmcEndpoint,
+        queryParameters: <String, Object?>{'stationid': _nmcWuhuStationId},
+        options: Options(
+          sendTimeout: const Duration(seconds: 6),
+          receiveTimeout: const Duration(seconds: 8),
+          headers: const <String, String>{
+            'Referer': 'https://www.nmc.cn/',
+            'Accept': 'application/json, text/plain, */*',
+          },
+        ),
+      );
+      final Object? raw = res.data;
+      final Object? decoded = raw is String ? jsonDecode(raw) : raw;
+      if (decoded is Map) {
+        return Map<String, dynamic>.from(decoded);
+      }
+    } catch (error) {
+      _log.debug(
+        'weather.nmc_fallback',
+        fields: <String, Object?>{'reason': '$error'},
+      );
+    }
+    return null;
+  }
+
+  Future<Map<String, dynamic>?> _fetchOpenMeteo(CampusZone target) async {
+    final Map<String, Object?> baseQuery = <String, Object?>{
+      'latitude': target.latitude,
+      'longitude': target.longitude,
+      'current':
+          'temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m',
+      'hourly':
+          'temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m',
+      'daily':
+          'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max',
+      'timezone': 'Asia/Shanghai',
+      'forecast_days': 5,
+    };
+    for (final String? model in const <String?>['cma_grapes_global', null]) {
+      try {
+        final Response<dynamic> res = await _pool.publicDio.get<dynamic>(
+          _openMeteoEndpoint,
+          queryParameters: <String, Object?>{
+            ...baseQuery,
+            if (model != null) 'models': model,
+          },
+          options: Options(
+            sendTimeout: const Duration(seconds: 6),
+            receiveTimeout: const Duration(seconds: 8),
+          ),
+        );
+        final Object? raw = res.data;
+        final Object? decoded = raw is String ? jsonDecode(raw) : raw;
+        if (decoded is Map) {
+          return Map<String, dynamic>.from(decoded);
+        }
+      } catch (error) {
+        _log.debug(
+          'weather.open_meteo_attempt_failed',
+          fields: <String, Object?>{
+            'model': model ?? 'default',
+            'reason': '$error',
+          },
+        );
+      }
+    }
+    return null;
   }
 }

@@ -128,7 +128,7 @@ class _TimetableLiveUpdateSettingsPageState
       return '通知权限未开启，请先授权';
     }
     if (_capability.supportsPromoted && _capability.canPostPromoted) {
-      return '已支持 Android 16 实况胶囊';
+      return '已支持 Android 16 实况';
     }
     if (_capability.supportsPromoted) {
       return 'Android 16 实况权限待开启';
@@ -334,6 +334,8 @@ class _TimetableLiveUpdateSettingsPageState
                           Expanded(
                             child: Text(
                               _capabilityBannerText(),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: PrismTypography.footnote.copyWith(
                                 color: p.textPrimary,
                                 height: 1.35,
@@ -598,66 +600,78 @@ class _LivePreviewStage extends StatelessWidget {
     final PrismPalette p = PrismPalette.of(context);
     final ({
       String chipText,
-      String timerText,
+      String subText,
+      String? timerText,
       String title,
       String body,
       Color tint,
       IconData icon,
       double? progress,
-      bool segmented,
+      bool hasMilestone,
     })
     spec = switch (scenario) {
       _LivePreviewScenario.classOngoing => (
         chipText: '剩24分',
-        timerText: '24:18',
+        subText: '课表实况',
+        timerText: '24:00',
         title: '上课中 · 高等数学 A',
         body: '第 1-2 节 · 08:00-09:40 · 2教305',
         tint: accentColor,
-        icon: Icons.school_outlined,
+        icon: Icons.calendar_today_outlined,
         progress: 0.65,
-        segmented: true,
+        hasMilestone: true,
       ),
       _LivePreviewScenario.classUpcoming => (
         chipText: '课 15m',
+        subText: '课表实况',
         timerText: '15:00',
         title: '下节 · 2教305 · 高等数学 A',
         body: '14:00 开始 · 第 5-6 节 · 阴 18°C',
         tint: accentColor,
-        icon: Icons.schedule_rounded,
+        icon: Icons.calendar_today_outlined,
         progress: null,
-        segmented: false,
+        hasMilestone: false,
       ),
       _LivePreviewScenario.examUpcoming => (
         chipText: '考 45m',
+        subText: '考试实况',
         timerText: '45:00',
         title: '考前 · 数据结构与算法',
         body: '考场：2教305 · 座位 18 号 · 09:00 开考',
         tint: examColor,
-        icon: Icons.event_note_rounded,
+        icon: Icons.assignment_outlined,
         progress: null,
-        segmented: false,
+        hasMilestone: false,
       ),
       _LivePreviewScenario.examOngoing => (
         chipText: '考剩35m',
+        subText: '考试实况',
         timerText: '35:00',
         title: '考试中 · 数据结构与算法',
         body: '考场：2教305 · 座位 18 号 · 09:00-11:00',
         tint: examColor,
-        icon: Icons.timer_outlined,
+        icon: Icons.assignment_outlined,
         progress: 0.71,
-        segmented: false,
+        hasMilestone: false,
       ),
       _LivePreviewScenario.lowElectricity => (
         chipText: '电11元',
-        timerText: '电费提醒',
+        subText: '宿舍电费',
+        timerText: null,
         title: '电费偏低 · 剩 11.21 元',
         body: '低于阈值 $thresholdLabel 元 · $buildingName · 建议及时充值',
         tint: elecColor,
         icon: Icons.bolt_rounded,
         progress: 0.56,
-        segmented: false,
+        hasMilestone: false,
       ),
     };
+
+    const Color capsuleBg = Color(0xFF12151C);
+    const Color cardSurface = Color(0xFF1B1F27);
+    const Color cardTitleColor = Color(0xFFF6F7FA);
+    const Color cardSubColor = Color(0xFFB3BAC7);
+    const Color cardActionBg = Color(0xFF2D333E);
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -668,43 +682,33 @@ class _LivePreviewStage extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          // 模拟状态栏 + 挖孔旁胶囊
+          // 模拟状态栏 + 居中系统灵动胶囊（贴近 Android 16 / 国产 ROM 实机形态）
           Row(
             children: <Widget>[
               Text(
-                '08:50',
+                '16:48',
                 style: PrismTypography.caption2.copyWith(
                   color: p.textPrimary,
                   fontWeight: FontWeight.w700,
                 ),
               ),
               const SizedBox(width: 6),
-              Container(
-                width: 10,
-                height: 10,
-                decoration: BoxDecoration(
-                  color: p.textPrimary,
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 5),
               Expanded(
-                child: Align(
-                  alignment: Alignment.centerLeft,
+                child: Center(
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 2,
+                      horizontal: 10,
+                      vertical: 4,
                     ),
                     decoration: BoxDecoration(
-                      color: spec.tint,
+                      color: capsuleBg,
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
-                        Icon(spec.icon, size: 11, color: Colors.white),
-                        const SizedBox(width: 3),
+                        Icon(spec.icon, size: 12, color: Colors.white),
+                        const SizedBox(width: 10),
                         Flexible(
                           child: Text(
                             spec.chipText,
@@ -735,58 +739,45 @@ class _LivePreviewStage extends StatelessWidget {
           ),
           const SizedBox(height: 12),
 
-          // 模拟锁屏 / 通知栏展开实况卡片
+          // 模拟系统展开实况卡片（对齐真实通知顶栏、连续进度条与全宽操作胶囊）
           Container(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
             decoration: BoxDecoration(
-              color: p.surfaceCard,
-              borderRadius: BorderRadius.circular(18),
+              color: cardSurface,
+              borderRadius: BorderRadius.circular(20),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Row(
                   children: <Widget>[
-                    Container(
-                      width: 20,
-                      height: 20,
-                      decoration: BoxDecoration(
-                        color: spec.tint.withValues(alpha: 0.14),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(spec.icon, size: 12, color: spec.tint),
-                    ),
+                    Icon(spec.icon, size: 14, color: cardTitleColor),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        'AHPU Next · 课表实况',
+                        spec.timerText != null
+                            ? '${spec.subText} · ${spec.timerText}'
+                            : spec.subText,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: PrismTypography.caption2.copyWith(
-                          color: p.textSecondary,
+                        style: PrismTypography.caption1.copyWith(
+                          color: cardSubColor,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
                         ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      spec.timerText,
-                      style: PrismTypography.subheadline.copyWith(
-                        color: spec.tint,
-                        fontWeight: FontWeight.w700,
-                        fontFeatures: const <FontFeature>[
-                          FontFeature.tabularFigures(),
-                        ],
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 Text(
                   spec.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: PrismTypography.headline.copyWith(
-                    color: p.textPrimary,
+                    color: cardTitleColor,
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -795,7 +786,7 @@ class _LivePreviewStage extends StatelessWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: PrismTypography.caption1.copyWith(
-                    color: p.textSecondary,
+                    color: cardSubColor,
                     height: 1.35,
                   ),
                 ),
@@ -804,21 +795,35 @@ class _LivePreviewStage extends StatelessWidget {
                   _PreviewProgressTrack(
                     progress: spec.progress!,
                     color: spec.tint,
-                    segmented: spec.segmented,
+                    hasMilestone: spec.hasMilestone,
                   ),
                 ],
-                const SizedBox(height: 10),
-                Align(
-                  alignment: Alignment.centerRight,
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: cardActionBg,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
                   child: Text(
                     '收起本次',
-                    style: PrismTypography.caption1.copyWith(
-                      color: spec.tint,
+                    style: PrismTypography.footnote.copyWith(
+                      color: cardTitleColor,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
               ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '状态栏胶囊配色与展开卡片材质由系统（MagicOS / HyperOS / ColorOS / 原生 Android 等）自动渲染，预览仅示意信息层级与文案',
+            style: PrismTypography.caption2.copyWith(
+              color: p.textTertiary,
+              height: 1.35,
             ),
           ),
         ],
@@ -831,55 +836,49 @@ class _PreviewProgressTrack extends StatelessWidget {
   const _PreviewProgressTrack({
     required this.progress,
     required this.color,
-    required this.segmented,
+    required this.hasMilestone,
   });
 
   final double progress;
   final Color color;
-  final bool segmented;
+  final bool hasMilestone;
 
   @override
   Widget build(BuildContext context) {
-    final PrismPalette p = PrismPalette.of(context);
-    if (!segmented) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(999),
-        child: LinearProgressIndicator(
-          value: progress,
-          minHeight: 6,
-          backgroundColor: p.surfaceBlock,
-          valueColor: AlwaysStoppedAnimation<Color>(color),
-        ),
-      );
-    }
-    final double firstFill = (progress * 2).clamp(0.0, 1.0);
-    final double secondFill = ((progress - 0.5) * 2).clamp(0.0, 1.0);
-    return Row(
-      children: <Widget>[
-        Expanded(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: LinearProgressIndicator(
-              value: firstFill,
-              minHeight: 6,
-              backgroundColor: p.surfaceBlock,
-              valueColor: AlwaysStoppedAnimation<Color>(color),
-            ),
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final double width = constraints.maxWidth;
+        return SizedBox(
+          height: 8,
+          child: Stack(
+            alignment: Alignment.centerLeft,
+            children: <Widget>[
+              ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 5,
+                  backgroundColor: Colors.white.withValues(alpha: 0.16),
+                  valueColor: AlwaysStoppedAnimation<Color>(color),
+                ),
+              ),
+              if (hasMilestone && width > 24)
+                Positioned(
+                  left: width * 0.5 - 3,
+                  child: Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: color, width: 1.2),
+                    ),
+                  ),
+                ),
+            ],
           ),
-        ),
-        const SizedBox(width: 5),
-        Expanded(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: LinearProgressIndicator(
-              value: secondFill,
-              minHeight: 6,
-              backgroundColor: p.surfaceBlock,
-              valueColor: AlwaysStoppedAnimation<Color>(color),
-            ),
-          ),
-        ),
-      ],
+        );
+      },
     );
   }
 }

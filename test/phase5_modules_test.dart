@@ -34,6 +34,8 @@ import 'package:ahpu_next/features/pe_test/pe_test_page.dart';
 import 'package:ahpu_next/features/second_class/second_class_controller.dart';
 import 'package:ahpu_next/features/second_class/second_class_detail_page.dart';
 import 'package:ahpu_next/features/second_class/second_class_models.dart';
+import 'package:ahpu_next/features/second_class/second_class_page.dart';
+import 'package:ahpu_next/features/second_class/second_class_widgets.dart';
 import 'package:ahpu_next/features/services/campus_webview_page.dart';
 import 'package:ahpu_next/features/timetable/timetable_controller.dart';
 import 'package:ahpu_next/features/timetable/timetable_models.dart';
@@ -2254,6 +2256,8 @@ void main() {
 
       expect(find.text('课表实况通知'), findsOneWidget);
       expect(find.text('剩24分'), findsOneWidget);
+      expect(find.text('课表实况 · 24:00'), findsOneWidget);
+      expect(find.text('收起本次'), findsOneWidget);
       expect(find.text('发送 30 秒实况预览'), findsOneWidget);
 
       await tester.tap(find.text('低电费'));
@@ -2277,6 +2281,156 @@ void main() {
 
       expect(tt.settings.liveElectricityThresholdYuan, 25.5);
       expect(find.text('自定义 (25.5 元)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('v0.1.9 第二课堂 Stitch 三页与活动卡片回归', () {
+    test('formatCompactSecondClassTime strips noisy seconds and midnight placeholders', () {
+      expect(formatCompactSecondClassTime('2026-12-23 09:45:00'), '12-23 09:45');
+      expect(formatCompactSecondClassTime('2026-12-19 00:00:00'), '12-19');
+      expect(
+        formatCompactSecondClassTime('2026-10-20 14:30:00', dateOnly: true),
+        '10-20',
+      );
+    });
+
+    testWidgets('SecondClassActivityCard deduplicates enrollment badge in Mine tab', (
+      WidgetTester tester,
+    ) async {
+      const SecondClassActivity act = SecondClassActivity(
+        id: 'act_mine_1',
+        title: '2026年秋季消防疏散演练',
+        categoryName: '体育',
+        startTime: '2026-11-25 14:00:00',
+        location: '新校区图文中心一楼服务大厅',
+        organizer: '人工智能与机器人学院',
+        hoursText: '4.0',
+        isEnrolled: true,
+        enrolStatusText: '报名已通过',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: PrismTheme.build(brightness: Brightness.light),
+          home: Scaffold(
+            body: SecondClassActivityCard(
+              activity: act,
+              pinned: false,
+              isMineTab: true,
+              onTap: () {},
+              onTogglePin: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('报名已通过'), findsOneWidget);
+      expect(find.text('11-25 14:00'), findsOneWidget);
+      expect(find.textContaining(':00:00'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('SecondClassPage renders all 3 redesigned tabs without overflow at 320dp + 1.2x', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final HotCache cache = HotCache.inMemory();
+      final SecondClassOverview ov = SecondClassOverview(
+        profile: const SecondClassProfile(
+          major: '计算机科学与技术',
+          className: '计算机241',
+          enrollmentYear: 2024,
+          orgs: <SecondClassOrg>[
+            SecondClassOrg(id: 'org_1', name: '校学生会', category: '校级组织'),
+          ],
+        ),
+        items: const <SecondClassCreditItem>[
+          SecondClassCreditItem(
+            title: '校园健康夜跑打卡活动',
+            categoryName: '体育',
+            hours: 4,
+            date: '2026-10-20 00:00:00',
+            term: '2026-2027-1',
+            organizer: '一站式学生社区',
+          ),
+          SecondClassCreditItem(
+            title: '全国大学英语四级考试',
+            categoryName: '智育',
+            hours: 20,
+            developmentHours: 20,
+            date: '2026-09-06 00:00:00',
+            term: '2025-2026-2',
+            organizer: '教育部',
+          ),
+        ],
+        notices: const <SecondClassNotice>[
+          SecondClassNotice(
+            id: 'n1',
+            title: '关于第二课堂学分认定的系统通知',
+            sender: '校团委',
+            time: '2026-12-10 09:00:00',
+          ),
+        ],
+        pendingApprovals: 1,
+        stageWarnings: const <SecondClassStageWarning>[
+          SecondClassStageWarning(
+            startTerm: 5,
+            endTerm: 6,
+            baseHours: 7,
+            devHours: 0,
+            totalHours: 7,
+            targetHours: 32,
+            qualified: false,
+            ruleName: '大三学年要求',
+          ),
+        ],
+        fetchedAt: DateTime(2026, 12, 20),
+      );
+      await cache.put('second_class', 'overview', ov.toJson());
+
+      final SecondClassController ctrl = SecondClassController(
+        auth: AhpuAuthEngine(vault: SecureVault.inMemory()),
+        cache: cache,
+      )..hydrateSync();
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 720),
+            textScaler: TextScaler.linear(1.2),
+          ),
+          child: MaterialApp(
+            theme: PrismTheme.build(brightness: Brightness.light),
+            home: SecondClassPage(controller: ctrl),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Tab 1: 学分总览
+      expect(find.text('第二课堂'), findsOneWidget);
+      expect(find.text('五育分项'), findsOneWidget);
+      expect(find.text('学时明细（2）'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // 切换至 Tab 2: 活动广场
+      await tester.tap(find.text('活动广场'));
+      await tester.pumpAndSettle();
+      expect(find.text('最新活动'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // 切换至 Tab 3: 我的活动
+      await tester.tap(find.text('我的活动'));
+      await tester.pumpAndSettle();
+      expect(find.text('个人活动'), findsOneWidget);
+      expect(find.text('课表轻量显示二课活动'), findsOneWidget);
+      expect(find.text('去活动广场'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

@@ -97,17 +97,42 @@ Future<void> showCampusWeatherSheet(
                                     ),
                                   ),
                                   const SizedBox(width: 8),
-                                  Text(
-                                    snap.currentInfo.label,
-                                    style: PrismTypography.headline.copyWith(
-                                      color: p.textPrimary,
+                                  Flexible(
+                                    child: Text(
+                                      snap.currentInfo.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: PrismTypography.headline.copyWith(
+                                        color: p.textPrimary,
+                                      ),
                                     ),
                                   ),
+                                  if (snap.aqi != null) ...<Widget>[
+                                    const SizedBox(width: 8),
+                                    PrismStatusChip(
+                                      label:
+                                          '${snap.aqiText ?? 'AQI'} ${snap.aqi}',
+                                      backgroundColor: snap.aqi! <= 100
+                                          ? p.successContainer
+                                          : p.warningContainer,
+                                      foregroundColor: snap.aqi! <= 100
+                                          ? p.onSuccessContainer
+                                          : p.onWarningContainer,
+                                    ),
+                                  ],
                                 ],
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                '体感 ${snap.apparentTempC.round()}°C · 风速 ${snap.currentWindSpeedKmh.round()} km/h',
+                                <String>[
+                                  '体感 ${snap.apparentTempC.round()}°C',
+                                  if (snap.humidityPercent != null)
+                                    '湿度 ${snap.humidityPercent}%',
+                                  if ((snap.windDirection ?? '').isNotEmpty)
+                                    '${snap.windDirection}${snap.windPower != null ? ' ${snap.windPower}' : ''}'
+                                  else
+                                    '风速 ${snap.currentWindSpeedKmh.round()} km/h',
+                                ].join(' · '),
                                 style: PrismTypography.footnote.copyWith(
                                   color: p.textSecondary,
                                 ),
@@ -125,6 +150,35 @@ Future<void> showCampusWeatherSheet(
                       ],
                     ),
                   ),
+                  if ((snap.warningText ?? '').isNotEmpty) ...<Widget>[
+                    const SizedBox(height: PrismSpacing.sm),
+                    PrismBlock(
+                      color: p.warningContainer,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Icon(
+                            Icons.warning_amber_rounded,
+                            size: 16,
+                            color: p.onWarningContainer,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              snap.warningText!,
+                              style: PrismTypography.caption1.copyWith(
+                                color: p.onWarningContainer,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: PrismSpacing.md),
                   Text(
                     '未来 12 小时',
@@ -269,7 +323,7 @@ Future<void> showCampusWeatherSheet(
                   ),
                   const SizedBox(height: PrismSpacing.sm),
                   Text(
-                    '使用双校区固定坐标获取公开气象数据，不采集设备定位，可在设置中随时关闭。',
+                    '数据来源：${snap.sourceLabel}${snap.observedAtText != null ? '（${snap.observedAtText}）' : ''}${snap.hourly.isNotEmpty ? ' + 逐小时预报' : ''} · 芜湖双校区固定坐标，不采集设备定位，可在设置中随时关闭。',
                     style: PrismTypography.caption2.copyWith(
                       color: p.textTertiary,
                     ),

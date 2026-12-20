@@ -115,6 +115,8 @@ object LiveActivityController {
         val kind: LiveKind,
         val eventKey: String,
         val shortChipText: String,
+        val subText: String,
+        val smallIconRes: Int,
         val title: String,
         val body: String,
         val targetRoute: String,
@@ -123,6 +125,7 @@ object LiveActivityController {
         val progressMax: Int? = null,
         val progressValue: Int? = null,
         val progressSegments: List<Int> = emptyList(),
+        val progressPoints: List<Int> = emptyList(),
     )
 
     fun ensureChannel(context: Context) {
@@ -228,6 +231,8 @@ object LiveActivityController {
                 kind = LiveKind.CLASS_UPCOMING,
                 eventKey = "preview|class_upcoming",
                 shortChipText = "课 15m",
+                subText = "课表实况",
+                smallIconRes = R.drawable.ic_stat_timetable,
                 title = "下节 · 2教305 · 高等数学 A",
                 body = "14:00 开始 · 第 5-6 节 · 阴 18°C",
                 targetRoute = ROUTE_TIMETABLE,
@@ -239,6 +244,8 @@ object LiveActivityController {
                 kind = LiveKind.EXAM_UPCOMING,
                 eventKey = "preview|exam_upcoming",
                 shortChipText = "考 45m",
+                subText = "考试实况",
+                smallIconRes = R.drawable.ic_stat_exam,
                 title = "考前 · 数据结构与算法",
                 body = "考场：2教305 · 座位 18 号 · 09:00 开考",
                 targetRoute = ROUTE_EXAMS,
@@ -250,6 +257,8 @@ object LiveActivityController {
                 kind = LiveKind.EXAM_ONGOING,
                 eventKey = "preview|exam_ongoing",
                 shortChipText = "考剩35m",
+                subText = "考试实况",
+                smallIconRes = R.drawable.ic_stat_exam,
                 title = "考试中 · 数据结构与算法",
                 body = "考场：2教305 · 座位 18 号 · 09:00-11:00",
                 targetRoute = ROUTE_EXAMS,
@@ -269,6 +278,8 @@ object LiveActivityController {
                     kind = LiveKind.LOW_ELECTRICITY,
                     eventKey = "preview|low_electricity",
                     shortChipText = "电${demoBalance.toInt()}元",
+                    subText = "宿舍电费",
+                    smallIconRes = R.drawable.ic_stat_electricity,
                     title = "电费偏低 · 剩 ${formatYuan(demoBalance)} 元",
                     body = "低于阈值 ${formatThreshold(threshold)} 元 · $building · 建议及时充值",
                     targetRoute = ROUTE_ELECTRICITY,
@@ -283,6 +294,8 @@ object LiveActivityController {
                 kind = LiveKind.CLASS_ONGOING,
                 eventKey = "preview|class_ongoing",
                 shortChipText = "剩24分",
+                subText = "课表实况",
+                smallIconRes = R.drawable.ic_stat_timetable,
                 title = "上课中 · 高等数学 A",
                 body = "第 1-2 节 · 08:00-09:40 · 2教305",
                 targetRoute = ROUTE_TIMETABLE,
@@ -291,6 +304,7 @@ object LiveActivityController {
                 progressMax = 100,
                 progressValue = 65,
                 progressSegments = listOf(50, 50),
+                progressPoints = listOf(50),
             )
         }
 
@@ -367,6 +381,8 @@ object LiveActivityController {
                     kind = LiveKind.EXAM_ONGOING,
                     eventKey = "exam_on|$todayIso|${activeExam.courseName}|${activeExam.startMinutes}",
                     shortChipText = chip,
+                    subText = "考试实况",
+                    smallIconRes = R.drawable.ic_stat_exam,
                     title = "考试中 · ${activeExam.courseName}",
                     body = buildExamBody(activeExam, suffix = activeExam.timeRange),
                     targetRoute = ROUTE_EXAMS,
@@ -391,6 +407,7 @@ object LiveActivityController {
             val chip = if (remain < 1) "即将下课" else "剩${remain}分"
             val segCount = (activeCourse.endNode - activeCourse.startNode + 1).coerceIn(1, 4)
             val segments = buildEqualSegments(duration, segCount)
+            val points = buildMidPoints(duration, segCount)
             val nodeText = formatNodeRange(activeCourse.startNode, activeCourse.endNode)
             val bodyParts = ArrayList<String>(3)
             bodyParts.add("第 $nodeText 节")
@@ -400,6 +417,8 @@ object LiveActivityController {
                 kind = LiveKind.CLASS_ONGOING,
                 eventKey = "class_on|$todayIso|${activeCourse.name}|${activeCourse.startMinutes}",
                 shortChipText = chip,
+                subText = "课表实况",
+                smallIconRes = R.drawable.ic_stat_timetable,
                 title = "上课中 · ${activeCourse.name}",
                 body = bodyParts.joinToString(" · "),
                 targetRoute = ROUTE_TIMETABLE,
@@ -408,6 +427,7 @@ object LiveActivityController {
                 progressMax = duration,
                 progressValue = elapsed,
                 progressSegments = segments,
+                progressPoints = points,
             )
         }
 
@@ -424,6 +444,8 @@ object LiveActivityController {
                     kind = LiveKind.EXAM_UPCOMING,
                     eventKey = "exam_pre|$todayIso|${upcomingExam.courseName}|${upcomingExam.startMinutes}",
                     shortChipText = chip,
+                    subText = "考试实况",
+                    smallIconRes = R.drawable.ic_stat_exam,
                     title = "考前 · ${upcomingExam.courseName}",
                     body = buildExamBody(upcomingExam, suffix = "$startText 开考"),
                     targetRoute = ROUTE_EXAMS,
@@ -463,6 +485,8 @@ object LiveActivityController {
                     kind = LiveKind.CLASS_UPCOMING,
                     eventKey = "class_pre|$todayIso|${nextCourse.name}|${nextCourse.startMinutes}",
                     shortChipText = chip,
+                    subText = "课表实况",
+                    smallIconRes = R.drawable.ic_stat_timetable,
                     title = title,
                     body = bodyParts.joinToString(" · "),
                     targetRoute = ROUTE_TIMETABLE,
@@ -494,6 +518,8 @@ object LiveActivityController {
                 kind = LiveKind.LOW_ELECTRICITY,
                 eventKey = "elec|$todayIso|$place|$bucket",
                 shortChipText = chip,
+                subText = "宿舍电费",
+                smallIconRes = R.drawable.ic_stat_electricity,
                 title = "电费偏低 · 剩 ${formatYuan(balance)} 元",
                 body = bodyParts.joinToString(" · "),
                 targetRoute = ROUTE_ELECTRICITY,
@@ -519,15 +545,23 @@ object LiveActivityController {
         val contentPi = buildRoutePendingIntent(context, state.targetRoute)
         val dismissPi = buildDismissPendingIntent(context, state.eventKey, isPreview)
 
+        val hasProgress = state.progressMax != null && state.progressValue != null && state.progressMax > 0
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_timetable)
+            .setSmallIcon(state.smallIconRes)
+            .setSubText(state.subText)
             .setContentTitle(state.title)
             .setContentText(state.body)
             .setColor(state.accentColor)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setAutoCancel(false)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setCategory(
+                if (hasProgress) {
+                    NotificationCompat.CATEGORY_PROGRESS
+                } else {
+                    NotificationCompat.CATEGORY_STATUS
+                },
+            )
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setRequestPromotedOngoing(true)
             .setShortCriticalText(state.shortChipText)
@@ -566,6 +600,17 @@ object LiveActivityController {
                 .setProgressSegments(segments)
                 .setProgress(curVal.coerceIn(0, maxVal))
                 .setStyledByProgress(true)
+            if (state.progressPoints.isNotEmpty()) {
+                val points = state.progressPoints
+                    .filter { it in 1 until maxVal }
+                    .map { pos ->
+                        NotificationCompat.ProgressStyle.Point(pos)
+                            .setColor(state.accentColor)
+                    }
+                if (points.isNotEmpty()) {
+                    progressStyle.setProgressPoints(points)
+                }
+            }
             builder.setStyle(progressStyle)
         } else {
             builder.setStyle(NotificationCompat.BigTextStyle().bigText(state.body))
@@ -808,6 +853,16 @@ object LiveActivityController {
         return List(safeCount) { idx ->
             if (idx == safeCount - 1) (base + rem).coerceAtLeast(1) else base
         }
+    }
+
+    private fun buildMidPoints(totalDuration: Int, count: Int): List<Int> {
+        if (count < 2 || totalDuration < 4) return emptyList()
+        val safeCount = count.coerceIn(2, 4)
+        val step = totalDuration / safeCount
+        if (step <= 0) return emptyList()
+        return (1 until safeCount)
+            .map { it * step }
+            .filter { it in 1 until totalDuration }
     }
 
     private fun formatNodeRange(startNode: Int, endNode: Int): String =

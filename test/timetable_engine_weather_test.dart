@@ -332,6 +332,132 @@ void main() {
       expect(coolTip, isNotNull);
       expect(coolTip!.message, contains('降温'));
     });
+
+    test('中央气象台混合源正确解析实况/9999占位符/AQI 并平滑校准逐小时气温与滤除幽灵毛毛雨', () {
+      final DateTime now = DateTime(2026, 12, 20, 16, 45);
+      final Map<String, dynamic> nmcJson = <String, dynamic>{
+        'data': <String, dynamic>{
+          'real': <String, dynamic>{
+            'publish_time': '2026-12-20 16:20',
+            'weather': <String, dynamic>{
+              'temperature': 3.1,
+              'feelst': -0.1,
+              'humidity': 50.0,
+              'rain': 0.0,
+              'info': '-',
+            },
+            'wind': <String, dynamic>{
+              'direct': '西北风',
+              'power': '微风',
+              'speed': 2.3,
+            },
+            'warn': <String, dynamic>{'alert': '9999'},
+          },
+          'air': <String, dynamic>{'aqi': 48, 'text': '优'},
+          'tempchart': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'time': '2026/12/20',
+              'max_temp': 6.0,
+              'min_temp': -2.0,
+            },
+          ],
+          'predict': <String, dynamic>{
+            'detail': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'date': '2026-12-20',
+                'day': <String, dynamic>{
+                  'weather': <String, dynamic>{
+                    'info': '9999',
+                    'temperature': '9999',
+                  },
+                },
+                'night': <String, dynamic>{
+                  'weather': <String, dynamic>{
+                    'info': '晴',
+                    'temperature': '-2',
+                  },
+                },
+              },
+              <String, dynamic>{
+                'date': '2026-12-21',
+                'day': <String, dynamic>{
+                  'weather': <String, dynamic>{
+                    'info': '多云',
+                    'temperature': '6',
+                  },
+                },
+                'night': <String, dynamic>{
+                  'weather': <String, dynamic>{
+                    'info': '晴',
+                    'temperature': '-1',
+                  },
+                },
+              },
+            ],
+          },
+        },
+      };
+
+      final Map<String, dynamic> omJson = <String, dynamic>{
+        'current': <String, dynamic>{
+          'temperature_2m': 1.5,
+          'apparent_temperature': -2.4,
+          'weather_code': 51,
+          'wind_speed_10m': 7.1,
+        },
+        'hourly': <String, dynamic>{
+          'time': <String>[
+            '2026-12-20T17:00',
+            '2026-12-20T20:00',
+            '2026-12-21T00:00',
+          ],
+          'temperature_2m': <double>[1.5, 0.5, -1.0],
+          'precipitation_probability': <int>[15, 70, 5],
+          'precipitation': <double>[0.0, 1.2, 0.0],
+          'weather_code': <int>[51, 61, 0],
+          'wind_speed_10m': <double>[7.0, 8.0, 6.0],
+        },
+        'daily': <String, dynamic>{
+          'time': <String>['2026-12-20', '2026-12-21'],
+          'weather_code': <int>[1, 2],
+          'temperature_2m_max': <double>[5.0, 6.5],
+          'temperature_2m_min': <double>[-2.5, -1.0],
+          'precipitation_probability_max': <int>[10, 20],
+          'wind_speed_10m_max': <double>[12.0, 14.0],
+        },
+      };
+
+      final CampusWeatherSnapshot snap = CampusWeatherSnapshot.fromHybrid(
+        nmcJson: nmcJson,
+        openMeteoJson: omJson,
+        campus: CampusZone.iec,
+        fetchedAt: now,
+      );
+
+      expect(snap.currentTempC, closeTo(3.1, 0.01));
+      expect(snap.apparentTempC, closeTo(-0.1, 0.01));
+      expect(snap.humidityPercent, 50);
+      expect(snap.windDirection, '西北风');
+      expect(snap.windPower, '微风');
+      expect(snap.currentWindSpeedKmh, closeTo(8.28, 0.05));
+      expect(snap.aqi, 48);
+      expect(snap.aqiText, '优');
+      expect(snap.warningText, isNull);
+      expect(snap.observedAtText, '16:20');
+      expect(snap.sourceLabel, contains('中央气象台'));
+      // 今日白天 9999 时自动回退到 tempchart 最高温 6.0
+      expect(snap.daily.first.tempMaxC, 6.0);
+      expect(snap.daily.first.tempMinC, -2.0);
+      // 17:00 幽灵毛毛雨 (code 51, 0mm, 15%) 自动降级为 阴 (code 3)
+      expect(snap.hourly.first.weatherCode, 3);
+      // 17:00 气温经实况温差校准后接近 3.1°C（高于原始 1.5°C）
+      expect(snap.hourly.first.temperatureC, greaterThan(2.9));
+      // 20:00 真实降水 (code 61, 1.2mm, 70%) 完整保留
+      expect(snap.hourly[1].weatherCode, 61);
+      // 过期判定
+      expect(snap.isStaleAt(now.add(const Duration(hours: 2))), isFalse);
+      expect(snap.isStaleAt(now.add(const Duration(hours: 7))), isTrue);
+    });
   });
 
   group('手动添加课程弹窗 320dp 窄屏防溢出回归', () {

@@ -196,6 +196,38 @@ class DailyWeather {
   };
 }
 
+/// 将中国气象局 / 中央气象台中文天气现象映射为标准 WMO 天气码。
+int chineseWeatherTextToWmoCode(String raw) {
+  final String text = raw.trim();
+  if (text.isEmpty || text == '-' || text == '9999') return 1;
+  if (text.contains('冻雨')) return 56;
+  if (text.contains('雷')) return 95;
+  if (text.contains('暴雨') || text.contains('大雨')) return 65;
+  if (text.contains('中雨')) return 63;
+  if (text.contains('阵雨')) return 80;
+  if (text.contains('雨夹雪') || text.contains('雪')) return 73;
+  if (text.contains('小雨') || text.contains('雨')) return 61;
+  if (text.contains('雾') || text.contains('霾')) return 45;
+  if (text.contains('阴')) return 3;
+  if (text.contains('多云')) return 1;
+  if (text.contains('晴')) return 0;
+  return 1;
+}
+
+/// 抑制全球数值预报模型冬季常见的“无降水幽灵毛毛雨”（<0.2mm 且概率 <40% 的 51/53/55 码降级为阴）。
+int sanitizeHourlyWeatherCode({
+  required int weatherCode,
+  required double precipitationMm,
+  required int precipitationProbability,
+}) {
+  if ((weatherCode == 51 || weatherCode == 53 || weatherCode == 55) &&
+      precipitationMm < 0.2 &&
+      precipitationProbability < 40) {
+    return 3;
+  }
+  return weatherCode;
+}
+
 /// 单校区完整天气快照。
 class CampusWeatherSnapshot {
   const CampusWeatherSnapshot({
@@ -207,6 +239,14 @@ class CampusWeatherSnapshot {
     required this.currentWindSpeedKmh,
     required this.hourly,
     required this.daily,
+    this.humidityPercent,
+    this.windDirection,
+    this.windPower,
+    this.aqi,
+    this.aqiText,
+    this.warningText,
+    this.sourceLabel = 'Open-Meteo',
+    this.observedAtText,
   });
 
   factory CampusWeatherSnapshot.fromJson(Map<String, dynamic> json) =>
@@ -217,6 +257,14 @@ class CampusWeatherSnapshot {
         apparentTempC: _toDouble(json['apparentTempC']) ?? 0,
         currentWeatherCode: _toInt(json['currentWeatherCode']) ?? 0,
         currentWindSpeedKmh: _toDouble(json['currentWindSpeedKmh']) ?? 0,
+        humidityPercent: _toInt(json['humidityPercent']),
+        windDirection: _cleanOptionalText(json['windDirection']),
+        windPower: _cleanOptionalText(json['windPower']),
+        aqi: _toInt(json['aqi']),
+        aqiText: _cleanOptionalText(json['aqiText']),
+        warningText: _cleanOptionalText(json['warningText']),
+        sourceLabel: _cleanOptionalText(json['sourceLabel']) ?? 'Open-Meteo',
+        observedAtText: _cleanOptionalText(json['observedAtText']),
         hourly: List<HourlyWeather>.unmodifiable(<HourlyWeather>[
           for (final Object? item in (json['hourly'] as List<dynamic>? ?? const <dynamic>[]))
             if (item is Map)
@@ -233,6 +281,7 @@ class CampusWeatherSnapshot {
     Map<String, dynamic> json, {
     required CampusZone campus,
     required DateTime fetchedAt,
+    String sourceLabel = 'Open-Meteo',
   }) {
     final Map<String, dynamic> current = Map<String, dynamic>.from(
       json['current'] as Map<dynamic, dynamic>? ?? const <String, dynamic>{},
@@ -252,13 +301,20 @@ class CampusWeatherSnapshot {
     for (int i = 0; i < hTimes.length; i++) {
       final DateTime? t = DateTime.tryParse('${hTimes[i]}');
       if (t == null) continue;
+      final int prob = _atInt(hProbs, i) ?? 0;
+      final double precip = _atDouble(hPrecip, i) ?? 0;
+      final int rawCode = _atInt(hCodes, i) ?? 0;
       hourly.add(
         HourlyWeather(
           time: t,
           temperatureC: _atDouble(hTemps, i) ?? 0,
-          precipitationProbability: _atInt(hProbs, i) ?? 0,
-          precipitationMm: _atDouble(hPrecip, i) ?? 0,
-          weatherCode: _atInt(hCodes, i) ?? 0,
+          precipitationProbability: prob,
+          precipitationMm: precip,
+          weatherCode: sanitizeHourlyWeatherCode(
+            weatherCode: rawCode,
+            precipitationMm: precip,
+            precipitationProbability: prob,
+          ),
           windSpeedKmh: _atDouble(hWinds, i) ?? 0,
         ),
       );
@@ -291,6 +347,13 @@ class CampusWeatherSnapshot {
       );
     }
 
+    final int curCode = sanitizeHourlyWeatherCode(
+      weatherCode: _toInt(current['weather_code']) ?? 0,
+      precipitationMm: hourly.isNotEmpty ? hourly.first.precipitationMm : 0,
+      precipitationProbability:
+          hourly.isNotEmpty ? hourly.first.precipitationProbability : 0,
+    );
+
     return CampusWeatherSnapshot(
       campus: campus,
       fetchedAt: fetchedAt,
@@ -299,10 +362,189 @@ class CampusWeatherSnapshot {
           _toDouble(current['apparent_temperature']) ??
           _toDouble(current['temperature_2m']) ??
           0,
-      currentWeatherCode: _toInt(current['weather_code']) ?? 0,
+      currentWeatherCode: curCode,
       currentWindSpeedKmh: _toDouble(current['wind_speed_10m']) ?? 0,
+      humidityPercent: _toInt(current['relative_humidity_2m']),
+      sourceLabel: sourceLabel,
+      observedAtText: _hhmm(fetchedAt),
       hourly: List<HourlyWeather>.unmodifiable(hourly),
       daily: List<DailyWeather>.unmodifiable(daily),
+    );
+  }
+
+  /// 融合中央气象台（`nmc.cn` 芜湖站）实况/日预报与 Open-Meteo（CMA GRAPES）逐小时曲线。
+  ///
+  /// - 实况温度、体感、湿度、风速、AQI、预警以中央气象台地面站观测为权威；
+  /// - 未来 12 小时逐小时曲线按前 6 小时线性衰减温差对齐实况，并滤除无降雨幽灵毛毛雨；
+  /// - 任一数据源缺失时自动降级到另一数据源，零单点故障。
+  factory CampusWeatherSnapshot.fromHybrid({
+    required Map<String, dynamic>? nmcJson,
+    required Map<String, dynamic>? openMeteoJson,
+    required CampusZone campus,
+    required DateTime fetchedAt,
+  }) {
+    final CampusWeatherSnapshot? omSnap = openMeteoJson == null
+        ? null
+        : CampusWeatherSnapshot.fromOpenMeteoJson(
+            openMeteoJson,
+            campus: campus,
+            fetchedAt: fetchedAt,
+          );
+
+    final Map<String, dynamic>? data = _extractNmcData(nmcJson);
+    if (data == null) {
+      if (omSnap != null) return omSnap;
+      throw const FormatException('天气数据格式异常');
+    }
+
+    final Map<String, dynamic> real = _asMap(data['real']);
+    final Map<String, dynamic> realWeather = _asMap(real['weather']);
+    final Map<String, dynamic> realWind = _asMap(real['wind']);
+    final Map<String, dynamic> realWarn = _asMap(real['warn']);
+    final Map<String, dynamic> air = _asMap(data['air']);
+    final Map<String, dynamic> predict = _asMap(data['predict']);
+
+    final double? nmcTemp = _nmcDouble(realWeather['temperature']);
+    final double? nmcFeels = _nmcDouble(realWeather['feelst']);
+    final double? nmcHumidity = _nmcDouble(realWeather['humidity']);
+    final double nmcRain = _nmcDouble(realWeather['rain']) ?? 0;
+    final double? nmcWindMs = _nmcDouble(realWind['speed']);
+    final String? nmcWindDirect = _nmcText(realWind['direct']);
+    final String? nmcWindPower = _nmcText(realWind['power']);
+    final String? nmcPublish = _nmcText(real['publish_time']);
+    final String? observedAtText = _extractHhMm(nmcPublish) ?? _hhmm(fetchedAt);
+
+    final double? aqiRaw = _nmcDouble(air['aqi']);
+    final int? aqi = (aqiRaw != null && aqiRaw > 0 && aqiRaw < 999)
+        ? aqiRaw.round()
+        : null;
+    final String? aqiText = _nmcText(air['text']);
+    final String? warningText = _nmcText(realWarn['alert']);
+
+    // 解析 tempchart，用于兜底当日傍晚后 predict.detail[0].day 变 9999 的最高温
+    final Map<String, ({double? max, double? min})> tempChartByDate =
+        <String, ({double? max, double? min})>{};
+    for (final Object? row in (data['tempchart'] as List<dynamic>? ?? const <dynamic>[])) {
+      if (row is! Map) continue;
+      final String rawTime = '${row['time'] ?? ''}'.trim().replaceAll('/', '-');
+      if (rawTime.length < 8) continue;
+      tempChartByDate[rawTime] = (
+        max: _nmcDouble(row['max_temp']),
+        min: _nmcDouble(row['min_temp']),
+      );
+    }
+
+    // 解析中央气象台近 5 天预报，并融合 Open-Meteo 降水概率与风速
+    final List<DailyWeather> nmcDaily = <DailyWeather>[];
+    final List<dynamic> predictDetails =
+        (predict['detail'] as List<dynamic>?) ?? const <dynamic>[];
+    String? todayPredictCond;
+    for (int i = 0; i < predictDetails.length && nmcDaily.length < 5; i++) {
+      final Object? rawDay = predictDetails[i];
+      if (rawDay is! Map) continue;
+      final Map<String, dynamic> dayMap = Map<String, dynamic>.from(rawDay);
+      final DateTime? date = DateTime.tryParse('${dayMap['date'] ?? ''}');
+      if (date == null) continue;
+      final DateTime normDate = DateTime(date.year, date.month, date.day);
+      final Map<String, dynamic> dPart = _asMap(_asMap(dayMap['day'])['weather']);
+      final Map<String, dynamic> nPart = _asMap(_asMap(dayMap['night'])['weather']);
+      final String? dayInfo = _nmcText(dPart['info']);
+      final String? nightInfo = _nmcText(nPart['info']);
+      final double? dayTemp = _nmcDouble(dPart['temperature']);
+      final double? nightTemp = _nmcDouble(nPart['temperature']);
+      final DailyWeather? omDay = omSnap?.dailyForDate(normDate);
+      final ({double? max, double? min})? chartDay =
+          tempChartByDate[_dateKey(normDate)];
+
+      if (i == 0) {
+        todayPredictCond = fetchedAt.hour >= 18
+            ? (nightInfo ?? dayInfo)
+            : (dayInfo ?? nightInfo);
+      }
+
+      final String? effectiveInfo = dayInfo ?? nightInfo;
+      final int code = effectiveInfo != null
+          ? chineseWeatherTextToWmoCode(effectiveInfo)
+          : (omDay?.weatherCode ?? 1);
+      final double maxC = dayTemp ??
+          chartDay?.max ??
+          omDay?.tempMaxC ??
+          nmcTemp ??
+          nightTemp ??
+          0;
+      final double minC = nightTemp ??
+          chartDay?.min ??
+          omDay?.tempMinC ??
+          nmcTemp ??
+          dayTemp ??
+          0;
+
+      nmcDaily.add(
+        DailyWeather(
+          date: normDate,
+          weatherCode: code,
+          tempMaxC: maxC >= minC ? maxC : minC,
+          tempMinC: minC <= maxC ? minC : maxC,
+          precipitationProbabilityMax:
+              omDay?.precipitationProbabilityMax ??
+              (describeWeatherCode(code).isPrecipitation ? 60 : 0),
+          windSpeedMaxKmh: omDay?.windSpeedMaxKmh ?? 0,
+        ),
+      );
+    }
+
+    // 确定实况天气码：实况文本 > 实况雨量 > 当日预报有效时段 > Open-Meteo
+    final String? realInfo = _nmcText(realWeather['info']);
+    final int currentCode;
+    if (realInfo != null) {
+      currentCode = chineseWeatherTextToWmoCode(realInfo);
+    } else if (nmcRain >= 8.0) {
+      currentCode = 65;
+    } else if (nmcRain >= 2.5) {
+      currentCode = 63;
+    } else if (nmcRain >= 0.3) {
+      currentCode = 61;
+    } else if (todayPredictCond != null) {
+      currentCode = chineseWeatherTextToWmoCode(todayPredictCond);
+    } else {
+      currentCode = omSnap?.currentWeatherCode ?? 1;
+    }
+
+    final double currentTempC = nmcTemp ?? omSnap?.currentTempC ?? 0;
+    final double apparentTempC =
+        nmcFeels ?? omSnap?.apparentTempC ?? currentTempC;
+    final double windSpeedKmh = nmcWindMs != null
+        ? nmcWindMs * 3.6
+        : (omSnap?.currentWindSpeedKmh ?? 0);
+
+    // 将 Open-Meteo 逐小时气温按前 6 小时线性衰减对齐中央气象台实况气温
+    final List<HourlyWeather> calibratedHourly = _calibrateHourlyWithRealTemp(
+      hourly: omSnap?.hourly ?? const <HourlyWeather>[],
+      realTempC: nmcTemp,
+      now: fetchedAt,
+    );
+
+    return CampusWeatherSnapshot(
+      campus: campus,
+      fetchedAt: fetchedAt,
+      currentTempC: currentTempC,
+      apparentTempC: apparentTempC,
+      currentWeatherCode: currentCode,
+      currentWindSpeedKmh: windSpeedKmh,
+      humidityPercent: nmcHumidity?.round() ?? omSnap?.humidityPercent,
+      windDirection: nmcWindDirect,
+      windPower: nmcWindPower,
+      aqi: aqi,
+      aqiText: aqiText,
+      warningText: warningText,
+      sourceLabel: calibratedHourly.isNotEmpty
+          ? '中央气象台芜湖实况'
+          : '中央气象台芜湖实况（基础）',
+      observedAtText: observedAtText,
+      hourly: List<HourlyWeather>.unmodifiable(calibratedHourly),
+      daily: List<DailyWeather>.unmodifiable(
+        nmcDaily.isNotEmpty ? nmcDaily : (omSnap?.daily ?? const <DailyWeather>[]),
+      ),
     );
   }
 
@@ -312,10 +554,21 @@ class CampusWeatherSnapshot {
   final double apparentTempC;
   final int currentWeatherCode;
   final double currentWindSpeedKmh;
+  final int? humidityPercent;
+  final String? windDirection;
+  final String? windPower;
+  final int? aqi;
+  final String? aqiText;
+  final String? warningText;
+  final String sourceLabel;
+  final String? observedAtText;
   final List<HourlyWeather> hourly;
   final List<DailyWeather> daily;
 
   WeatherCodeInfo get currentInfo => describeWeatherCode(currentWeatherCode);
+
+  bool isStaleAt(DateTime now, {Duration maxAge = const Duration(hours: 6)}) =>
+      now.difference(fetchedAt) > maxAge;
 
   DailyWeather? dailyForDate(DateTime date) {
     for (final DailyWeather d in daily) {
@@ -343,6 +596,14 @@ class CampusWeatherSnapshot {
     'apparentTempC': apparentTempC,
     'currentWeatherCode': currentWeatherCode,
     'currentWindSpeedKmh': currentWindSpeedKmh,
+    if (humidityPercent != null) 'humidityPercent': humidityPercent,
+    if (windDirection != null) 'windDirection': windDirection,
+    if (windPower != null) 'windPower': windPower,
+    if (aqi != null) 'aqi': aqi,
+    if (aqiText != null) 'aqiText': aqiText,
+    if (warningText != null) 'warningText': warningText,
+    'sourceLabel': sourceLabel,
+    if (observedAtText != null) 'observedAtText': observedAtText,
     'hourly': <Map<String, dynamic>>[
       for (final HourlyWeather h in hourly) h.toJson(),
     ],
@@ -502,3 +763,84 @@ double? _atDouble(List<dynamic> list, int i) =>
 
 int? _atInt(List<dynamic> list, int i) =>
     i >= 0 && i < list.length ? _toInt(list[i]) : null;
+
+Map<String, dynamic> _asMap(Object? raw) =>
+    raw is Map ? Map<String, dynamic>.from(raw) : const <String, dynamic>{};
+
+Map<String, dynamic>? _extractNmcData(Map<String, dynamic>? json) {
+  if (json == null) return null;
+  final Object? inner = json['data'];
+  if (inner is Map) {
+    final Map<String, dynamic> map = Map<String, dynamic>.from(inner);
+    if (map['real'] is Map || map['predict'] is Map) return map;
+  }
+  if (json['real'] is Map || json['predict'] is Map) return json;
+  return null;
+}
+
+String? _cleanOptionalText(Object? v) {
+  if (v == null) return null;
+  final String s = '$v'.trim();
+  return s.isEmpty ? null : s;
+}
+
+String? _nmcText(Object? v) {
+  if (v == null) return null;
+  final String s = '$v'.trim();
+  if (s.isEmpty || s == '-' || s == '9999' || s == '9999.0' || s == 'null') {
+    return null;
+  }
+  return s;
+}
+
+double? _nmcDouble(Object? v) {
+  final double? numVal = _toDouble(v);
+  if (numVal == null || !numVal.isFinite || numVal >= 999 || numVal <= -999) {
+    return null;
+  }
+  return numVal;
+}
+
+String? _extractHhMm(String? publishTime) {
+  if (publishTime == null) return null;
+  final RegExpMatch? m = RegExp(r'(\d{1,2}:\d{2})').firstMatch(publishTime);
+  return m?.group(1);
+}
+
+List<HourlyWeather> _calibrateHourlyWithRealTemp({
+  required List<HourlyWeather> hourly,
+  required double? realTempC,
+  required DateTime now,
+}) {
+  if (hourly.isEmpty || realTempC == null) return hourly;
+  HourlyWeather? anchor;
+  int bestAbsMin = 1 << 30;
+  for (final HourlyWeather h in hourly) {
+    final int absMin = h.time.difference(now).inMinutes.abs();
+    if (absMin < bestAbsMin) {
+      bestAbsMin = absMin;
+      anchor = h;
+    }
+  }
+  if (anchor == null || bestAbsMin > 120) return hourly;
+  final double delta = (realTempC - anchor.temperatureC).clamp(-5.0, 5.0);
+  if (delta.abs() < 0.15) return hourly;
+
+  return <HourlyWeather>[
+    for (final HourlyWeather h in hourly)
+      () {
+        final double hoursAhead = h.time.difference(now).inMinutes / 60.0;
+        if (hoursAhead < -1.0 || hoursAhead >= 6.0) return h;
+        final double clampedAhead = hoursAhead.clamp(0.0, 6.0);
+        final double weight = (6.0 - clampedAhead) / 6.0;
+        return HourlyWeather(
+          time: h.time,
+          temperatureC: h.temperatureC + delta * weight,
+          precipitationProbability: h.precipitationProbability,
+          precipitationMm: h.precipitationMm,
+          weatherCode: h.weatherCode,
+          windSpeedKmh: h.windSpeedKmh,
+        );
+      }(),
+  ];
+}
