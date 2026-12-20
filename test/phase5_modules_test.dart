@@ -2419,7 +2419,10 @@ void main() {
       await tester.scrollUntilVisible(
         find.text('学时明细（2）'),
         260,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: find.descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        ),
       );
       await tester.pumpAndSettle();
       expect(find.text('学时明细（2）'), findsOneWidget);
