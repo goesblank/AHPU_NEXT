@@ -183,48 +183,41 @@ class _TimetableLiveUpdateSettingsPageState
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: <Widget>[
-                        Expanded(
-                          child: Text(
-                            '真机效果模拟预览',
-                            style: PrismTypography.headline.copyWith(
-                              color: p.textPrimary,
-                            ),
+                        Text(
+                          '真机效果模拟预览',
+                          style: PrismTypography.headline.copyWith(
+                            color: p.textPrimary,
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: PrismStatusChip(
-                            label: _headerPillText(),
-                            dotColor: p.accent,
-                            backgroundColor: p.accentContainer,
-                            foregroundColor: p.onAccentContainer,
-                          ),
+                        PrismStatusChip(
+                          label: _headerPillText(),
+                          dotColor: p.accent,
+                          backgroundColor: p.accentContainer,
+                          foregroundColor: p.onAccentContainer,
                         ),
                       ],
                     ),
                     const SizedBox(height: 12),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: _LivePreviewScenario.values.map((
-                          _LivePreviewScenario item,
-                        ) {
-                          final bool sel = item == _scenario;
-                          return Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: PrismStatusChip(
-                              label: item.label,
-                              backgroundColor: sel ? p.accent : p.surfaceBlock,
-                              foregroundColor: sel
-                                  ? p.onAccent
-                                  : p.textSecondary,
-                              onTap: () => setState(() => _scenario = item),
-                            ),
-                          );
-                        }).toList(growable: false),
-                      ),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: _LivePreviewScenario.values.map((
+                        _LivePreviewScenario item,
+                      ) {
+                        final bool sel = item == _scenario;
+                        return PrismStatusChip(
+                          label: item.label,
+                          backgroundColor: sel ? p.accent : p.surfaceBlock,
+                          foregroundColor: sel ? p.onAccent : p.textSecondary,
+                          onTap: () => setState(() => _scenario = item),
+                        );
+                      }).toList(growable: false),
                     ),
                     const SizedBox(height: 14),
                     _LivePreviewStage(
@@ -680,52 +673,64 @@ class _LivePreviewStage extends StatelessWidget {
             children: <Widget>[
               Text(
                 '08:50',
-                style: PrismTypography.caption1.copyWith(
+                style: PrismTypography.caption2.copyWith(
                   color: p.textPrimary,
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Container(
-                width: 11,
-                height: 11,
+                width: 10,
+                height: 10,
                 decoration: BoxDecoration(
                   color: p.textPrimary,
                   shape: BoxShape.circle,
                 ),
               ),
-              const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: spec.tint,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Icon(spec.icon, size: 12, color: Colors.white),
-                    const SizedBox(width: 4),
-                    Text(
-                      spec.chipText,
-                      style: PrismTypography.caption2.copyWith(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700,
-                      ),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
                     ),
-                  ],
+                    decoration: BoxDecoration(
+                      color: spec.tint,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Icon(spec.icon, size: 11, color: Colors.white),
+                        const SizedBox(width: 3),
+                        Flexible(
+                          child: Text(
+                            spec.chipText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: PrismTypography.caption2.copyWith(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 6),
               Icon(
                 Icons.signal_cellular_4_bar_rounded,
-                size: 13,
+                size: 12,
                 color: p.textPrimary,
               ),
-              const SizedBox(width: 3),
-              Icon(Icons.wifi_rounded, size: 13, color: p.textPrimary),
-              const SizedBox(width: 3),
-              Icon(Icons.battery_full_rounded, size: 13, color: p.textPrimary),
+              const SizedBox(width: 2),
+              Icon(Icons.wifi_rounded, size: 12, color: p.textPrimary),
+              const SizedBox(width: 2),
+              Icon(Icons.battery_full_rounded, size: 12, color: p.textPrimary),
             ],
           ),
           const SizedBox(height: 12),
