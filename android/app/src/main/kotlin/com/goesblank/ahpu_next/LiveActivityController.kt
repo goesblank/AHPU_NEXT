@@ -30,7 +30,7 @@ class LiveActivityReceiver : BroadcastReceiver() {
             Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_DATE_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
-            Intent.ACTION_TIME_SET -> {
+            Intent.ACTION_TIME_CHANGED -> {
                 if (action == Intent.ACTION_DATE_CHANGED ||
                     action == Intent.ACTION_MY_PACKAGE_REPLACED
                 ) {
