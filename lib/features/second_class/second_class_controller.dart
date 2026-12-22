@@ -1535,7 +1535,7 @@ class SecondClassController extends ChangeNotifier {
         List<SecondClassActivityRecord>.from(cachedRecords);
     final Set<String> seenKeys = <String>{
       for (final SecondClassActivityRecord r in all)
-        '${r.title}::${r.subtitle}::${r.extra}::${r.time}',
+        '${r.title}::${r.subtitle}::${r.badge}::${r.rawStudentId}::${r.extraMeta}',
     };
     int? myCount;
     bool complete = cacheComplete;
@@ -1561,7 +1561,8 @@ class SecondClassController extends ChangeNotifier {
       }
       int addedThisPage = 0;
       for (final SecondClassActivityRecord r in res.records) {
-        final String key = '${r.title}::${r.subtitle}::${r.extra}::${r.time}';
+        final String key =
+            '${r.title}::${r.subtitle}::${r.badge}::${r.rawStudentId}::${r.extraMeta}';
         if (seenKeys.add(key)) {
           all.add(r);
           addedThisPage++;

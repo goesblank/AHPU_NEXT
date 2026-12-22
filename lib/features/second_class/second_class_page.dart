@@ -1525,6 +1525,8 @@ class _SecondClassTranscriptPageState
                 ),
               ],
             ),
+        );
+      },
     );
   }
 }
@@ -1914,6 +1916,8 @@ class _SecondClassWarningDetailPage extends StatelessWidget {
                 ),
               ],
             ),
+        );
+      },
     );
   }
 }
