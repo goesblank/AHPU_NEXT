@@ -12,6 +12,7 @@ import '../../features/timetable/timetable_controller.dart';
 import '../../features/timetable/timetable_models.dart';
 import '../../features/weather/weather_controller.dart';
 import '../../features/weather/weather_models.dart';
+import '../pages/info_pages.dart';
 
 /// 「我的」Tab：统一门户 Hero 卡、外观定制、网络模式、天气与明日预览开关与隐私/关于。
 class ProfileTab extends StatelessWidget {
@@ -322,6 +323,13 @@ class ProfileTab extends StatelessWidget {
                               onTap: () =>
                                   context.push('/settings/diagnostics'),
                             ),
+                          PrismListTile(
+                            title: '加入 QQ 交流群',
+                            subtitle: '群号 $kQqGroupNumber · 反馈、交流与内测',
+                            leadingIcon: Icons.forum_outlined,
+                            minimalIcon: true,
+                            onTap: () => unawaited(showQqGroupSheet(context)),
+                          ),
                           PrismListTile(
                             title: '隐私说明',
                             subtitle: '直连学校服务，零第三方服务器与遥测',

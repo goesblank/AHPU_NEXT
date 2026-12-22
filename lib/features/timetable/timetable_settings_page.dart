@@ -92,7 +92,9 @@ class TimetableSettingsPage extends StatelessWidget {
           ),
         );
       },
-    );
+    ).whenComplete(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) => customCtrl.dispose());
+    });
   }
 
   Future<void> _pickLeadMinutes(BuildContext context, TimetableSettings s) {
@@ -330,7 +332,7 @@ class TimetableSettingsPage extends StatelessWidget {
                               .requestNotificationPermission();
                         }
                         await controller.updateSettings(
-                          s.copyWith(classReminderEnabled: v),
+                          controller.settings.copyWith(classReminderEnabled: v),
                         );
                       },
                     ),
@@ -361,7 +363,9 @@ class TimetableSettingsPage extends StatelessWidget {
                               .requestNotificationPermission();
                         }
                         await controller.updateSettings(
-                          s.copyWith(nextDayReminderEnabled: v),
+                          controller.settings.copyWith(
+                            nextDayReminderEnabled: v,
+                          ),
                         );
                       },
                     ),
@@ -746,7 +750,7 @@ class TimetableManagementPage extends StatelessWidget {
                           firstDate: DateTime(2024),
                           lastDate: DateTime(2032),
                         );
-                        if (picked != null) {
+                        if (picked != null && ctx.mounted) {
                           setSheetState(() => fromDate = picked);
                         }
                       },
@@ -761,7 +765,7 @@ class TimetableManagementPage extends StatelessWidget {
                           firstDate: DateTime(2024),
                           lastDate: DateTime(2032),
                         );
-                        if (picked != null) {
+                        if (picked != null && ctx.mounted) {
                           setSheetState(() => toDate = picked);
                         }
                       },
@@ -795,7 +799,9 @@ class TimetableManagementPage extends StatelessWidget {
           );
         },
       ),
-    );
+    ).whenComplete(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) => noteCtrl.dispose());
+    });
   }
 
   Future<void> _exportIcs(BuildContext context) async {
@@ -882,7 +888,9 @@ class TimetableManagementPage extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) => ctrl.dispose());
+    });
   }
 
   Future<void> _confirmRestore(BuildContext context) async {

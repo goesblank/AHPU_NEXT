@@ -16,9 +16,14 @@ import 'electricity_models.dart';
 
 /// 宿舍电费详情页（余额元显示 + 弹簧 7/30 日趋势折线图 + 楼宇选房 + 一卡通电控授权）。
 class ElectricityPage extends StatefulWidget {
-  const ElectricityPage({super.key, required this.controller});
+  const ElectricityPage({
+    super.key,
+    required this.controller,
+    this.lowBalanceThresholdYuan = 15.0,
+  });
 
   final ElectricityController controller;
+  final double lowBalanceThresholdYuan;
 
   @override
   State<ElectricityPage> createState() => _ElectricityPageState();
@@ -117,7 +122,9 @@ class _ElectricityPageState extends State<ElectricityPage> {
           },
         );
       },
-    );
+    ).whenComplete(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) => roomCtrl.dispose());
+    });
   }
 
   Future<void> _openAuthWebView() async {
@@ -219,7 +226,9 @@ class _ElectricityPageState extends State<ElectricityPage> {
                                 : latest.balanceYuan.toStringAsFixed(2),
                             style: PrismTypography.metric(
                               40,
-                              color: latest != null && latest.balanceYuan < 15
+                              color: latest != null &&
+                                      latest.balanceYuan <
+                                          widget.lowBalanceThresholdYuan
                                   ? p.danger
                                   : p.textPrimary,
                             ),

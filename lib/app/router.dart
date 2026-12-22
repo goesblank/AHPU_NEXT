@@ -166,7 +166,11 @@ GoRouter buildAppRouter({
       ),
       GoRoute(
         path: '/apps/electricity',
-        builder: (_, _) => ElectricityPage(controller: electricityController),
+        builder: (_, _) => ElectricityPage(
+          controller: electricityController,
+          lowBalanceThresholdYuan:
+              timetableController.settings.liveElectricityThresholdYuan,
+        ),
       ),
       GoRoute(
         path: '/apps/academic',

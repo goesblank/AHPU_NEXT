@@ -169,7 +169,7 @@ class _TimetablePageState extends State<TimetablePage> {
   /// 将考试时间区间（如 `15:00-17:00`）映射到 12 节次网格区间，供周课表叠显红色考试卡。
   static ({int startNode, int endNode}) _examNodeSpan(String timeRange) {
     final RegExpMatch? m = RegExp(
-      r'(\d{1,2}):(\d{2})\s*[-~—]\s*(\d{1,2}):(\d{2})',
+      r'(\d{1,2}):(\d{2})\s*[-~～—–]\s*(\d{1,2}):(\d{2})',
     ).firstMatch(timeRange);
     if (m == null) return (startNode: 6, endNode: 7);
     final int sMin = int.parse(m.group(1)!) * 60 + int.parse(m.group(2)!);

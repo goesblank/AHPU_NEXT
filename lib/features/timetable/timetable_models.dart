@@ -171,6 +171,16 @@ class ExamItem {
   final String status;
 
   bool isFinishedAt(DateTime now) {
+    final RegExpMatch? m = RegExp(
+      r'(\d{1,2}):(\d{2})\s*[-~～—–]\s*(\d{1,2}):(\d{2})',
+    ).firstMatch(timeRange);
+    if (m != null) {
+      final int endH = int.tryParse(m.group(3)!) ?? 23;
+      final int endM = int.tryParse(m.group(4)!) ?? 59;
+      if (endH >= 0 && endH <= 23 && endM >= 0 && endM <= 59) {
+        return now.isAfter(DateTime(date.year, date.month, date.day, endH, endM));
+      }
+    }
     final DateTime endOfDay = DateTime(date.year, date.month, date.day, 23, 59);
     return now.isAfter(endOfDay);
   }

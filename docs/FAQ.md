@@ -67,3 +67,7 @@ AHPU Next 已按课程与考试起止时刻及次日 `00:01` 自动通过 `Alarm
 2. 复现你遇到的问题；
 3. 进入 **我的 → 诊断与本地日志**，导出日志（系统已自动脱敏学号、密码、Cookie、Token 与票据）；
 4. 提交 [Bug Report Issue](https://github.com/goesblank/AHPU_NEXT/issues/new?template=bug_report.yml) 时附上版本号、手机型号/系统版本与脱敏日志。**请勿在 Issue、Discussions 或群聊中发布任何真实学号、密码或完整宿舍门牌号。**
+
+### Q12：如何加入 QQ 交流反馈群？
+- 在 App 内进入 **我的 → 加入 QQ 交流群**（或 **关于 → 加入 QQ 交流群**）即可查看二维码、复制群号或一键唤起 QQ。
+- 公开群名：**AHPU Next 交流反馈群** · 群号：`190749704`。群内同样遵循隐私原则，请勿发送密码、通行密钥、未脱敏诊断日志或完整宿舍门牌号。

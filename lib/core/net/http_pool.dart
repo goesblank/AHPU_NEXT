@@ -129,6 +129,8 @@ class GatewaySafeCookieInterceptor extends Interceptor {
       try {
         final Cookie cookie = Cookie.fromSetCookieValue(raw);
         if (proxiedPrefix != null) {
+          // 强制宿主限定，防止代理后端 Set-Cookie: Domain=.edu... 跨子域泄漏
+          cookie.domain = null;
           if (WebVpnCodec.isGatewayCookieName(cookie.name)) {
             cookie.path = '/';
           } else {
@@ -403,6 +405,7 @@ class HttpPool {
 
   String _publicProxyDirective = 'DIRECT';
   SystemProxyInfo _lastProxyInfo = const SystemProxyInfo();
+  Future<SystemProxyInfo>? _proxyRefreshInflight;
 
   /// 最近一次探测到的系统代理与 VPN 通道状态。
   SystemProxyInfo get lastProxyInfo => _lastProxyInfo;
@@ -431,16 +434,31 @@ class HttpPool {
       statusCode == 307 ||
       statusCode == 308;
 
-  /// 同步 Android 系统代理与 VPN 配置并在代理变化时刷新公网连接池。
-  Future<SystemProxyInfo> refreshSystemProxy() async {
-    if (_hasCustomPublicAdapter) return _lastProxyInfo;
+  /// 同步 Android 系统代理与 VPN 配置并在代理变化时刷新公网连接池（并发单飞合并）。
+  Future<SystemProxyInfo> refreshSystemProxy() {
+    if (_hasCustomPublicAdapter) {
+      return Future<SystemProxyInfo>.value(_lastProxyInfo);
+    }
+    final Future<SystemProxyInfo>? inflight = _proxyRefreshInflight;
+    if (inflight != null) return inflight;
+    final Future<SystemProxyInfo> task = _doRefreshSystemProxy().whenComplete(
+      () => _proxyRefreshInflight = null,
+    );
+    _proxyRefreshInflight = task;
+    return task;
+  }
+
+  Future<SystemProxyInfo> _doRefreshSystemProxy() async {
     final SystemProxyInfo info = await NativeBridge.instance
         .getNetworkProxyInfo();
     final bool vpnChanged = info.hasVpn != _lastProxyInfo.hasVpn;
     _lastProxyInfo = info;
-    final String normalizedHost = info.host.toLowerCase() == 'localhost'
+    String normalizedHost = info.host.toLowerCase() == 'localhost'
         ? '127.0.0.1'
         : info.host;
+    if (normalizedHost.contains(':') && !normalizedHost.startsWith('[')) {
+      normalizedHost = '[$normalizedHost]';
+    }
     final String next = info.hasProxy
         ? 'PROXY $normalizedHost:${info.port}; DIRECT'
         : 'DIRECT';
@@ -475,14 +493,14 @@ class HttpPool {
 
   void _resetCampusAdapter() {
     try {
-      campusDio.httpClientAdapter.close(force: true);
+      campusDio.httpClientAdapter.close(force: false);
     } catch (_) {}
     campusDio.httpClientAdapter = _buildCampusAdapter();
   }
 
   void _resetPublicAdapter() {
     try {
-      publicDio.httpClientAdapter.close(force: true);
+      publicDio.httpClientAdapter.close(force: false);
     } catch (_) {}
     publicDio.httpClientAdapter = _buildPublicAdapter();
   }

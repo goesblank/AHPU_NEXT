@@ -59,6 +59,7 @@ class SecondClassController extends ChangeNotifier {
   bool _myTeamMode = false;
   int _mineReqSeq = 0;
   bool _loadingApprovals = false;
+  int _approvalsReqSeq = 0;
   bool _recounting = false;
   String? _overviewError;
   String? _squareError;
@@ -245,15 +246,6 @@ class SecondClassController extends ChangeNotifier {
         );
         if (flowRaw is List) {
           pendingApprovals = flowRaw.length;
-          _approvals = flowRaw
-              .whereType<Map<dynamic, dynamic>>()
-              .map(
-                (Map<dynamic, dynamic> m) => SecondClassApproval.fromServerJson(
-                  Map<String, dynamic>.from(m),
-                  fallbackStatus: 0,
-                ),
-              )
-              .toList(growable: false);
         }
       } catch (e, st) {
         _log.warning('approvals.count_fallback', error: e, stackTrace: st);
@@ -679,6 +671,8 @@ class SecondClassController extends ChangeNotifier {
 
       if (recentRes is List<SecondClassActivity>) {
         mergeList(recentRes);
+      } else if (recentRes != null) {
+        _log.warning('square.search_recent_partial_failed', error: recentRes);
       }
       bool hasMore = false;
       int nextPage = 1;
@@ -687,6 +681,8 @@ class SecondClassController extends ChangeNotifier {
         mergeList(serverRes.items);
         hasMore = serverRes.hasMore;
         nextPage = serverRes.nextPage;
+      } else if (serverRes != null) {
+        _log.warning('square.search_server_partial_failed', error: serverRes);
       }
 
       return (
@@ -1112,9 +1108,7 @@ class SecondClassController extends ChangeNotifier {
       enrolledCount:
           parsed.enrolledCount > 0 ? parsed.enrolledCount : base.enrolledCount,
       capacity: parsed.capacity > 0 ? parsed.capacity : base.capacity,
-      isEnrolled: parsed.isEnrollmentRejected
-          ? false
-          : (parsed.isEnrolled || base.isEnrolled),
+      isEnrolled: parsed.isEnrollmentRejected ? false : parsed.isEnrolled,
       enrolStatusText: parsed.enrolStatusText.isNotEmpty
           ? parsed.enrolStatusText
           : base.enrolStatusText,
@@ -1194,6 +1188,7 @@ class SecondClassController extends ChangeNotifier {
 
   /// 加载审批列表（`spzt`: `0` 待办、`1` 已通过、`2` 未通过）。
   Future<List<SecondClassApproval>> loadApprovals({int spzt = 0}) async {
+    final int mySeq = ++_approvalsReqSeq;
     _loadingApprovals = true;
     notifyListeners();
     try {
@@ -1215,6 +1210,7 @@ class SecondClassController extends ChangeNotifier {
                 )
                 .toList(growable: false)
           : const <SecondClassApproval>[];
+      if (mySeq != _approvalsReqSeq) return _approvals;
       _approvals = list;
       if (spzt == 0 &&
           _overview != null &&
@@ -1231,8 +1227,10 @@ class SecondClassController extends ChangeNotifier {
       }
       return list;
     } finally {
-      _loadingApprovals = false;
-      notifyListeners();
+      if (mySeq == _approvalsReqSeq) {
+        _loadingApprovals = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -1535,6 +1533,10 @@ class SecondClassController extends ChangeNotifier {
     // 2) 服务端忽略 xmxh（或签到记录本身无搜索参数）→ 自动分页扫描全量并在本地匹配
     final List<SecondClassActivityRecord> all =
         List<SecondClassActivityRecord>.from(cachedRecords);
+    final Set<String> seenKeys = <String>{
+      for (final SecondClassActivityRecord r in all)
+        '${r.title}::${r.subtitle}::${r.extra}::${r.time}',
+    };
     int? myCount;
     bool complete = cacheComplete;
     const int pageSize = 20;
@@ -1557,15 +1559,18 @@ class SecondClassController extends ChangeNotifier {
         complete = true;
         break;
       }
-      // 防止服务端末页重复循环返回相同条目
-      if (all.isNotEmpty &&
-          res.records.first.title == all.first.title &&
-          res.records.first.subtitle == all.first.subtitle &&
-          nextPage > 0) {
+      int addedThisPage = 0;
+      for (final SecondClassActivityRecord r in res.records) {
+        final String key = '${r.title}::${r.subtitle}::${r.extra}::${r.time}';
+        if (seenKeys.add(key)) {
+          all.add(r);
+          addedThisPage++;
+        }
+      }
+      if (addedThisPage == 0) {
         complete = true;
         break;
       }
-      all.addAll(res.records);
       onProgress?.call(all.length);
       if (!res.hasMore) {
         complete = true;
@@ -1700,9 +1705,20 @@ class SecondClassController extends ChangeNotifier {
         code: 'transcript_url_empty',
       );
     }
+    final Uri baseUri = Uri.parse(baseUrl);
     final Uri resolved = rawStr.startsWith('http')
         ? Uri.parse(rawStr)
-        : Uri.parse(baseUrl).resolve(rawStr);
+        : baseUri.resolve(rawStr);
+    final String scheme = resolved.scheme.toLowerCase();
+    final String host = resolved.host.toLowerCase();
+    final String allowedHost = CampusHosts.secondClass.toLowerCase();
+    if ((scheme != 'http' && scheme != 'https') ||
+        (host != allowedHost && !host.endsWith('.$allowedHost'))) {
+      throw const CampusServiceError(
+        '成绩单下载链接异常，已安全拦截',
+        code: 'transcript_url_invalid',
+      );
+    }
     final Response<dynamic> res = await _auth.execute(
       _contract,
       () => RequestOptions(
@@ -1717,8 +1733,20 @@ class SecondClassController extends ChangeNotifier {
       endpoint: 'transcript.pdf',
     );
     final Object? bytes = res.data;
-    if (bytes is! List<int> || bytes.isEmpty) {
+    if (bytes is! List<int> || bytes.length < 5) {
       throw const CampusServiceError('成绩单 PDF 文件为空', code: 'transcript_empty');
+    }
+    final bool isPdf =
+        bytes[0] == 0x25 && // %
+        bytes[1] == 0x50 && // P
+        bytes[2] == 0x44 && // D
+        bytes[3] == 0x46 && // F
+        bytes[4] == 0x2D; // -
+    if (!isPdf) {
+      throw const CampusServiceError(
+        '服务端返回的不是有效 PDF 成绩单文件',
+        code: 'transcript_not_pdf',
+      );
     }
     final Directory dir = await getApplicationCacheDirectory();
     final File out = File(

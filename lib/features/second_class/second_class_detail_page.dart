@@ -39,6 +39,8 @@ class _SecondClassDetailPageState extends State<SecondClassDetailPage> {
   late SecondClassActivity _act = widget.activity;
   bool _loadingDetail = false;
   bool _submitting = false;
+  int _detailSeq = 0;
+  int _actionVersion = 0;
   String? _detailHint;
 
   @override
@@ -51,6 +53,8 @@ class _SecondClassDetailPageState extends State<SecondClassDetailPage> {
 
   Future<void> _loadDetail() async {
     if (_act.id.isEmpty) return;
+    final int mySeq = ++_detailSeq;
+    final int myActionVer = _actionVersion;
     setState(() {
       _loadingDetail = true;
       _detailHint = null;
@@ -58,12 +62,17 @@ class _SecondClassDetailPageState extends State<SecondClassDetailPage> {
     try {
       final SecondClassActivity fetched = await widget.controller
           .fetchActivityDetail(_act);
-      if (!mounted) return;
+      if (!mounted || mySeq != _detailSeq) return;
+      if (myActionVer != _actionVersion) return;
       setState(() => _act = fetched);
     } catch (_) {
-      if (mounted) setState(() => _detailHint = '未能拉取完整详情，已展示基础信息');
+      if (mounted && mySeq == _detailSeq) {
+        setState(() => _detailHint = '未能拉取完整详情，已展示基础信息');
+      }
     } finally {
-      if (mounted) setState(() => _loadingDetail = false);
+      if (mounted && mySeq == _detailSeq) {
+        setState(() => _loadingDetail = false);
+      }
     }
   }
 
@@ -87,6 +96,7 @@ class _SecondClassDetailPageState extends State<SecondClassDetailPage> {
       final bool next = !_act.collected;
       await widget.controller.toggleCollect(_act.id, collect: next);
       if (!mounted) return;
+      _actionVersion++;
       final SecondClassActivity nextAct = _act.copyWith(collected: next);
       setState(() => _act = nextAct);
       widget.controller.updateCachedActivity(nextAct);
@@ -104,6 +114,7 @@ class _SecondClassDetailPageState extends State<SecondClassDetailPage> {
     try {
       final String msg = await widget.controller.enrolActivity(_act.id);
       if (!mounted) return;
+      _actionVersion++;
       final SecondClassActivity nextAct = _act.copyWith(
         isEnrolled: true,
         enrolStatusText: msg,
@@ -145,6 +156,7 @@ class _SecondClassDetailPageState extends State<SecondClassDetailPage> {
     try {
       final String msg = await widget.controller.cancelEnrol(_act.id);
       if (!mounted) return;
+      _actionVersion++;
       final SecondClassActivity nextAct = _act.copyWith(
         isEnrolled: false,
         enrolStatusText: '',
@@ -847,6 +859,8 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
 
   static const List<String> _tabLabels = <String>['报名名单', '签到记录', '成绩公示'];
 
+  int _recordsReqSeq = 0;
+
   @override
   void initState() {
     super.initState();
@@ -883,6 +897,7 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
     }
     final int targetTab = _activeTab;
     final int targetPage = reset ? 0 : _page + 1;
+    final int myReq = ++_recordsReqSeq;
     try {
       final SecondClassRecordsPage res = await widget.controller
           .fetchActivityRecordsPage(
@@ -891,7 +906,7 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
             tab: targetTab,
             page: targetPage,
           );
-      if (!mounted || targetTab != _activeTab) return;
+      if (!mounted || targetTab != _activeTab || myReq != _recordsReqSeq) return;
       final List<SecondClassActivityRecord> nextList = reset
           ? res.records
           : <SecondClassActivityRecord>[..._records, ...res.records];
@@ -908,7 +923,7 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
         _loadingMore = false;
       });
     } catch (_) {
-      if (!mounted || targetTab != _activeTab) return;
+      if (!mounted || targetTab != _activeTab || myReq != _recordsReqSeq) return;
       setState(() {
         _loading = false;
         _loadingMore = false;
@@ -926,6 +941,7 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
       return;
     }
     final int targetTab = _activeTab;
+    final int myReq = ++_recordsReqSeq;
     final List<SecondClassActivityRecord> cached =
         _allCacheByTab[targetTab] ?? const <SecondClassActivityRecord>[];
     final bool complete = _cacheCompleteByTab[targetTab] == true;
@@ -953,11 +969,13 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
         cachedRecords: cached,
         cacheComplete: complete,
         onProgress: (int count) {
-          if (!mounted || targetTab != _activeTab) return;
+          if (!mounted || targetTab != _activeTab || myReq != _recordsReqSeq) {
+            return;
+          }
           setState(() => _scanProgress = count);
         },
       );
-      if (!mounted || targetTab != _activeTab) return;
+      if (!mounted || targetTab != _activeTab || myReq != _recordsReqSeq) return;
       if (res.scannedAll.isNotEmpty) {
         _allCacheByTab[targetTab] = res.scannedAll;
         _cacheCompleteByTab[targetTab] = res.scannedComplete;
@@ -972,7 +990,7 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
         _searching = false;
       });
     } catch (_) {
-      if (!mounted || targetTab != _activeTab) return;
+      if (!mounted || targetTab != _activeTab || myReq != _recordsReqSeq) return;
       setState(() {
         _loading = false;
         _searching = false;
@@ -1000,6 +1018,7 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
 
   void _switchTab(int next, {bool animatePage = true}) {
     if (next == _activeTab) return;
+    _recordsReqSeq++;
     setState(() {
       _activeTab = next;
       _records = <SecondClassActivityRecord>[];
@@ -1473,17 +1492,30 @@ class _SecondClassEvaluationPageState
     super.dispose();
   }
 
+  String? _loadError;
+
   Future<void> _load() async {
-    setState(() => _loading = true);
-    final res = await widget.controller.fetchEvaluationsAndTags(
-      widget.activity.id,
-    );
-    if (!mounted) return;
     setState(() {
-      _items = res.items;
-      _tags = res.tags;
-      _loading = false;
+      _loading = true;
+      _loadError = null;
     });
+    try {
+      final res = await widget.controller.fetchEvaluationsAndTags(
+        widget.activity.id,
+      );
+      if (!mounted) return;
+      setState(() {
+        _items = res.items;
+        _tags = res.tags;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loadError = '课程评价加载失败，请稍后重试';
+        _loading = false;
+      });
+    }
   }
 
   Future<void> _submit() async {
@@ -1508,6 +1540,12 @@ class _SecondClassEvaluationPageState
           context,
         ).showSnackBar(SnackBar(content: Text(e.message)));
       }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('提交评价失败，请稍后重试')));
+      }
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -1520,7 +1558,24 @@ class _SecondClassEvaluationPageState
       appBar: AppBar(title: const Text('课程评价')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : ListView(
+          : _loadError != null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(_loadError!),
+                        const SizedBox(height: 12),
+                        FilledButton(
+                          onPressed: _load,
+                          child: const Text('重试'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
               children: <Widget>[
                 PrismCard(
@@ -1976,6 +2031,9 @@ class _SecondClassWebPageState extends State<SecondClassWebPage> {
                 (uri.scheme != 'http' && uri.scheme != 'https')) {
               return NavigationDecision.prevent;
             }
+            if (!req.isMainFrame) {
+              return NavigationDecision.navigate;
+            }
             final DateTime now = DateTime.now();
             if (now.difference(_lastNavAt).inMilliseconds < 700) {
               _rapidNavCount++;
@@ -2000,7 +2058,9 @@ class _SecondClassWebPageState extends State<SecondClassWebPage> {
               if (restored.host.toLowerCase() ==
                   CampusHosts.authserver.toLowerCase()) {
                 unawaited(
-                  ctrl.loadRequest(restored.replace(scheme: 'https')),
+                  ctrl
+                      .loadRequest(restored.replace(scheme: 'https'))
+                      .catchError((_) {}),
                 );
                 return NavigationDecision.prevent;
               }
@@ -2008,7 +2068,11 @@ class _SecondClassWebPageState extends State<SecondClassWebPage> {
             if (uri.scheme == 'http' &&
                 uri.host.toLowerCase() ==
                     CampusHosts.authserver.toLowerCase()) {
-              unawaited(ctrl.loadRequest(uri.replace(scheme: 'https')));
+              unawaited(
+                ctrl
+                    .loadRequest(uri.replace(scheme: 'https'))
+                    .catchError((_) {}),
+              );
               return NavigationDecision.prevent;
             }
             return NavigationDecision.navigate;

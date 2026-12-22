@@ -264,7 +264,7 @@ abstract final class TimetableScheduleEngine {
   /// 解析考试条目的具体起止时刻（兼容 `15:00-17:00`、`09:00~11:00`）。
   static ({DateTime? start, DateTime? end}) examWindowFor(ExamItem exam) {
     final RegExpMatch? m = RegExp(
-      r'(\d{1,2}):(\d{2})\s*[-~—]\s*(\d{1,2}):(\d{2})',
+      r'(\d{1,2}):(\d{2})\s*[-~～—–]\s*(\d{1,2}):(\d{2})',
     ).firstMatch(exam.timeRange);
     if (m == null) return (start: null, end: null);
     final DateTime start = DateTime(

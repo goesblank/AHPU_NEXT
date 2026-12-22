@@ -263,10 +263,12 @@ class NativeBridge {
   /// 通过 Android 原生 `CookieManager` 读取指定 URL 的完整 Cookie（包含 `HttpOnly` 的 `JSESSIONID`）。
   Future<String> getWebViewCookies(String url) async {
     try {
-      final String? raw = await _channel.invokeMethod<String>(
-        'getWebViewCookies',
-        <String, Object?>{'url': url},
-      );
+      final String? raw = await _channel
+          .invokeMethod<String>(
+            'getWebViewCookies',
+            <String, Object?>{'url': url},
+          )
+          .timeout(const Duration(seconds: 6));
       return raw ?? '';
     } on MissingPluginException {
       return '';
@@ -420,7 +422,8 @@ class NativeBridge {
   Future<SystemProxyInfo> getNetworkProxyInfo() async {
     try {
       final Map<Object?, Object?>? raw = await _channel
-          .invokeMapMethod<Object?, Object?>('getSystemProxy');
+          .invokeMapMethod<Object?, Object?>('getSystemProxy')
+          .timeout(const Duration(seconds: 5));
       if (raw == null) return const SystemProxyInfo();
       final String host = '${raw['host'] ?? ''}'.trim();
       final int port = (raw['port'] is int)
@@ -467,7 +470,8 @@ class NativeBridge {
               'timeoutMs': timeout.inMilliseconds,
               'proxyMode': proxyMode,
             },
-          );
+          )
+          .timeout(timeout + const Duration(seconds: 8));
       if (raw == null) return null;
       final String route = '${raw['route'] ?? ''}';
       final int elapsedMs = (raw['elapsedMs'] is num)
@@ -521,7 +525,8 @@ class NativeBridge {
               'headers': headers,
               'timeoutMs': timeout.inMilliseconds,
             },
-          );
+          )
+          .timeout(timeout * 2 + const Duration(seconds: 15));
       if (raw == null) return null;
       return NativeDownloadResult(
         ok: raw['ok'] == true,

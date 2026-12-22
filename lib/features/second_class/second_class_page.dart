@@ -165,6 +165,12 @@ class _SecondClassPageState extends State<SecondClassPage>
           context,
         ).showSnackBar(SnackBar(content: Text(e.message)));
       }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('学分重算失败，请稍后重试')));
+      }
     }
   }
 
@@ -510,19 +516,29 @@ class _SecondClassPageState extends State<SecondClassPage>
                       Expanded(
                         child: FilledButton(
                           onPressed: () {
-                              final double total =
-                                  double.tryParse(totalCtrl.text.trim()) ?? 160;
-                              final double term =
-                                  double.tryParse(termCtrl.text.trim()) ?? 32;
+                              double parseNonNeg(String raw, double fallback) {
+                                final double? v = double.tryParse(raw.trim());
+                                if (v == null || !v.isFinite || v < 0) {
+                                  return fallback;
+                                }
+                                return v;
+                              }
+                              final double total = parseNonNeg(
+                                totalCtrl.text,
+                                cur.totalTarget,
+                              );
+                              final double term = parseNonNeg(
+                                termCtrl.text,
+                                cur.termTarget,
+                              );
                               final Map<FiveEduCategory, double> cats =
                                   <FiveEduCategory, double>{
                                     for (final FiveEduCategory c
                                         in FiveEduCategory.values)
-                                      c:
-                                          double.tryParse(
-                                            catCtrls[c]!.text.trim(),
-                                          ) ??
-                                          (cur.categoryTargets[c] ?? 0),
+                                      c: parseNonNeg(
+                                        catCtrls[c]!.text,
+                                        cur.categoryTargets[c] ?? 0,
+                                      ),
                                   };
                               Navigator.of(ctx).pop();
                               unawaited(
@@ -550,7 +566,15 @@ class _SecondClassPageState extends State<SecondClassPage>
           },
         );
       },
-    );
+    ).whenComplete(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        totalCtrl.dispose();
+        termCtrl.dispose();
+        for (final TextEditingController c in catCtrls.values) {
+          c.dispose();
+        }
+      });
+    });
   }
 
   void _openNoticeDetail(SecondClassNotice notice) {
@@ -1376,29 +1400,33 @@ class _SecondClassTranscriptPageState
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    final SecondClassOverview? ov = widget.controller.overview;
-    final Map<FiveEduCategory, double> byCat = ov?.hoursByCategory ?? const {};
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (BuildContext context, _) {
+        final SecondClassOverview? ov = widget.controller.overview;
+        final Map<FiveEduCategory, double> byCat =
+            ov?.hoursByCategory ?? const {};
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('第二课堂成绩单'),
-        actions: <Widget>[
-          TextButton.icon(
-            onPressed: _exporting ? null : _exportPdf,
-            icon: _exporting
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.picture_as_pdf_outlined, size: 18),
-            label: const Text('导出 PDF'),
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text('第二课堂成绩单'),
+            actions: <Widget>[
+              TextButton.icon(
+                onPressed: _exporting ? null : _exportPdf,
+                icon: _exporting
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                label: const Text('导出 PDF'),
+              ),
+            ],
           ),
-        ],
-      ),
-      body: ov == null
-          ? const Center(child: Text('请先在学分总览页同步数据'))
-          : ListView(
+          body: ov == null
+              ? const Center(child: Text('请先在学分总览页同步数据'))
+              : ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
               children: <Widget>[
                 PrismCard(
@@ -1514,6 +1542,7 @@ class _SecondClassApprovalPage extends StatefulWidget {
 
 class _SecondClassApprovalPageState extends State<_SecondClassApprovalPage> {
   int _spzt = 0;
+  bool _submitting = false;
 
   @override
   void initState() {
@@ -1525,35 +1554,44 @@ class _SecondClassApprovalPageState extends State<_SecondClassApprovalPage> {
   }
 
   Future<void> _handleReview(SecondClassApproval item, int status) async {
+    if (_submitting) return;
     final TextEditingController ctrl = TextEditingController(
       text: status == 1 ? '同意' : '',
     );
-    final bool? ok = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext ctx) => AlertDialog(
-        title: Text(status == 1 ? '同意审批' : '退回审批'),
-        content: TextField(
-          controller: ctrl,
-          decoration: const InputDecoration(labelText: '审批意见'),
+    final bool? ok;
+    final String advice;
+    try {
+      ok = await showDialog<bool>(
+        context: context,
+        builder: (BuildContext ctx) => AlertDialog(
+          title: Text(status == 1 ? '同意审批' : '退回审批'),
+          content: TextField(
+            controller: ctrl,
+            decoration: const InputDecoration(labelText: '审批意见'),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('确认提交'),
+            ),
+          ],
         ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('确认提交'),
-          ),
-        ],
-      ),
-    );
+      );
+      advice = ctrl.text;
+    } finally {
+      WidgetsBinding.instance.addPostFrameCallback((_) => ctrl.dispose());
+    }
     if (ok != true || !mounted) return;
+    setState(() => _submitting = true);
     try {
       final String msg = await widget.controller.submitApproval(
         item: item,
         status: status,
-        advice: ctrl.text,
+        advice: advice,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
@@ -1564,6 +1602,14 @@ class _SecondClassApprovalPageState extends State<_SecondClassApprovalPage> {
           context,
         ).showSnackBar(SnackBar(content: Text(e.message)));
       }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('提交审批失败，请稍后重试')));
+      }
+    } finally {
+      if (mounted) setState(() => _submitting = false);
     }
   }
 
@@ -1657,14 +1703,18 @@ class _SecondClassApprovalPageState extends State<_SecondClassApprovalPage> {
                                     children: <Widget>[
                                       Expanded(
                                         child: OutlinedButton(
-                                          onPressed: () => _handleReview(a, 2),
+                                          onPressed: _submitting
+                                              ? null
+                                              : () => _handleReview(a, 2),
                                           child: const Text('退回'),
                                         ),
                                       ),
                                       const SizedBox(width: 10),
                                       Expanded(
                                         child: FilledButton(
-                                          onPressed: () => _handleReview(a, 1),
+                                          onPressed: _submitting
+                                              ? null
+                                              : () => _handleReview(a, 1),
                                           child: const Text('同意'),
                                         ),
                                       ),
@@ -1700,21 +1750,25 @@ class _SecondClassWarningDetailPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    final SecondClassOverview? ov = controller.overview;
-    final SecondClassWarningConfig cfg = controller.warningConfig;
-    final Map<FiveEduCategory, double> byCat = ov?.hoursByCategory ?? const {};
-    final Map<FiveEduCategory, double> gaps = ov?.gapsFor(cfg) ?? const {};
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (BuildContext context, _) {
+        final SecondClassOverview? ov = controller.overview;
+        final SecondClassWarningConfig cfg = controller.warningConfig;
+        final Map<FiveEduCategory, double> byCat =
+            ov?.hoursByCategory ?? const {};
+        final Map<FiveEduCategory, double> gaps = ov?.gapsFor(cfg) ?? const {};
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('预警详情'),
-        actions: <Widget>[
-          TextButton(onPressed: onEditConfig, child: const Text('设置标准')),
-        ],
-      ),
-      body: ov == null
-          ? const Center(child: Text('请先同步学分总览数据'))
-          : ListView(
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text('预警详情'),
+            actions: <Widget>[
+              TextButton(onPressed: onEditConfig, child: const Text('设置标准')),
+            ],
+          ),
+          body: ov == null
+              ? const Center(child: Text('请先同步学分总览数据'))
+              : ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
               children: <Widget>[
                 if (ov.stageWarnings.isNotEmpty) ...<Widget>[

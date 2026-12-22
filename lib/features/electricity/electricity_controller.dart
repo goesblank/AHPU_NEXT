@@ -38,6 +38,7 @@ class ElectricityController extends ChangeNotifier {
   List<ElecRecord> _history = <ElecRecord>[];
   String _cardAccount = '';
   bool _loading = false;
+  int _reqSeq = 0;
   bool _needsAuth = false;
   String? _error;
 
@@ -79,16 +80,18 @@ class ElectricityController extends ChangeNotifier {
   /// 保存或更换绑定宿舍，并立即刷新一次电费余额。
   Future<void> setRoom(ElecRoom nextRoom) async {
     final bool changed =
+        _room?.building.name != nextRoom.building.name ||
         _room?.building.value != nextRoom.building.value ||
         _room?.roomNo != nextRoom.roomNo;
     _room = nextRoom;
+    _reqSeq++;
     if (changed) {
       _history = <ElecRecord>[];
       await _cache.put('electricity', 'history', const <Object>[]);
     }
     await _cache.put('electricity', 'room', nextRoom.toJson());
     notifyListeners();
-    await refresh();
+    await refresh(force: true);
   }
 
   /// 从一卡通 WebView 授权页同步 Cookie 与新中新内部 `account` 编号。
@@ -131,10 +134,11 @@ class ElectricityController extends ChangeNotifier {
   }
 
   /// 刷新当前绑定宿舍的电费余额（元）并记录至 30 天本地趋势。
-  Future<void> refresh() async {
+  Future<void> refresh({bool force = false}) async {
     final ElecRoom? target = _room;
-    if (target == null || _loading) return;
+    if (target == null || (_loading && !force)) return;
 
+    final int mySeq = ++_reqSeq;
     _loading = true;
     _error = null;
     notifyListeners();
@@ -143,6 +147,7 @@ class ElectricityController extends ChangeNotifier {
       String account = _cardAccount;
       if (account.isEmpty) {
         final String? discovered = await _discoverCardAccount();
+        if (mySeq != _reqSeq) return;
         if (discovered != null && discovered.isNotEmpty) {
           account = discovered;
           _cardAccount = discovered;
@@ -151,6 +156,7 @@ class ElectricityController extends ChangeNotifier {
       }
 
       final double balance = await _queryRoomBalance(target, account: account);
+      if (mySeq != _reqSeq) return;
       final ElecRecord record = ElecRecord(
         balanceYuan: balance,
         recordedAt: DateTime.now(),
@@ -164,6 +170,7 @@ class ElectricityController extends ChangeNotifier {
       );
       _log.info('electricity.refreshed');
     } on CampusAuthError catch (e, st) {
+      if (mySeq != _reqSeq) return;
       _needsAuth = true;
       _error = e.message;
       _log.warning(
@@ -173,6 +180,7 @@ class ElectricityController extends ChangeNotifier {
         stackTrace: st,
       );
     } on CampusException catch (e, st) {
+      if (mySeq != _reqSeq) return;
       _error = e.message;
       _log.warning(
         'electricity.campus_error',
@@ -185,6 +193,7 @@ class ElectricityController extends ChangeNotifier {
         stackTrace: e.originalStackTrace ?? st,
       );
     } catch (error, stackTrace) {
+      if (mySeq != _reqSeq) return;
       _error = '宿舍电费查询失败，请检查网络或重新授权一卡通';
       _log.warning(
         'electricity.refresh_failed',
@@ -192,16 +201,22 @@ class ElectricityController extends ChangeNotifier {
         stackTrace: stackTrace,
       );
     } finally {
-      _loading = false;
-      notifyListeners();
+      if (mySeq == _reqSeq) {
+        _loading = false;
+        notifyListeners();
+      }
     }
   }
 
   void _appendRecord(ElecRecord next) {
-    // 同一分钟内重复采样直接替换，保留最多 90 天采样点
-    if (_history.isNotEmpty &&
-        next.recordedAt.difference(_history.last.recordedAt).inMinutes < 5) {
-      _history[_history.length - 1] = next;
+    // 5 分钟内重复采样直接替换（排除时钟回拨导致的负差值），保留最多 90 天采样点
+    if (_history.isNotEmpty) {
+      final Duration diff = next.recordedAt.difference(_history.last.recordedAt);
+      if (diff.inMinutes >= 0 && diff.inMinutes < 5) {
+        _history[_history.length - 1] = next;
+      } else {
+        _history.add(next);
+      }
     } else {
       _history.add(next);
     }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ahpu_next/core/auth/ahpu_auth_engine.dart';
@@ -634,6 +635,52 @@ void main() {
       );
       expect(AppUpdateService.compareSemver('v0.1.11-rc.1', '0.1.10'), 1);
       expect(AppUpdateService.compareSemver('v0.1.10', '0.1.10'), 0);
+    });
+  });
+
+  group('Stage 2 P1: DiagnosticRedactor & HotCache Concurrency', () {
+    test('redacts 10-digit AHPU student ID and URL-encoded tokens without harming unix timestamps', () {
+      const String sample =
+          'sid=3241234567&token%3DSECRET123&ts=1734864000&room=605';
+      final String redacted = DiagnosticRedactor.redactText(sample);
+      expect(redacted, isNot(contains('3241234567')));
+      expect(redacted, contains('324****567'));
+      expect(redacted, isNot(contains('SECRET123')));
+      expect(redacted, contains('token%3D***'));
+      expect(redacted, contains('1734864000'));
+    });
+
+    test('HotCache concurrent loadPartition does not resurrect cleared or overwrite newer puts', () async {
+      final Directory tmp = await Directory.systemTemp.createTemp('ahpu_cache_');
+      addTearDown(() async {
+        if (await tmp.exists()) {
+          await tmp.delete(recursive: true);
+        }
+      });
+      final File pFile = File('${tmp.path}${Platform.pathSeparator}demo.json');
+      await pFile.writeAsString(jsonEncode(<String, Object?>{'k': 'old', 'onlyDisk': 'yes'}));
+
+      final Completer<Directory?> gate = Completer<Directory?>();
+      final HotCache cache = HotCache(resolveRootDir: () => gate.future);
+
+      final Future<void> loadFut = cache.loadPartition('demo');
+      final Future<void> clearFut = cache.clearPartition('demo');
+      gate.complete(tmp);
+      await Future.wait<void>(<Future<void>>[loadFut, clearFut]);
+
+      expect(cache.getSync<String>('demo', 'k'), isNull);
+      expect(cache.getSync<String>('demo', 'onlyDisk'), isNull);
+
+      final Completer<Directory?> gate2 = Completer<Directory?>();
+      await pFile.writeAsString(jsonEncode(<String, Object?>{'k': 'disk', 'extra': 'kept'}));
+      final HotCache cache2 = HotCache(resolveRootDir: () => gate2.future);
+      final Future<void> load2 = cache2.loadPartition('demo');
+      final Future<void> put2 = cache2.put('demo', 'k', 'newMem');
+      gate2.complete(tmp);
+      await Future.wait<void>(<Future<void>>[load2, put2]);
+
+      expect(cache2.getSync<String>('demo', 'k'), 'newMem');
+      expect(cache2.getSync<String>('demo', 'extra'), 'kept');
     });
   });
 }

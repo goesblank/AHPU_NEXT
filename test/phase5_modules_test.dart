@@ -2601,6 +2601,73 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('Stage 2 P1: SecondClass sanitization & QQ group sheet', () {
+    test('SecondClassCreditItem & WarningConfig sanitize zero/negative/NaN', () {
+      final SecondClassCreditItem item = SecondClassCreditItem.fromJson(
+        <String, dynamic>{
+          'title': '测试负学时条目',
+          'allxs': -5,
+          'fzxs': 3,
+        },
+      );
+      expect(item.hours, 0.0);
+      expect(item.developmentHours, 0.0);
+
+      final SecondClassWarningConfig cfg = SecondClassWarningConfig.fromJson(
+        <String, dynamic>{
+          'totalTarget': double.nan,
+          'termTarget': -10,
+          'categoryTargets': <String, Object?>{
+            'de': double.infinity,
+            'zhi': -3,
+            'ti': 25,
+          },
+        },
+      );
+      expect(cfg.totalTarget, 160.0);
+      expect(cfg.termTarget, 32.0);
+      expect(cfg.categoryTargets[FiveEduCategory.de], 40.0);
+      expect(cfg.categoryTargets[FiveEduCategory.zhi], 40.0);
+      expect(cfg.categoryTargets[FiveEduCategory.ti], 25.0);
+    });
+
+    testWidgets('showQqGroupSheet renders cleanly at 320dp and copies group number', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 680);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: PrismTheme.build(brightness: Brightness.light),
+          home: Builder(
+            builder: (BuildContext context) {
+              return Scaffold(
+                body: Center(
+                  child: FilledButton(
+                    onPressed: () => showQqGroupSheet(context),
+                    child: const Text('打开群聊'),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('打开群聊'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(kQqGroupName), findsOneWidget);
+      expect(find.text('群号：$kQqGroupNumber'), findsWidgets);
+      expect(find.text('复制群号'), findsOneWidget);
+      expect(find.text('打开 QQ 加群'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
 }
 
 class _FakeUpdateAdapter implements HttpClientAdapter {

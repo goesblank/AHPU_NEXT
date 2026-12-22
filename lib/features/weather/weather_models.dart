@@ -347,11 +347,21 @@ class CampusWeatherSnapshot {
       );
     }
 
+    HourlyWeather? curHour;
+    for (final HourlyWeather hw in hourly) {
+      if (hw.time.year == fetchedAt.year &&
+          hw.time.month == fetchedAt.month &&
+          hw.time.day == fetchedAt.day &&
+          hw.time.hour == fetchedAt.hour) {
+        curHour = hw;
+        break;
+      }
+    }
+    curHour ??= hourly.isNotEmpty ? hourly.first : null;
     final int curCode = sanitizeHourlyWeatherCode(
       weatherCode: _toInt(current['weather_code']) ?? 0,
-      precipitationMm: hourly.isNotEmpty ? hourly.first.precipitationMm : 0,
-      precipitationProbability:
-          hourly.isNotEmpty ? hourly.first.precipitationProbability : 0,
+      precipitationMm: curHour?.precipitationMm ?? 0,
+      precipitationProbability: curHour?.precipitationProbability ?? 0,
     );
 
     return CampusWeatherSnapshot(
@@ -427,8 +437,14 @@ class CampusWeatherSnapshot {
     for (final Object? row in (data['tempchart'] as List<dynamic>? ?? const <dynamic>[])) {
       if (row is! Map) continue;
       final String rawTime = '${row['time'] ?? ''}'.trim().replaceAll('/', '-');
-      if (rawTime.length < 8) continue;
-      tempChartByDate[rawTime] = (
+      final List<String> parts = rawTime.split('-');
+      if (parts.length != 3) continue;
+      final int? y = int.tryParse(parts[0]);
+      final int? mo = int.tryParse(parts[1]);
+      final int? d = int.tryParse(parts[2]);
+      if (y == null || mo == null || d == null) continue;
+      final String normKey = _dateKey(DateTime(y, mo, d));
+      tempChartByDate[normKey] = (
         max: _nmcDouble(row['max_temp']),
         min: _nmcDouble(row['min_temp']),
       );

@@ -79,11 +79,13 @@ Map<String, dynamic> buildWidgetSyncPayload({
 
   final TimetableSettings ttCfg = timetable.settings;
 
-  // 天气联动（严格遵守用户总开关与小组件天气开关，聚焦下一节课 ±30 分钟窗口；晴好天气 tip 为空字符串）
+  // 天气联动（严格遵守用户总开关、小组件天气开关与新鲜度校验；晴好天气 tip 为空字符串）
   final bool weatherActive = weather.enabled && ttCfg.widgetShowWeather;
-  final CampusWeatherSnapshot? weatherSnap = weatherActive
+  final CampusWeatherSnapshot? rawWeather = weatherActive
       ? weather.current
       : null;
+  final CampusWeatherSnapshot? weatherSnap =
+      (rawWeather != null && !rawWeather.isStaleAt(clock)) ? rawWeather : null;
   WeatherTravelTip? travelTip;
   final ({DateTime start, DateTime end})? nextWin = plan.nextWeatherWindow;
   if (weatherSnap != null && nextWin != null) {
@@ -232,6 +234,9 @@ Map<String, dynamic> _encodeElectricity(ElectricityController? ctrl) {
   };
 }
 
+int _stableCourseColorIndex(String name) =>
+    name.codeUnits.fold<int>(0, (int a, int b) => a + b * 31).abs() % 8;
+
 Map<String, dynamic> _encodeCourseState(ScheduledCourseState st) {
   final ScheduledClass sc = st.item;
   final String compactRoom = _compactWidgetRoom(sc.slot.room);
@@ -247,7 +252,7 @@ Map<String, dynamic> _encodeCourseState(ScheduledCourseState st) {
     'startMinutes': st.startMinutes,
     'endMinutes': st.endMinutes,
     'isEndingCourse': st.isEndingCourse,
-    'colorIndex': sc.course.name.hashCode.abs() % 8,
+    'colorIndex': _stableCourseColorIndex(sc.course.name),
   };
 }
 
@@ -278,7 +283,7 @@ Map<String, dynamic> _encodeRawCourse(
     'startMinutes': _hhmmToMinutes(start),
     'endMinutes': _hhmmToMinutes(end),
     'isEndingCourse': isEndingCourse,
-    'colorIndex': sc.course.name.hashCode.abs() % 8,
+    'colorIndex': _stableCourseColorIndex(sc.course.name),
   };
 }
 

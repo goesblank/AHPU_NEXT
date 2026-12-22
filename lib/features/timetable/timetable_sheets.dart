@@ -335,13 +335,25 @@ void showTimetableCourseFormSheet(
   int day = firstSlot?.dayOfWeek ?? DateTime.now().weekday;
   int startNode = firstSlot?.startNode ?? 1;
   int endNode = firstSlot?.endNode ?? 2;
-  int startWeek = firstSlot != null && firstSlot.weeks.isNotEmpty
-      ? firstSlot.weeks.first
-      : 1;
-  int endWeek = firstSlot != null && firstSlot.weeks.isNotEmpty
-      ? firstSlot.weeks.last
-      : 16;
+  final List<int> initialWeeks = firstSlot != null && firstSlot.weeks.isNotEmpty
+      ? List<int>.unmodifiable(firstSlot.weeks)
+      : const <int>[];
+  int startWeek = initialWeeks.isNotEmpty ? initialWeeks.first : 1;
+  int endWeek = initialWeeks.isNotEmpty ? initialWeeks.last : 16;
   int weekParity = 0; // 0 全部, 1 单周, 2 双周
+  bool weekRangeDirty = false;
+  if (initialWeeks.length >= 2) {
+    final bool allOdd = initialWeeks.every((int w) => w.isOdd);
+    final bool allEven = initialWeeks.every((int w) => w.isEven);
+    final int expectedLen = <int>[
+      for (int w = startWeek; w <= endWeek; w++)
+        if ((!allOdd && !allEven) || (allOdd && w.isOdd) || (allEven && w.isEven))
+          w,
+    ].length;
+    if (expectedLen == initialWeeks.length) {
+      weekParity = allOdd ? 1 : (allEven ? 2 : 0);
+    }
+  }
 
   InputDecoration compactDropdownDecoration(String label) => InputDecoration(
     labelText: label,
@@ -488,6 +500,7 @@ void showTimetableCourseFormSheet(
                             setSheetState(() {
                               startWeek = v;
                               if (endWeek < startWeek) endWeek = startWeek;
+                              weekRangeDirty = true;
                             });
                           }
                         },
@@ -513,7 +526,10 @@ void showTimetableCourseFormSheet(
                         ),
                         onChanged: (int? v) {
                           if (v != null && v >= startWeek) {
-                            setSheetState(() => endWeek = v);
+                            setSheetState(() {
+                              endWeek = v;
+                              weekRangeDirty = true;
+                            });
                           }
                         },
                       ),
@@ -524,7 +540,10 @@ void showTimetableCourseFormSheet(
                 PrismSegmentedControl<int>(
                   height: 36,
                   selected: weekParity,
-                  onChanged: (int v) => setSheetState(() => weekParity = v),
+                  onChanged: (int v) => setSheetState(() {
+                    weekParity = v;
+                    weekRangeDirty = true;
+                  }),
                   items: const <PrismSegmentItem<int>>[
                     PrismSegmentItem<int>(value: 0, label: '全部周'),
                     PrismSegmentItem<int>(value: 1, label: '仅单周'),
@@ -536,13 +555,16 @@ void showTimetableCourseFormSheet(
                   onPressed: () {
                     final String title = nameCtrl.text.trim();
                     if (title.isEmpty) return;
-                    final List<int> weeks = <int>[
-                      for (int w = startWeek; w <= endWeek; w++)
-                        if (weekParity == 0 ||
-                            (weekParity == 1 && w.isOdd) ||
-                            (weekParity == 2 && w.isEven))
-                          w,
-                    ];
+                    final List<int> weeks =
+                        (!weekRangeDirty && initialWeeks.isNotEmpty)
+                        ? List<int>.from(initialWeeks)
+                        : <int>[
+                            for (int w = startWeek; w <= endWeek; w++)
+                              if (weekParity == 0 ||
+                                  (weekParity == 1 && w.isOdd) ||
+                                  (weekParity == 2 && w.isEven))
+                                w,
+                          ];
                     final CourseSlot nextSlot = CourseSlot(
                       dayOfWeek: day,
                       startNode: startNode,
@@ -582,7 +604,13 @@ void showTimetableCourseFormSheet(
         },
       );
     },
-  );
+  ).whenComplete(() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      nameCtrl.dispose();
+      teacherCtrl.dispose();
+      roomCtrl.dispose();
+    });
+  });
 }
 
 /// 删除单周或整门课程确认弹窗。

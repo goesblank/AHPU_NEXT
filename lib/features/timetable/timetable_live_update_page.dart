@@ -302,7 +302,9 @@ class _TimetableLiveUpdateSettingsPageState
                                   .requestNotificationPermission();
                             }
                             await widget.controller.updateSettings(
-                              s.copyWith(liveUpdatesEnabled: v),
+                              widget.controller.settings.copyWith(
+                                liveUpdatesEnabled: v,
+                              ),
                             );
                             await _refreshCapability();
                           },

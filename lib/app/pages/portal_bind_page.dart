@@ -254,6 +254,15 @@ class _PortalBindPageState extends State<PortalBindPage> {
         if (e.code == 'captcha_required') {
           _modeIndex = 1;
           _ensureWebController();
+          if (_pageCtrl.hasClients) {
+            unawaited(
+              _pageCtrl.animateToPage(
+                1,
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeOutCubic,
+              ),
+            );
+          }
         }
       });
     } catch (_) {
@@ -386,7 +395,9 @@ class _PortalBindPageState extends State<PortalBindPage> {
           ),
         );
       },
-    );
+    ).whenComplete(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) => ctrl.dispose());
+    });
   }
 
   @override
@@ -647,6 +658,15 @@ class _PortalBindPageState extends State<PortalBindPage> {
                             onPressed: () {
                               setState(() => _modeIndex = 1);
                               _ensureWebController();
+                              if (_pageCtrl.hasClients) {
+                                unawaited(
+                                  _pageCtrl.animateToPage(
+                                    1,
+                                    duration: const Duration(milliseconds: 240),
+                                    curve: Curves.easeOutCubic,
+                                  ),
+                                );
+                              }
                             },
                             icon: const Icon(Icons.public_rounded, size: 16),
                             label: const Text('改为网页认证 / 补签验证码 →'),

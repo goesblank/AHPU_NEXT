@@ -68,22 +68,38 @@ class SecureVault {
 
   final SecureStorageBackend _backend;
   final Map<String, String> _mirror = <String, String>{};
+  final Set<String> _mutatedDuringWarmUp = <String>{};
+  Future<void>? _warmUpInflight;
   bool _warmedUp = false;
 
-  /// 并行启动期预热全部安全键值至内存镜像。
-  Future<void> warmUp() async {
-    if (_warmedUp) return;
-    _warmedUp = true;
-    try {
-      final Map<String, String> all = await _backend.readAll();
-      _mirror.addAll(all);
-    } catch (error, stackTrace) {
-      _log.warning(
-        'vault.warmup_degraded',
-        error: error,
-        stackTrace: stackTrace,
-      );
-    }
+  /// 并行启动期预热全部安全键值至内存镜像（并发共享 Future，失败可重试且不覆盖并发写删）。
+  Future<void> warmUp() {
+    if (_warmedUp) return Future<void>.value();
+    final Future<void>? inflight = _warmUpInflight;
+    if (inflight != null) return inflight;
+    final Future<void> task = () async {
+      try {
+        final Map<String, String> all = await _backend.readAll();
+        for (final MapEntry<String, String> e in all.entries) {
+          if (!_mutatedDuringWarmUp.contains(e.key)) {
+            _mirror.putIfAbsent(e.key, () => e.value);
+          }
+        }
+        _warmedUp = true;
+      } catch (error, stackTrace) {
+        _warmedUp = false;
+        _log.warning(
+          'vault.warmup_degraded',
+          error: error,
+          stackTrace: stackTrace,
+        );
+      } finally {
+        _mutatedDuringWarmUp.clear();
+        _warmUpInflight = null;
+      }
+    }();
+    _warmUpInflight = task;
+    return task;
   }
 
   /// 同步读取内存镜像（预热后可用）。
@@ -111,6 +127,7 @@ class SecureVault {
 
   /// 写入安全键值并更新内存镜像。
   Future<void> write(String key, String value) async {
+    if (_warmUpInflight != null) _mutatedDuringWarmUp.add(key);
     _mirror[key] = value;
     try {
       await _backend.write(key, value);
@@ -126,6 +143,7 @@ class SecureVault {
 
   /// 删除指定安全键值。
   Future<void> delete(String key) async {
+    if (_warmUpInflight != null) _mutatedDuringWarmUp.add(key);
     _mirror.remove(key);
     try {
       await _backend.delete(key);

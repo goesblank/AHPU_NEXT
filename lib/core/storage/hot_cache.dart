@@ -25,6 +25,9 @@ class HotCache {
   final Map<String, Map<String, dynamic>> _partitions =
       <String, Map<String, dynamic>>{};
   final Set<String> _loadedPartitions = <String>{};
+  final Map<String, Future<void>> _loadInflight = <String, Future<void>>{};
+  final Map<String, int> _partitionWriteGen = <String, int>{};
+  final Map<String, int> _partitionClearGen = <String, int>{};
   final Map<String, Future<void>> _writeChains = <String, Future<void>>{};
   Directory? _cachedRoot;
 
@@ -52,36 +55,63 @@ class HotCache {
     );
   }
 
-  /// 确保单个分区已从磁盘加载到内存。
-  Future<void> loadPartition(String partition) async {
-    if (_loadedPartitions.contains(partition)) return;
-    _loadedPartitions.add(partition);
-    try {
-      final File? file = await _fileFor(partition);
-      if (file == null || !await file.exists()) {
-        _partitions.putIfAbsent(partition, () => <String, dynamic>{});
-        return;
-      }
-      final String raw = await file.readAsString();
-      if (raw.trim().isEmpty) {
-        _partitions.putIfAbsent(partition, () => <String, dynamic>{});
-        return;
-      }
-      final Object? decoded = jsonDecode(raw);
-      if (decoded is Map) {
-        _partitions[partition] = Map<String, dynamic>.from(decoded);
-      } else {
-        _partitions[partition] = <String, dynamic>{};
-      }
-    } catch (error, stackTrace) {
-      _log.warning(
-        'partition.load_degraded',
-        fields: <String, Object?>{'partition': partition},
-        error: error,
-        stackTrace: stackTrace,
-      );
-      _partitions.putIfAbsent(partition, () => <String, dynamic>{});
+  /// 确保单个分区已从磁盘加载到内存（并发调用共享同一 Future，且不覆盖加载期间的新写入）。
+  Future<void> loadPartition(String partition) {
+    if (_loadedPartitions.contains(partition)) {
+      return Future<void>.value();
     }
+    final Future<void>? inflight = _loadInflight[partition];
+    if (inflight != null) return inflight;
+    final int genAtStart = _partitionWriteGen[partition] ?? 0;
+    final int clearGenAtStart = _partitionClearGen[partition] ?? 0;
+    final Future<void> task = () async {
+      try {
+        final File? file = await _fileFor(partition);
+        if (file == null || !await file.exists()) {
+          _partitions.putIfAbsent(partition, () => <String, dynamic>{});
+          return;
+        }
+        final String raw = await file.readAsString();
+        if (raw.trim().isEmpty) {
+          _partitions.putIfAbsent(partition, () => <String, dynamic>{});
+          return;
+        }
+        final Object? decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          final Map<String, dynamic> diskMap = Map<String, dynamic>.from(
+            decoded,
+          );
+          if ((_partitionClearGen[partition] ?? 0) != clearGenAtStart) {
+            _partitions.putIfAbsent(partition, () => <String, dynamic>{});
+          } else if ((_partitionWriteGen[partition] ?? 0) == genAtStart) {
+            _partitions[partition] = diskMap;
+          } else {
+            final Map<String, dynamic> mem = _partitions.putIfAbsent(
+              partition,
+              () => <String, dynamic>{},
+            );
+            for (final MapEntry<String, dynamic> e in diskMap.entries) {
+              mem.putIfAbsent(e.key, () => e.value);
+            }
+          }
+        } else {
+          _partitions.putIfAbsent(partition, () => <String, dynamic>{});
+        }
+      } catch (error, stackTrace) {
+        _log.warning(
+          'partition.load_degraded',
+          fields: <String, Object?>{'partition': partition},
+          error: error,
+          stackTrace: stackTrace,
+        );
+        _partitions.putIfAbsent(partition, () => <String, dynamic>{});
+      } finally {
+        _loadedPartitions.add(partition);
+        _loadInflight.remove(partition);
+      }
+    }();
+    _loadInflight[partition] = task;
+    return task;
   }
 
   /// 同步读取内存中的热缓存值（供首帧无等待直出）。
@@ -101,6 +131,11 @@ class HotCache {
   /// 写入键值对：立即生效于内存并异步串行落盘。
   Future<void> put(String partition, String key, Object? value) async {
     await loadPartition(partition);
+    if (value != null) {
+      // 提前校验可序列化性，避免污染内存镜像导致该分区后续所有落盘失败
+      jsonEncode(value);
+    }
+    _partitionWriteGen[partition] = (_partitionWriteGen[partition] ?? 0) + 1;
     final Map<String, dynamic> bucket =
         _partitions.putIfAbsent(partition, () => <String, dynamic>{});
     if (value == null) {
@@ -117,6 +152,8 @@ class HotCache {
 
   /// 清空整个分区（内存 + 磁盘）。
   Future<void> clearPartition(String partition) async {
+    _partitionClearGen[partition] = (_partitionClearGen[partition] ?? 0) + 1;
+    _partitionWriteGen[partition] = (_partitionWriteGen[partition] ?? 0) + 1;
     _partitions[partition] = <String, dynamic>{};
     _loadedPartitions.add(partition);
     await _persistPartition(partition, deleteFile: true);

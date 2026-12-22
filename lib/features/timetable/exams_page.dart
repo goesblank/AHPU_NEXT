@@ -68,7 +68,9 @@ class _ExamsPageState extends State<ExamsPage> {
                         firstDate: DateTime(2025),
                         lastDate: DateTime(2030),
                       );
-                      if (d != null) setSheetState(() => pickedDate = d);
+                      if (d != null && ctx.mounted) {
+                        setSheetState(() => pickedDate = d);
+                      }
                     },
                   ),
                   TextField(
@@ -123,7 +125,14 @@ class _ExamsPageState extends State<ExamsPage> {
           },
         );
       },
-    );
+    ).whenComplete(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        nameCtrl.dispose();
+        timeCtrl.dispose();
+        roomCtrl.dispose();
+        seatCtrl.dispose();
+      });
+    });
   }
 
   void _openExamDetail(ExamItem exam) {

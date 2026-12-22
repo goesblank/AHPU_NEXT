@@ -83,8 +83,13 @@ class _BulletinPageState extends State<BulletinPage> {
           listenable: widget.controller,
           builder: (BuildContext ctx, _) {
             final PrismPalette p = PrismPalette.of(ctx);
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+            return SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                0,
+                20,
+                24 + MediaQuery.viewInsetsOf(ctx).bottom,
+              ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -145,7 +150,9 @@ class _BulletinPageState extends State<BulletinPage> {
           },
         );
       },
-    );
+    ).whenComplete(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) => ctrl.dispose());
+    });
   }
 
   void _openArticle(BulletinItem item) {
@@ -236,6 +243,27 @@ class _BulletinPageState extends State<BulletinPage> {
                         ),
                       ),
                     ],
+                  ),
+                ),
+              if (widget.controller.error != null &&
+                  widget.controller.items.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: ShapeDecoration(
+                      color: p.warningContainer,
+                      shape: PrismShape.rounded(PrismRadius.sm),
+                    ),
+                    child: Text(
+                      widget.controller.error!,
+                      style: PrismTypography.caption1.copyWith(
+                        color: p.onWarningContainer,
+                      ),
+                    ),
                   ),
                 ),
               Expanded(

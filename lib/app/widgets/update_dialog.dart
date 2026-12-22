@@ -54,7 +54,7 @@ class _AppUpdateSheetBodyState extends State<_AppUpdateSheetBody> {
     // 关闭弹窗不中断下载：若当前正在下载该版本，自动转入后台保活并保留通知栏进度
     final AppUpdateDownloadState st = widget.service.downloadState.value;
     if (st.isActive && st.matchesTag(widget.release.tag)) {
-      widget.service.moveToBackground();
+      Future<void>.microtask(() => widget.service.moveToBackground());
     }
     super.dispose();
   }
@@ -82,7 +82,10 @@ class _AppUpdateSheetBodyState extends State<_AppUpdateSheetBody> {
     final AppUpdateDownloadState cur = widget.service.downloadState.value;
     if (cur.isActive && cur.matchesTag(widget.release.tag)) return;
     if (cur.isReady && cur.matchesTag(widget.release.tag)) {
-      await _triggerInstall(cur.downloadedPath!);
+      final String? readyPath = cur.downloadedPath;
+      if (readyPath != null && readyPath.isNotEmpty) {
+        await _triggerInstall(readyPath);
+      }
       return;
     }
 

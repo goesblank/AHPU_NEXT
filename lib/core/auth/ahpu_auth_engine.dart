@@ -111,6 +111,11 @@ class AhpuAuthEngine {
   final Map<String, Object?> _serviceSessions = <String, Object?>{};
   final Map<String, Future<Object?>> _establishInflight =
       <String, Future<Object?>>{};
+  final Map<String, Future<Object?>> _forceRefreshInflight =
+      <String, Future<Object?>>{};
+  final Map<String, int> _serviceGen = <String, int>{};
+  PortalCredential? _provisionalCredential;
+  int _authEpoch = 0;
   Future<void>? _webVpnInflight;
   Future<void>? _casSubmitInflight;
   Future<void> _jwxtQueue = Future<void>.value();
@@ -172,6 +177,8 @@ class AhpuAuthEngine {
     );
 
     status.value = AuthStatus.authenticating;
+    _authEpoch++;
+    final int myEpoch = _authEpoch;
     _serviceSessions.clear();
 
     try {
@@ -179,6 +186,7 @@ class AhpuAuthEngine {
         await pool.clearAllCookies();
         await _casAcquireLanding(CampusServiceUrl.ehall, next);
       }
+      if (myEpoch != _authEpoch) return;
       await vault.write(
         _credKey,
         jsonEncode(<String, Object?>{
@@ -188,13 +196,16 @@ class AhpuAuthEngine {
           'name': ?next.displayName,
         }),
       );
+      if (myEpoch != _authEpoch) return;
       // 验证与落盘全部完成后再广播 credential，避免绑定瞬间触发业务并发冲毁 Cookie
       _serviceSessions.clear();
       credential.value = next;
       status.value = AuthStatus.bound;
       _log.info('auth.bound', fields: <String, Object?>{'verified': verifyOnline});
     } catch (error) {
-      status.value = hadPrev ? AuthStatus.bound : AuthStatus.unbound;
+      if (myEpoch == _authEpoch) {
+        status.value = hadPrev ? AuthStatus.bound : AuthStatus.unbound;
+      }
       rethrow;
     }
   }
@@ -274,6 +285,8 @@ class AhpuAuthEngine {
     }
 
     // 清理旧子系统会话标记，确保后续请求全部使用刚补签的新鲜票根
+    _authEpoch++;
+    final int myEpoch = _authEpoch;
     _serviceSessions.clear();
 
     // 尝试预热 WebVPN 并从教务学籍页自动提取学号，减少手动输入
@@ -281,6 +294,11 @@ class AhpuAuthEngine {
     if (resolvedSid.isEmpty && credential.value != null) {
       resolvedSid = credential.value!.studentId;
     }
+    _provisionalCredential = PortalCredential(
+      studentId: resolvedSid.isNotEmpty ? resolvedSid : 'web_probe',
+      password: (passwordHint ?? '').trim(),
+      isWebSession: (passwordHint ?? '').trim().isEmpty,
+    );
     try {
       if (await pool.detector.shouldUseWebVpn()) {
         await _ensureWebVpnReady().timeout(const Duration(seconds: 10));
@@ -290,6 +308,17 @@ class AhpuAuthEngine {
       }
     } catch (_) {
       // 预热失败不阻断网页同步成功
+    } finally {
+      if (myEpoch == _authEpoch) {
+        _provisionalCredential = null;
+      }
+    }
+    if (myEpoch != _authEpoch) {
+      throw const CampusAuthError(
+        '认证状态已变更，请重试',
+        code: 'auth_epoch_stale',
+        stage: 'web_auth.sync',
+      );
     }
 
     final PortalCredential? prev = credential.value;
@@ -409,10 +438,14 @@ class AhpuAuthEngine {
 
   /// 解除统一身份认证绑定并彻底清理本地凭据与 Cookie。
   Future<void> unbind() async {
+    _authEpoch++;
+    _provisionalCredential = null;
     credential.value = null;
     status.value = AuthStatus.unbound;
     _serviceSessions.clear();
     _establishInflight.clear();
+    _forceRefreshInflight.clear();
+    _serviceGen.clear();
     _webVpnInflight = null;
     _casSubmitInflight = null;
     _lastJwxtRequestAt = null;
@@ -549,6 +582,9 @@ class AhpuAuthEngine {
             },
           );
           _serviceSessions.remove(contract.id);
+          if (WebVpnContract.isEnclientUri(res.realUri)) {
+            _serviceSessions.remove(const WebVpnContract().id);
+          }
           if (attempt == 0) continue;
           throw CampusAuthError(
             '校园服务会话已过期，请重新登录后重试',
@@ -603,8 +639,19 @@ class AhpuAuthEngine {
 
   /// 教务 `ahpu.jwxt` 串行节流队列：确保任意两次教务真实请求之间至少间隔 [jwxtMinInterval]。
   Future<T> _runWithJwxtThrottle<T>(Future<T> Function() action) {
+    final int scheduledEpoch = _authEpoch;
     final Completer<T> completer = Completer<T>();
     _jwxtQueue = _jwxtQueue.then((_) async {
+      if (scheduledEpoch != _authEpoch) {
+        completer.completeError(
+          const CampusAuthError(
+            '账号状态已变更，请求已取消',
+            code: 'auth_epoch_stale',
+            stage: 'ahpu.jwxt',
+          ),
+        );
+        return;
+      }
       try {
         if (jwxtMinInterval > Duration.zero && _lastJwxtRequestAt != null) {
           final Duration elapsed = DateTime.now().difference(
@@ -613,6 +660,16 @@ class AhpuAuthEngine {
           if (elapsed < jwxtMinInterval) {
             await Future<void>.delayed(jwxtMinInterval - elapsed);
           }
+        }
+        if (scheduledEpoch != _authEpoch) {
+          completer.completeError(
+            const CampusAuthError(
+              '账号状态已变更，请求已取消',
+              code: 'auth_epoch_stale',
+              stage: 'ahpu.jwxt',
+            ),
+          );
+          return;
         }
         _lastJwxtRequestAt = DateTime.now();
         final T result = await action();
@@ -626,7 +683,7 @@ class AhpuAuthEngine {
     return completer.future;
   }
 
-  /// 确保指定子系统已建立有效会话（并发调用共享同一单飞 Future）。
+  /// 确保指定子系统已建立有效会话（并发调用及并发 forceRefresh 均共享同一单飞 Future）。
   Future<TSession> ensureService<TSession>(
     ServiceContract<TSession> contract, {
     bool forceRefresh = false,
@@ -635,27 +692,56 @@ class AhpuAuthEngine {
       return _serviceSessions[contract.id] as TSession;
     }
 
-    final Future<Object?>? inflight = _establishInflight[contract.id];
-    if (!forceRefresh && inflight != null) {
-      return (await inflight) as TSession;
+    if (forceRefresh) {
+      final Future<Object?>? refreshing = _forceRefreshInflight[contract.id];
+      if (refreshing != null) {
+        return (await refreshing) as TSession;
+      }
+    } else {
+      final Future<Object?>? inflight = _establishInflight[contract.id];
+      if (inflight != null) {
+        return (await inflight) as TSession;
+      }
     }
 
+    final int expectedEpoch = _authEpoch;
+    final int gen = (_serviceGen[contract.id] ?? 0) + 1;
+    _serviceGen[contract.id] = gen;
     late final Future<Object?> task;
-    task = _doEstablish(contract).whenComplete(() {
+    task = _doEstablish(
+      contract,
+      expectedEpoch: expectedEpoch,
+      serviceGen: gen,
+    ).whenComplete(() {
       if (identical(_establishInflight[contract.id], task)) {
         _establishInflight.remove(contract.id);
       }
+      if (identical(_forceRefreshInflight[contract.id], task)) {
+        _forceRefreshInflight.remove(contract.id);
+      }
     });
     _establishInflight[contract.id] = task;
+    if (forceRefresh) {
+      _forceRefreshInflight[contract.id] = task;
+    }
     return (await task) as TSession;
   }
 
   Future<TSession> _doEstablish<TSession>(
-    ServiceContract<TSession> contract,
-  ) async {
-    final PortalCredential? cred = credential.value;
+    ServiceContract<TSession> contract, {
+    required int expectedEpoch,
+    required int serviceGen,
+  }) async {
+    final PortalCredential? cred = credential.value ?? _provisionalCredential;
     if (cred == null) {
       throw const CampusCredentialError('请先在「我的」中绑定统一身份认证账号');
+    }
+    if (_provisionalCredential == null &&
+        status.value == AuthStatus.credentialError) {
+      throw const CampusCredentialError(
+        '统一身份认证凭据已失效或有误，请重新绑定或完成网页补签',
+        code: 'credential_error_paused',
+      );
     }
 
     final bool useWebVpn =
@@ -681,7 +767,16 @@ class AhpuAuthEngine {
         cred,
       );
       final TSession session = await contract.establish(pool, landingUri);
-      _serviceSessions[contract.id] = session;
+      if (expectedEpoch != _authEpoch) {
+        throw CampusAuthError(
+          '账号状态已变更，请重试',
+          code: 'auth_epoch_stale',
+          stage: contract.id,
+        );
+      }
+      if (serviceGen == _serviceGen[contract.id]) {
+        _serviceSessions[contract.id] = session;
+      }
       _log.info(
         'service.establish.ok',
         fields: <String, Object?>{
@@ -709,16 +804,19 @@ class AhpuAuthEngine {
       await _webVpnInflight;
       return;
     }
-    final PortalCredential? cred = credential.value;
+    final PortalCredential? cred = credential.value ?? _provisionalCredential;
     if (cred == null) {
       throw const CampusCredentialError('请先绑定统一身份认证账号');
     }
+    final int expectedEpoch = _authEpoch;
     late final Future<void> task;
     task = () async {
       _log.info('webvpn.establish.start');
       final Uri landing = await _casAcquireLanding(vpn.casServiceUrl, cred);
       await vpn.establish(pool, landing);
-      _serviceSessions[vpn.id] = true;
+      if (expectedEpoch == _authEpoch) {
+        _serviceSessions[vpn.id] = true;
+      }
       _log.info(
         'webvpn.establish.ok',
         fields: <String, Object?>{

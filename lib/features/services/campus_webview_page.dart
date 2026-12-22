@@ -190,7 +190,12 @@ class CampusWebViewPage extends StatefulWidget {
   }
 
   document.addEventListener('click', function(ev) {
-    var node = ev.target;
+    if (ev.defaultPrevented) return;
+    var target = ev.target;
+    if (target && target.closest && target.closest('input, textarea, select, option, button, [role="button"], a[href]:not([href^="#"]):not([href^="javascript:"])')) {
+      return;
+    }
+    var node = target;
     var candidate = '';
     while (node && node !== document) {
       if (node.getAttribute) {
@@ -206,7 +211,7 @@ class CampusWebViewPage extends StatefulWidget {
       }
       node = node.parentElement;
     }
-    if (!candidate) return;
+    if (!candidate || candidate === window.location.href) return;
     var beforeHref = window.location.href;
     setTimeout(function() {
       if (window.location.href === beforeHref) {
@@ -364,7 +369,16 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
   Uri? _entryUri;
   WxsmartCatalog? _catalog;
   int _rapidRedirects = 0;
+  int _loadSeq = 0;
   DateTime _lastNavAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  static String _sanitizeUrlForLog(String? raw) {
+    if (raw == null || raw.isEmpty) return '';
+    final Uri? u = Uri.tryParse(raw);
+    if (u == null) return '';
+    final String fragPath = u.fragment.split('?').first;
+    return '${u.host}${u.path}${fragPath.isEmpty ? '' : '#$fragPath'}';
+  }
 
   @override
   void initState() {
@@ -388,6 +402,7 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
 
   Future<void> _resolveAndLoad({Uri? overrideUri}) async {
     if (!mounted) return;
+    final int mySeq = ++_loadSeq;
     setState(() {
       _resolving = true;
       _error = null;
@@ -395,15 +410,19 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
       _appliedPostHash = false;
     });
     try {
-      _useWebVpn = await HttpPool.instance.detector.shouldUseWebVpn();
+      final bool useWebVpn = await HttpPool.instance.detector.shouldUseWebVpn();
+      if (!mounted || mySeq != _loadSeq) return;
+      _useWebVpn = useWebVpn;
       Uri? target = overrideUri;
       if (target == null && widget.wxsmartPreset != null) {
         final WxsmartCatalog catalog = await WxsmartHallClient.instance
             .loadCatalog();
+        if (!mounted || mySeq != _loadSeq) return;
         _catalog = catalog;
         final String? pref = await WxsmartHallClient.instance.readPreferredCode(
           widget.wxsmartPreset!.slotId,
         );
+        if (!mounted || mySeq != _loadSeq) return;
         final WxsmartAppItem? matched = widget.wxsmartPreset!.match(
           catalog.items,
           preferredCode: pref,
@@ -431,13 +450,14 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
         extraUris: syncUris,
         ensureWebVpn: _useWebVpn,
       );
+      if (!mounted || mySeq != _loadSeq) return;
       _log.info(
         'webview.resolve.ok',
         fields: <String, Object?>{
           'title': widget.title,
           'useWebVpn': _useWebVpn,
-          'targetUrl': target.toString(),
-          'finalUrl': finalUri.toString(),
+          'targetUrl': _sanitizeUrlForLog(target.toString()),
+          'finalUrl': _sanitizeUrlForLog(finalUri.toString()),
         },
       );
 
@@ -478,7 +498,10 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
               _backTracker.onPageFinished(url);
               _log.debug(
                 'webview.page_finished',
-                fields: <String, Object?>{'title': widget.title, 'url': url},
+                fields: <String, Object?>{
+                  'title': widget.title,
+                  'url': _sanitizeUrlForLog(url),
+                },
               );
               unawaited(NativeBridge.instance.flushWebViewCookies());
               final String? corrected =
@@ -492,8 +515,8 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
                   'webview.desktop_redirect_corrected',
                   fields: <String, Object?>{
                     'title': widget.title,
-                    'from': url,
-                    'to': corrected,
+                    'from': _sanitizeUrlForLog(url),
+                    'to': _sanitizeUrlForLog(corrected),
                   },
                 );
                 _backTracker.absorbNextNavigation();
@@ -528,10 +551,11 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
                 final String targetHash = postHash.startsWith('#')
                     ? postHash
                     : '#$postHash';
+                final String targetHashJson = jsonEncode(targetHash);
                 unawaited(
                   ctrl
                       .runJavaScript(
-                        'if (window.location.hash !== "$targetHash") { window.location.hash = "$targetHash"; }',
+                        'if (window.location.hash !== $targetHashJson) { window.location.hash = $targetHashJson; }',
                       )
                       .catchError((_) {}),
                 );
@@ -551,7 +575,7 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
                   'code': err.errorCode,
                   'type': err.errorType?.name,
                   'isForMainFrame': err.isForMainFrame,
-                  'url': err.url,
+                  'url': _sanitizeUrlForLog(err.url),
                 },
                 error: err.description,
               );
@@ -587,7 +611,7 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
                 fields: <String, Object?>{
                   'title': widget.title,
                   'status': status,
-                  'url': errUrl,
+                  'url': _sanitizeUrlForLog(errUrl),
                 },
               );
             },
@@ -606,6 +630,9 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
                 return NavigationDecision.prevent;
               }
 
+              if (!req.isMainFrame) {
+                return NavigationDecision.navigate;
+              }
               final DateTime now = DateTime.now();
               if (now.difference(_lastNavAt).inMilliseconds < 650) {
                 _rapidRedirects++;
@@ -617,7 +644,7 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
                 'webview.nav',
                 fields: <String, Object?>{
                   'title': widget.title,
-                  'url': req.url,
+                  'url': _sanitizeUrlForLog(req.url),
                   'isMainFrame': req.isMainFrame,
                   'rapidCount': _rapidRedirects,
                 },
@@ -627,7 +654,7 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
                   'webview.loop_broken',
                   fields: <String, Object?>{
                     'title': widget.title,
-                    'url': req.url,
+                    'url': _sanitizeUrlForLog(req.url),
                     'rapidCount': _rapidRedirects,
                   },
                 );
@@ -650,8 +677,8 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
                   'webview.nav_desktop_corrected',
                   fields: <String, Object?>{
                     'title': widget.title,
-                    'from': req.url,
-                    'to': corrected,
+                    'from': _sanitizeUrlForLog(req.url),
+                    'to': _sanitizeUrlForLog(corrected),
                   },
                 );
                 _backTracker.absorbNextNavigation();
@@ -671,8 +698,8 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
                   'webview.nav_rewritten',
                   fields: <String, Object?>{
                     'title': widget.title,
-                    'from': req.url,
-                    'to': normalized,
+                    'from': _sanitizeUrlForLog(req.url),
+                    'to': _sanitizeUrlForLog(normalized),
                   },
                 );
                 unawaited(
@@ -686,20 +713,20 @@ class _CampusWebViewPageState extends State<CampusWebViewPage> {
         );
 
       await ctrl.loadRequest(finalUri);
-      if (!mounted) return;
+      if (!mounted || mySeq != _loadSeq) return;
       setState(() {
         _web = ctrl;
         _resolving = false;
         _canGoBack = false;
       });
     } catch (e, st) {
+      if (!mounted || mySeq != _loadSeq) return;
       _log.warning(
         'webview.resolve.failed',
         fields: <String, Object?>{'title': widget.title},
         error: e,
         stackTrace: st,
       );
-      if (!mounted) return;
       setState(() {
         _resolving = false;
         _error = '打开「${widget.title}」失败，请确认已完成统一认证或点击下方网页补签';

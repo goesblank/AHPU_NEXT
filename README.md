@@ -10,6 +10,7 @@
 [![Release](https://img.shields.io/github/v/release/goesblank/AHPU_NEXT?label=Release&color=0082EF)](https://github.com/goesblank/AHPU_NEXT/releases/latest)
 [![CI](https://github.com/goesblank/AHPU_NEXT/actions/workflows/ci.yml/badge.svg)](https://github.com/goesblank/AHPU_NEXT/actions/workflows/ci.yml)
 [![Discussions](https://img.shields.io/github/discussions/goesblank/AHPU_NEXT?label=Discussions&color=7C3AED)](https://github.com/goesblank/AHPU_NEXT/discussions)
+[![QQ Group](https://img.shields.io/badge/QQ%20群-190749704-12B7F5)](https://github.com/goesblank/AHPU_NEXT#qq-%E4%BA%A4%E6%B5%81%E7%BE%A4)
 [![Platform](https://img.shields.io/badge/Platform-Android%20(arm64)-10B981)](https://github.com/goesblank/AHPU_NEXT/releases)
 [![Flutter](https://img.shields.io/badge/Flutter-3.47.4-02569B)](https://flutter.dev)
 
@@ -119,6 +120,18 @@
 <a href="https://github.com/goesblank/AHPU_NEXT/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=goesblank/AHPU_NEXT" alt="AHPU Next Contributors" />
 </a>
+
+---
+
+## QQ 交流群
+
+欢迎加入 **AHPU Next 交流反馈群**（群号：`190749704`），获取测试版体验通知、反馈适配问题或交流功能建议：
+
+<p align="center">
+  <img src="docs/screenshots/qq_group.jpg" alt="AHPU Next QQ 交流反馈群 190749704" width="240" />
+</p>
+
+> **隐私提醒**：在群内交流或提交反馈时，请勿发送统一认证密码、通行密钥、未脱敏诊断日志或完整宿舍门牌号。
 
 ---
 

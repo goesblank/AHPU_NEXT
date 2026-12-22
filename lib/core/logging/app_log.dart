@@ -106,7 +106,7 @@ abstract final class DiagnosticRedactor {
   };
 
   static final RegExp _ticketRe = RegExp(
-    r'(ticket|accessToken|entoken|CASTGC|JSESSIONID|GUESTSESSIONID|password|pwd)=([^&\s;"\x27]+)',
+    r'(ticket|accessToken|access_token|entoken|token|userId|yb_uid|openId|verify_request|lt|execution|CASTGC|JSESSIONID|GUESTSESSIONID|password|pwd|roomNo|room|email|idCard)(=|%3D)([^&\s;"\x27]+)',
     caseSensitive: false,
   );
   static final RegExp _bearerRe = RegExp(
@@ -118,14 +118,16 @@ abstract final class DiagnosticRedactor {
   );
   // 匹配 12 位学号（首数字 1-9），避免误伤 13 位毫秒级时间戳
   static final RegExp _studentIdRe = RegExp(r'\b([1-9]\d{3})\d{4}(\d{4})\b');
-  // 匹配 10 位安工程学号（如 3241xxxxxx）与 11 位手机号（1[3-9]xxxxxxxxx）
+  // 匹配 10 位安工程学号（3xxxxxxxxx，避免误伤 17xxxxxxxx 秒级 Unix 时间戳）
+  static final RegExp _ahpu10IdRe = RegExp(r'\b(3\d{2})\d{4}(\d{3})\b');
+  // 匹配 11 位手机号（1[3-9]xxxxxxxxx）
   static final RegExp _mobileRe = RegExp(r'\b(1[3-9]\d)\d{4}(\d{4})\b');
   static final RegExp _shortIdRe = RegExp(
-    r'((?:username|xh|cardNumber|studentId)["\x27=: ]+)(\d{4})\d{2,4}(\d{4})',
+    r'((?:username|xh|userId|cardNumber|studentId)["\x27=: ]+)(\d{3,4})\d{2,4}(\d{3,4})',
     caseSensitive: false,
   );
   static final RegExp _jsonPersonalRe = RegExp(
-    r'("(?:xm|name|realName|phone|mobile)"\s*:\s*")([^"]{1,24})(")',
+    r'("(?:xm|name|realName|phone|mobile|studentId|xh|userId|yb_uid|openId|room|roomNo|dorm|email|idCard|cardNo|token|access_token|password|pwd)"\s*:\s*")([^"]{1,64})(")',
     caseSensitive: false,
   );
 
@@ -134,12 +136,16 @@ abstract final class DiagnosticRedactor {
     if (raw.isEmpty) return raw;
     var out = raw.replaceAllMapped(
       _ticketRe,
-      (Match m) => '${m.group(1)}=***',
+      (Match m) => '${m.group(1)}${m.group(2)}***',
     );
     out = out.replaceAllMapped(_bearerRe, (Match m) => '${m.group(1)}***');
     out = out.replaceAll(_jwtRe, 'eyJ***');
     out = out.replaceAllMapped(
       _studentIdRe,
+      (Match m) => '${m.group(1)}****${m.group(2)}',
+    );
+    out = out.replaceAllMapped(
+      _ahpu10IdRe,
       (Match m) => '${m.group(1)}****${m.group(2)}',
     );
     out = out.replaceAllMapped(
@@ -309,8 +315,8 @@ class AppLog {
   /// 控制台详细输出开关（随诊断日志模式联动）。
   bool verboseConsole = false;
 
-  /// 是否在诊断日志中记录完整脱敏请求/响应正文（开启诊断日志时默认记录，方便真机排障）。
-  bool captureBodies = true;
+  /// 是否在诊断日志中记录完整脱敏请求/响应正文（仅调试模式默认开启，正式包默认关闭以减小泄露面）。
+  bool captureBodies = kDebugMode;
 
   /// 启动期加载持久化开关状态（不产生额外日志）。
   void loadEnabledState(bool enabled) {
@@ -386,7 +392,9 @@ class AppLog {
         '${entry.fields.isNotEmpty ? ' ${jsonEncode(entry.fields)}' : ''}',
         name: entry.scope,
         error: entry.error,
-        stackTrace: stackTrace,
+        stackTrace: entry.stackTrace == null
+            ? null
+            : StackTrace.fromString(entry.stackTrace!),
       );
     }
 

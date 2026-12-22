@@ -190,19 +190,31 @@ class WxsmartHallClient {
   final HotCache _cache;
   WxsmartCatalog? _cached;
   Future<WxsmartCatalog>? _inflight;
+  int _cacheEpoch = 0;
+  String? _lastStudentId;
+
+  void _syncAccountScope() {
+    final String? sid = _auth.credential.value?.studentId;
+    if (sid != _lastStudentId) {
+      _lastStudentId = sid;
+      clearMemoryCache();
+    }
+  }
 
   Future<WxsmartCatalog> loadCatalog({bool forceRefresh = false}) {
+    _syncAccountScope();
     final WxsmartCatalog? cached = _cached;
     if (!forceRefresh &&
         cached != null &&
         DateTime.now().difference(cached.fetchedAt) < cacheTtl) {
       return Future<WxsmartCatalog>.value(cached);
     }
-    if (!forceRefresh && _inflight != null) {
+    if (_inflight != null) {
       return _inflight!;
     }
+    final int epoch = _cacheEpoch;
     late final Future<WxsmartCatalog> task;
-    task = _fetchCatalog().whenComplete(() {
+    task = _fetchCatalog(epoch).whenComplete(() {
       if (identical(_inflight, task)) _inflight = null;
     });
     _inflight = task;
@@ -216,11 +228,12 @@ class WxsmartHallClient {
       _cache.put('wxsmart', 'pref_$slotId', code);
 
   void clearMemoryCache() {
+    _cacheEpoch++;
     _cached = null;
     _inflight = null;
   }
 
-  Future<WxsmartCatalog> _fetchCatalog() async {
+  Future<WxsmartCatalog> _fetchCatalog(int epoch) async {
     final String? identity = await _fetchIdentity();
     final Response<dynamic> res = await _auth.execute(
       _contract,
@@ -247,7 +260,9 @@ class WxsmartHallClient {
       res.data,
       identity: identity,
     );
-    _cached = catalog;
+    if (epoch == _cacheEpoch) {
+      _cached = catalog;
+    }
     return catalog;
   }
 
@@ -274,6 +289,8 @@ class WxsmartHallClient {
         return id.isEmpty ? null : id;
       }
       return null;
+    } on CampusAuthError {
+      rethrow;
     } on CampusCredentialError {
       rethrow;
     } on CampusNetworkError {

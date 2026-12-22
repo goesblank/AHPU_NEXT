@@ -51,6 +51,9 @@ abstract class ServiceContract<TSession> {
     if (path.contains('/authserver/login') || path.contains('locallogin.action')) {
       return true;
     }
+    if (WebVpnContract.isEnclientUri(response.realUri)) {
+      return true;
+    }
     return false;
   }
 
@@ -205,9 +208,6 @@ class WebVpnContract extends ServiceContract<void> {
       if (onVpn && _isEnlinkProxied(next) && authorized) {
         return;
       }
-      if (!onVpn && _isEnlinkProxied(res.realUri) && !ssoVisited) {
-        return;
-      }
       if (!onVpn) break;
 
       final String nextPath = next.path.toLowerCase();
@@ -226,7 +226,13 @@ class WebVpnContract extends ServiceContract<void> {
       );
     }
 
-    if ((res.statusCode ?? 0) < 400 && !isEnclientUri(res.realUri)) {
+    final int finalStatus = res.statusCode ?? 0;
+    final Uri finalRestored = WebVpnCodec.instance.restoreUri(res.realUri);
+    final String finalPath = finalRestored.path.toLowerCase();
+    if (finalStatus >= 200 &&
+        finalStatus < 300 &&
+        !isEnclientUri(res.realUri) &&
+        !finalPath.contains('/authserver/login')) {
       return;
     }
     throw CampusAuthError(
@@ -419,12 +425,16 @@ class SecondClassContract extends ServiceContract<SecondClassSession> {
     }
     final int qIdx = uri.fragment.indexOf('?');
     if (qIdx >= 0 && qIdx + 1 < uri.fragment.length) {
-      final Map<String, String> params = Uri.splitQueryString(
-        uri.fragment.substring(qIdx + 1),
-      );
-      final String? frag = params['yb_uid'] ?? params['openId'];
-      if (frag != null && frag.trim().isNotEmpty && frag != 'null') {
-        return frag.trim();
+      try {
+        final Map<String, String> params = Uri.splitQueryString(
+          uri.fragment.substring(qIdx + 1),
+        );
+        final String? frag = params['yb_uid'] ?? params['openId'];
+        if (frag != null && frag.trim().isNotEmpty && frag != 'null') {
+          return frag.trim();
+        }
+      } on ArgumentError {
+        // 忽略畸形 percent-encoding 的 fragment
       }
     }
     return null;
@@ -553,8 +563,13 @@ class SecondClassContract extends ServiceContract<SecondClassSession> {
         ...Map<String, dynamic>.from(options.data as Map),
         key: value,
       };
+    } else if (options.data == null) {
+      options.data = <String, dynamic>{key: value};
     } else {
-      options.data ??= <String, dynamic>{key: value};
+      options.queryParameters = <String, dynamic>{
+        ...options.queryParameters,
+        key: value,
+      };
     }
   }
 
@@ -568,7 +583,10 @@ class SecondClassContract extends ServiceContract<SecondClassSession> {
       final String t = raw.trim().toLowerCase();
       if (t.isEmpty) return true;
       if ((t.startsWith('<!doctype') || t.startsWith('<html')) &&
-          (t.contains('login') || t.contains('用户登录'))) {
+          (t.contains('pwdfromid') ||
+              t.contains('authserver/login') ||
+              t.contains('login_ahpu.jsp') ||
+              t.contains('用户登录'))) {
         return true;
       }
     }

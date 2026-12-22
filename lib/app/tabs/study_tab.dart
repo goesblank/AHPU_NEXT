@@ -217,7 +217,7 @@ class _StudyTabState extends State<StudyTab> {
                         final List<TermAcademicStats> terms =
                             snap?.termStats ?? const <TermAcademicStats>[];
                         final String latestTerm =
-                            terms.isNotEmpty ? terms.first.term : sem.termCode;
+                            terms.isNotEmpty ? terms.first.term : '';
                         final String effectiveScope =
                             (_gpaScope == 'all' ||
                                 terms.any(
@@ -271,7 +271,13 @@ class _StudyTabState extends State<StudyTab> {
                                 ],
                               ),
                               const SizedBox(height: PrismSpacing.sm),
-                              if (terms.length <= 1)
+                              if (terms.isEmpty)
+                                PrismStatusChip(
+                                  label: '总绩点',
+                                  backgroundColor: p.accent,
+                                  foregroundColor: p.onAccent,
+                                )
+                              else if (terms.length == 1)
                                 PrismMorphingSegmentedControl<String>(
                                   height: 36,
                                   selected: effectiveScope,

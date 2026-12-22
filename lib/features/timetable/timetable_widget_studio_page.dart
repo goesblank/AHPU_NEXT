@@ -930,6 +930,9 @@ class _BentoWidgetPreview extends StatelessWidget {
     return c.isEmpty ? t : c;
   }
 
+  static int _stableCourseColorHash(String name) =>
+      name.codeUnits.fold<int>(0, (int a, int b) => a + b * 31).abs();
+
   _PreviewCourse _fromScheduled(ScheduledClass sc) {
     final int sIdx = (sc.slot.startNode - 1).clamp(
       0,
@@ -949,7 +952,7 @@ class _BentoWidgetPreview extends StatelessWidget {
       timeRange: '$start-$end',
       room: _compactRoom(sc.slot.room),
       teacher: sc.slot.teacher,
-      bar: pal[sc.course.name.hashCode.abs() % pal.length],
+      bar: pal[_stableCourseColorHash(sc.course.name) % pal.length],
     );
   }
 
@@ -1105,7 +1108,7 @@ class _BentoWidgetPreview extends StatelessWidget {
               (ExamItem e) => (
                 name: '[考] ${e.courseName}',
                 nodes: '考试',
-                startTime: e.timeRange.split(RegExp(r'[-~—]')).first.trim(),
+                startTime: e.timeRange.split(RegExp(r'[-~～—–]')).first.trim(),
                 timeRange: e.timeRange,
                 room: _compactRoom(e.room),
                 teacher: e.seat.isEmpty ? '' : '${e.seat}号座',
@@ -1121,7 +1124,7 @@ class _BentoWidgetPreview extends StatelessWidget {
               (ExamItem e) => (
                 name: '[考] ${e.courseName}',
                 nodes: '明日考',
-                startTime: e.timeRange.split(RegExp(r'[-~—]')).first.trim(),
+                startTime: e.timeRange.split(RegExp(r'[-~～—–]')).first.trim(),
                 timeRange: e.timeRange,
                 room: _compactRoom(e.room),
                 teacher: e.seat.isEmpty ? '' : '${e.seat}号座',
@@ -1900,7 +1903,7 @@ class _BentoWidgetPreview extends StatelessWidget {
                         name: '[考] ${ex.courseName}',
                         nodes: '考',
                         startTime:
-                            ex.timeRange.split(RegExp(r'[-~—]')).first.trim(),
+                            ex.timeRange.split(RegExp(r'[-~～—–]')).first.trim(),
                         timeRange: ex.timeRange,
                         room: _compactRoom(ex.room),
                         teacher: '',

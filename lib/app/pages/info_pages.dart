@@ -16,8 +16,21 @@ import '../../core/update/app_update_service.dart';
 import '../widgets/update_dialog.dart';
 
 /// 隐私说明页（直接渲染仓库根目录 PRIVACY.md）。
-class PrivacyPage extends StatelessWidget {
+class PrivacyPage extends StatefulWidget {
   const PrivacyPage({super.key});
+
+  @override
+  State<PrivacyPage> createState() => _PrivacyPageState();
+}
+
+class _PrivacyPageState extends State<PrivacyPage> {
+  late Future<String> _docFuture = rootBundle.loadString('PRIVACY.md');
+
+  void _retry() {
+    setState(() {
+      _docFuture = rootBundle.loadString('PRIVACY.md');
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -25,8 +38,26 @@ class PrivacyPage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('隐私说明')),
       body: FutureBuilder<String>(
-        future: rootBundle.loadString('PRIVACY.md'),
+        future: _docFuture,
         builder: (BuildContext context, AsyncSnapshot<String> snap) {
+          if (snap.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      '隐私说明加载失败',
+                      style: PrismTypography.body.copyWith(color: p.textPrimary),
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton(onPressed: _retry, child: const Text('重试')),
+                  ],
+                ),
+              ),
+            );
+          }
           if (!snap.hasData) {
             return const Center(child: CircularProgressIndicator());
           }
@@ -47,6 +78,132 @@ class PrivacyPage extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 弹出官方 QQ 交流反馈群弹窗（展示二维码、一键拉起 QQ、复制群号与隐私提醒）。
+Future<void> showQqGroupSheet(BuildContext context) {
+  return showPrismSheet<void>(
+    context: context,
+    title: '加入 QQ 交流群',
+    builder: (BuildContext ctx) {
+      final PrismPalette p = PrismPalette.of(ctx);
+      Future<void> copyNumber() async {
+        await Clipboard.setData(const ClipboardData(text: kQqGroupNumber));
+        if (!ctx.mounted) return;
+        ScaffoldMessenger.of(ctx)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(content: Text('已复制群号 $kQqGroupNumber，可打开 QQ 搜索加群')),
+          );
+      }
+
+      Future<void> openQq() async {
+        final bool ok = await NativeBridge.instance.openExternalUrl(
+          kQqGroupJoinUrl.isNotEmpty ? kQqGroupJoinUrl : kQqGroupDeepLink,
+        );
+        if (!ok && ctx.mounted) {
+          await copyNumber();
+        }
+      }
+
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Center(
+              child: Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: p.divider),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.asset(
+                    'assets/icons/qq_group_qr.jpg',
+                    width: 212,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, _, _) => SizedBox(
+                      width: 212,
+                      height: 160,
+                      child: Center(
+                        child: Text(
+                          '群号：$kQqGroupNumber',
+                          style: PrismTypography.headline.copyWith(
+                            color: Colors.black87,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: PrismSpacing.md),
+            Text(
+              kQqGroupName,
+              textAlign: TextAlign.center,
+              style: PrismTypography.title3.copyWith(color: p.textPrimary),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '群号：$kQqGroupNumber',
+              textAlign: TextAlign.center,
+              style: PrismTypography.subheadline.copyWith(
+                color: p.textSecondary,
+              ),
+            ),
+            const SizedBox(height: PrismSpacing.md),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: copyNumber,
+                    icon: const Icon(Icons.copy_rounded, size: 18),
+                    label: const Text(
+                      '复制群号',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: openQq,
+                    icon: const Icon(Icons.forum_outlined, size: 18),
+                    label: const Text(
+                      '打开 QQ 加群',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: PrismSpacing.sm),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: ShapeDecoration(
+                color: p.warningContainer,
+                shape: PrismShape.rounded(PrismRadius.sm),
+              ),
+              child: Text(
+                '隐私提示：反馈问题请勿在群内发送统一认证密码、通行密钥、未脱敏诊断日志或完整宿舍门牌号。',
+                style: PrismTypography.caption1.copyWith(
+                  color: p.onWarningContainer,
+                  height: 1.4,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 /// 关于与国内多源竞速更新检查页。
@@ -529,6 +686,13 @@ class _AboutPageState extends State<AboutPage> {
                         leadingIcon: Icons.gavel_rounded,
                         minimalIcon: true,
                         onTap: _showLicenses,
+                      ),
+                      PrismListTile(
+                        title: '加入 QQ 交流群',
+                        subtitle: '$kQqGroupName · 群号 $kQqGroupNumber',
+                        leadingIcon: Icons.forum_outlined,
+                        minimalIcon: true,
+                        onTap: () => unawaited(showQqGroupSheet(context)),
                       ),
                       PrismListTile(
                         title: 'GitHub 开源仓库与反馈',

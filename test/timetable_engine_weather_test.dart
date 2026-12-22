@@ -622,4 +622,31 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('Stage 2 P1 回归：考试结束时间判定与全角波浪号兼容', () {
+    test('ExamItem.isFinishedAt respects parsed end time including full-width ～', () {
+      final ExamItem ex = ExamItem(
+        id: 'exam_1',
+        courseName: '高等数学',
+        date: DateTime(2026, 12, 22),
+        timeRange: '09:00～11:00',
+      );
+      expect(ex.isFinishedAt(DateTime(2026, 12, 22, 10, 59)), isFalse);
+      expect(ex.isFinishedAt(DateTime(2026, 12, 22, 11, 00)), isFalse);
+      expect(ex.isFinishedAt(DateTime(2026, 12, 22, 11, 01)), isTrue);
+
+      final ExamItem unparseable = ExamItem(
+        id: 'exam_2',
+        courseName: '未知时段课程',
+        date: DateTime(2026, 12, 22),
+        timeRange: '待定',
+      );
+      expect(unparseable.isFinishedAt(DateTime(2026, 12, 22, 23, 58)), isFalse);
+      expect(unparseable.isFinishedAt(DateTime(2026, 12, 23, 0, 1)), isTrue);
+
+      final win = TimetableScheduleEngine.examWindowFor(ex);
+      expect(win.start, DateTime(2026, 12, 22, 9, 0));
+      expect(win.end, DateTime(2026, 12, 22, 11, 0));
+    });
+  });
 }

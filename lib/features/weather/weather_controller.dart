@@ -33,6 +33,7 @@ class WeatherController extends ChangeNotifier {
   final Map<CampusZone, CampusWeatherSnapshot> _snapshots =
       <CampusZone, CampusWeatherSnapshot>{};
   bool _loading = false;
+  int _reqSeq = 0;
   String? _error;
 
   bool get enabled => _enabled;
@@ -78,9 +79,10 @@ class WeatherController extends ChangeNotifier {
   Future<void> setCampus(CampusZone zone) async {
     if (_campus == zone) return;
     _campus = zone;
+    _reqSeq++;
     notifyListeners();
     await _cache.put('weather', 'campus', zone.id);
-    await refresh();
+    await refresh(force: true);
   }
 
   /// 静默刷新当前校区天气（命中 15 分钟新鲜缓存且非强制刷新时不发起网络请求）。
@@ -92,7 +94,8 @@ class WeatherController extends ChangeNotifier {
         DateTime.now().difference(existing.fetchedAt) < _freshTtl) {
       return;
     }
-    if (_loading) return;
+    if (_loading && !force) return;
+    final int mySeq = ++_reqSeq;
     _loading = true;
     _error = null;
     notifyListeners();
@@ -105,6 +108,7 @@ class WeatherController extends ChangeNotifier {
           _fetchOpenMeteo(target),
         ],
       );
+      if (mySeq != _reqSeq) return;
       final Map<String, dynamic>? nmcJson = pair[0];
       final Map<String, dynamic>? omJson = pair[1];
       if (nmcJson == null && omJson == null) {
@@ -127,6 +131,7 @@ class WeatherController extends ChangeNotifier {
         },
       );
     } catch (error, stackTrace) {
+      if (mySeq != _reqSeq) return;
       _error = '天气暂时无法更新';
       _log.warning(
         'weather.refresh_failed',
@@ -135,8 +140,10 @@ class WeatherController extends ChangeNotifier {
         stackTrace: stackTrace,
       );
     } finally {
-      _loading = false;
-      notifyListeners();
+      if (mySeq == _reqSeq) {
+        _loading = false;
+        notifyListeners();
+      }
     }
   }
 

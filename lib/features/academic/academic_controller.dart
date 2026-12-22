@@ -340,6 +340,8 @@ class AcademicController extends ChangeNotifier {
         }
       } on CampusCredentialError {
         rethrow;
+      } on CampusAuthError {
+        rethrow;
       } catch (error, stackTrace) {
         _log.warning(
           'academic.grade_stage_failed',
@@ -500,9 +502,15 @@ class AcademicController extends ChangeNotifier {
             if (cells.isEmpty) continue;
             final String first = cells.first.trim();
             if (first.contains('在校汇总') || first.contains('总计') || first == '合计') {
-              if (cells.length >= 4) {
+              if (creditCol >= 0 && creditCol < cells.length) {
+                overallGradedCredits = cells[creditCol].trim();
+              } else if (cells.length >= 4) {
                 overallGradedCredits = cells[2].trim();
-                if (cells[3].trim().isNotEmpty) overallGpa = cells[3].trim();
+              }
+              if (gpaCol >= 0 && gpaCol < cells.length && cells[gpaCol].trim().isNotEmpty) {
+                overallGpa = cells[gpaCol].trim();
+              } else if (cells.length >= 4 && cells[3].trim().isNotEmpty) {
+                overallGpa = cells[3].trim();
               }
               continue;
             }

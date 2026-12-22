@@ -137,8 +137,18 @@ class _PeTestPageState extends State<PeTestPage> {
     } catch (_) {}
   }
 
+  int _loadSeq = 0;
+
+  static String _sanitizeUrlForLog(String? raw) {
+    if (raw == null || raw.isEmpty) return '';
+    final Uri? u = Uri.tryParse(raw);
+    if (u == null) return '';
+    return '${u.host}${u.path}';
+  }
+
   Future<void> _load({bool? forceWebVpn, bool useHomeFallback = false}) async {
     if (!mounted) return;
+    final int mySeq = ++_loadSeq;
     _loadTimeoutTimer?.cancel();
     setState(() {
       _preparing = true;
@@ -151,6 +161,7 @@ class _PeTestPageState extends State<PeTestPage> {
     try {
       final bool useVpn =
           forceWebVpn ?? await HttpPool.instance.detector.shouldUseWebVpn();
+      if (!mounted || mySeq != _loadSeq) return;
       _useWebVpn = useVpn;
       final Uri origin = useHomeFallback
           ? CampusHosts.peTestLoginUri.replace(path: '/Home/')
@@ -165,6 +176,7 @@ class _PeTestPageState extends State<PeTestPage> {
           extraUris: <Uri>[origin, target],
           ensureWebVpn: true,
         );
+        if (!mounted || mySeq != _loadSeq) return;
       }
 
       _backTracker.resetForEntry(target.toString());
@@ -213,6 +225,9 @@ class _PeTestPageState extends State<PeTestPage> {
                   (uri.scheme != 'http' && uri.scheme != 'https')) {
                 return NavigationDecision.prevent;
               }
+              if (!req.isMainFrame) {
+                return NavigationDecision.navigate;
+              }
               final WebVpnCodec codec = WebVpnCodec.instance;
               if (codec.isWebVpnUri(uri)) {
                 final Uri restored = codec.restoreUri(uri);
@@ -253,7 +268,7 @@ class _PeTestPageState extends State<PeTestPage> {
                 fields: <String, Object?>{
                   'status': status,
                   'useWebVpn': _useWebVpn,
-                  'url': errUrl,
+                  'url': _sanitizeUrlForLog(errUrl),
                 },
               );
               if (!mounted) return;

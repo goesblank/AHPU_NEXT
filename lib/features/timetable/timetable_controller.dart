@@ -198,10 +198,14 @@ class TimetableController extends ChangeNotifier {
     final String iso = _isoDate(date);
     for (final TimetableDaySwap s in _daySwaps) {
       if (s.toDateIso == iso) {
-        return '补 ${s.fromDateIso.substring(5)} 的课';
+        final String label =
+            s.fromDateIso.length >= 5 ? s.fromDateIso.substring(5) : s.fromDateIso;
+        return '补 $label 的课';
       }
       if (s.fromDateIso == iso) {
-        return '调至 ${s.toDateIso.substring(5)}';
+        final String label =
+            s.toDateIso.length >= 5 ? s.toDateIso.substring(5) : s.toDateIso;
+        return '调至 $label';
       }
     }
     return null;
@@ -428,21 +432,41 @@ class TimetableController extends ChangeNotifier {
       final List<CourseItem> remoteCourses = EamsParser.parseCourseTableHtml(
         '${tableRes.data ?? ''}',
       );
-      final List<CourseItem> manualCourses =
-          (_snapshot?.termCode == effectiveTerm)
-          ? _snapshot!.courses.where((CourseItem c) => c.isManual).toList()
-          : const <CourseItem>[];
+      final bool sameTerm = _snapshot?.termCode == effectiveTerm;
+      final List<ExamItem> prevManualExams = sameTerm
+          ? _snapshot!.exams
+              .where(
+                (ExamItem e) =>
+                    e.id.startsWith('exam_') || e.batchName == '手动添加',
+              )
+              .toList(growable: false)
+          : const <ExamItem>[];
 
-      List<ExamItem> exams = _snapshot?.exams ?? const <ExamItem>[];
-      List<UnscheduledExam> unscheduled =
-          _snapshot?.unscheduledExams ?? const <UnscheduledExam>[];
+      List<ExamItem> exams = sameTerm
+          ? (_snapshot?.exams ?? const <ExamItem>[])
+          : const <ExamItem>[];
+      List<UnscheduledExam> unscheduled = sameTerm
+          ? (_snapshot?.unscheduledExams ?? const <UnscheduledExam>[])
+          : const <UnscheduledExam>[];
       try {
         final examBundle = await _fetchExams(targetSemId);
-        exams = examBundle.exams;
+        final Set<String> fetchedIds =
+            examBundle.exams.map((ExamItem e) => e.id).toSet();
+        exams = <ExamItem>[
+          ...examBundle.exams,
+          for (final ExamItem m in prevManualExams)
+            if (!fetchedIds.contains(m.id)) m,
+        ]..sort((ExamItem a, ExamItem b) => a.date.compareTo(b.date));
         unscheduled = examBundle.unscheduled;
       } catch (e) {
         _log.warning('exams.sync_degraded', error: e);
       }
+
+      // 提交前重读最新手动课程，防止同步期间用户的手动增删改被覆盖
+      final List<CourseItem> manualCourses =
+          (_snapshot?.termCode == effectiveTerm)
+          ? _snapshot!.courses.where((CourseItem c) => c.isManual).toList()
+          : const <CourseItem>[];
 
       final DateTime now = DateTime.now();
       final TimetableSnapshot official = TimetableSnapshot(
@@ -912,9 +936,15 @@ class TimetableController extends ChangeNotifier {
   /// 生成当前学期课表的标准 iCalendar (`.ics`) 文本，便于导入系统日历。
   String buildIcsContent() {
     final TimetableSnapshot? snap = _snapshot;
-    final AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(
-      DateTime.now(),
-    );
+    AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(DateTime.now());
+    if (snap != null && snap.termCode.isNotEmpty) {
+      for (final AhpuSemesterCalendar s in AhpuCalendar.semesters) {
+        if (s.termCode == snap.termCode) {
+          sem = s;
+          break;
+        }
+      }
+    }
     final StringBuffer sb = StringBuffer()
       ..writeln('BEGIN:VCALENDAR')
       ..writeln('VERSION:2.0')
@@ -991,7 +1021,7 @@ class TimetableController extends ChangeNotifier {
 
   static ({DateTime? start, DateTime? end}) _parseExamWindow(ExamItem exam) {
     final RegExpMatch? m = RegExp(
-      r'(\d{1,2}):(\d{2})\s*[-~—]\s*(\d{1,2}):(\d{2})',
+      r'(\d{1,2}):(\d{2})\s*[-~～—–]\s*(\d{1,2}):(\d{2})',
     ).firstMatch(exam.timeRange);
     if (m == null) return (start: null, end: null);
     return (

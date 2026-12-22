@@ -25,6 +25,13 @@ const String kRepoOwner = 'goesblank';
 const String kRepoName = 'AHPU_NEXT';
 const String kRepoUrl = 'https://github.com/$kRepoOwner/$kRepoName';
 
+/// 官方 QQ 交流反馈群信息（仅展示公开群号与二维码，无任何后端采集）。
+const String kQqGroupNumber = '190749704';
+const String kQqGroupName = 'AHPU Next 交流反馈群';
+const String kQqGroupJoinUrl = '';
+const String kQqGroupDeepLink =
+    'mqqapi://card/show_pslcard?src_type=internal&version=1&card_type=group&uin=$kQqGroupNumber';
+
 /// 构建渠道（本地与调试默认为 `dev`，CI 为 `ci`，正式发版为 `release`）。
 const String kAppChannel = String.fromEnvironment(
   'APP_CHANNEL',

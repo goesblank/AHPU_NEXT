@@ -173,7 +173,12 @@ class BulletinController extends ChangeNotifier {
       final String rawHref = m.group(1)!.trim();
       final String title = stripHtmlText(m.group(2)!);
       if (title.length < 4) continue;
-      final Uri resolved = baseUri.resolve(rawHref);
+      final Uri resolved;
+      try {
+        resolved = baseUri.resolve(rawHref);
+      } on FormatException {
+        continue;
+      }
       final String url = resolved.toString();
       if (!seenUrls.add(url)) continue;
 

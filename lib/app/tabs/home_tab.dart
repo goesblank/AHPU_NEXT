@@ -501,7 +501,11 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                                                 26,
                                                 color:
                                                     latest != null &&
-                                                        latest.balanceYuan < 15
+                                                        latest.balanceYuan <
+                                                            widget
+                                                                .timetableController
+                                                                .settings
+                                                                .liveElectricityThresholdYuan
                                                     ? p.danger
                                                     : p.textPrimary,
                                               ),

@@ -494,12 +494,16 @@ class SecondClassCreditItem {
     final double effectiveHours = (allXs != null && allXs > 0)
         ? allXs
         : (baseXs + devXs);
+    final double safeHours = effectiveHours.isFinite && effectiveHours > 0
+        ? effectiveHours
+        : 0.0;
+    final double safeDev = (devXs.isFinite && devXs > 0) ? devXs : 0.0;
 
     return SecondClassCreditItem(
       title: _firstStr(json, const <String>['title', 'hdmc', 'HDMC', 'mc']),
       categoryName: cat,
-      hours: effectiveHours,
-      developmentHours: devXs.clamp(0.0, effectiveHours),
+      hours: safeHours,
+      developmentHours: safeHours <= 0 ? 0.0 : safeDev.clamp(0.0, safeHours),
       date: _firstStr(json, const <String>['date', 'czsj', 'CZSJ', 'cjsj', 'sj']),
       term: _firstStr(json, const <String>['term', 'xnxq', 'XNXQ', 'xq']),
       organizer: _firstStr(json, const <String>['organizer', 'jbdw', 'JBDW']),
@@ -1453,19 +1457,28 @@ class SecondClassWarningConfig {
   };
 
   factory SecondClassWarningConfig.fromJson(Map<String, dynamic> json) {
+    double sanitize(Object? raw, double fallback) {
+      if (raw is num) {
+        final double d = raw.toDouble();
+        if (d.isFinite && d >= 0) return d;
+      }
+      return fallback;
+    }
+
+    final Map<FiveEduCategory, double> defaults =
+        const SecondClassWarningConfig().categoryTargets;
     final Map<FiveEduCategory, double> map = <FiveEduCategory, double>{
-      ...const SecondClassWarningConfig().categoryTargets,
+      ...defaults,
     };
     final Object? rawCats = json['categoryTargets'];
     if (rawCats is Map) {
       for (final FiveEduCategory c in FiveEduCategory.values) {
-        final Object? v = rawCats[c.name];
-        if (v is num) map[c] = v.toDouble();
+        map[c] = sanitize(rawCats[c.name], defaults[c] ?? 0.0);
       }
     }
     return SecondClassWarningConfig(
-      totalTarget: (json['totalTarget'] as num?)?.toDouble() ?? 160.0,
-      termTarget: (json['termTarget'] as num?)?.toDouble() ?? 32.0,
+      totalTarget: sanitize(json['totalTarget'], 160.0),
+      termTarget: sanitize(json['termTarget'], 32.0),
       categoryTargets: map,
     );
   }
