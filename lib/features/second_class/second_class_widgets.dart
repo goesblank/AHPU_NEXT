@@ -321,75 +321,88 @@ class SecondClassHeroDashboardCard extends StatelessWidget {
             // 本学年进度内嵌条
             if (yearWarn != null) ...<Widget>[
               const SizedBox(height: 10),
-              InkWell(
-                borderRadius: BorderRadius.circular(PrismRadius.md),
-                onTap: onTapWarningDetail,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 9,
-                  ),
-                  decoration: BoxDecoration(
-                    color: p.surfaceBlock,
+              Builder(
+                builder: (BuildContext context) {
+                  final double effTarget = yearWarn.targetHours > 0
+                      ? yearWarn.targetHours
+                      : config.termTarget;
+                  final double yearGap = (effTarget - yearWarn.totalHours)
+                      .clamp(0, 999);
+                  return InkWell(
                     borderRadius: BorderRadius.circular(PrismRadius.md),
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: yearWarn.qualified ? p.success : p.accent,
-                          shape: BoxShape.circle,
-                        ),
+                    onTap: onTapWarningDetail,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 9,
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text.rich(
-                          TextSpan(
-                            children: <InlineSpan>[
-                              TextSpan(
-                                text:
-                                    '本学年${progress != null ? '（${progress.termLabel}）' : ''}：'
-                                    '${formatSecondClassHours(yearWarn.totalHours)} / '
-                                    '${formatSecondClassHours(yearWarn.targetHours > 0 ? yearWarn.targetHours : config.termTarget)} 学时',
-                                style: PrismTypography.caption1.copyWith(
-                                  color: p.textPrimary,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              if (!yearWarn.qualified)
-                                TextSpan(
-                                  text:
-                                      ' · 差 ${formatSecondClassHours((yearWarn.targetHours - yearWarn.totalHours).clamp(0, 999))} 学时',
-                                  style: PrismTypography.caption1.copyWith(
-                                    color: p.warning,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                )
-                              else
-                                TextSpan(
-                                  text: ' · 已达标',
-                                  style: PrismTypography.caption1.copyWith(
-                                    color: p.success,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                            ],
+                      decoration: BoxDecoration(
+                        color: p.surfaceBlock,
+                        borderRadius: BorderRadius.circular(PrismRadius.md),
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: yearWarn.qualified ? p.success : p.accent,
+                              shape: BoxShape.circle,
+                            ),
                           ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text.rich(
+                              TextSpan(
+                                children: <InlineSpan>[
+                                  TextSpan(
+                                    text:
+                                        '本学年${progress != null ? '（${progress.termLabel}）' : ''}：'
+                                        '${formatSecondClassHours(yearWarn.totalHours)} / '
+                                        '${formatSecondClassHours(effTarget)} 学时',
+                                    style: PrismTypography.caption1.copyWith(
+                                      color: p.textPrimary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (!yearWarn.qualified && yearGap > 0)
+                                    TextSpan(
+                                      text:
+                                          ' · 差 ${formatSecondClassHours(yearGap)} 学时',
+                                      style: PrismTypography.caption1.copyWith(
+                                        color: p.warning,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    )
+                                  else
+                                    TextSpan(
+                                      text: yearWarn.qualified
+                                          ? ' · 已达标'
+                                          : ' · 预警中',
+                                      style: PrismTypography.caption1.copyWith(
+                                        color: yearWarn.qualified
+                                            ? p.success
+                                            : p.warning,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 16,
+                            color: p.textTertiary,
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 4),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        size: 16,
-                        color: p.textTertiary,
-                      ),
-                    ],
-                  ),
-                ),
+                    ),
+                  );
+                },
               ),
             ],
 
@@ -1151,17 +1164,33 @@ class SecondClassActivityCard extends StatelessWidget {
     final bool ended = st == SecondClassActivityStatus.ended;
     final FiveEduCategory? cat = activity.category;
 
+    final bool rejected = activity.isEnrollmentRejected;
     final String statusLabel = activity.isEnrolled
         ? (activity.enrolStatusText.isNotEmpty
               ? activity.enrolStatusText
               : '已报名')
-        : st.label;
-    final Color statusBg = ended
-        ? p.surfaceBlock
-        : (activity.isEnrolled ? p.successContainer : p.accentContainer);
-    final Color statusFg = ended
-        ? p.textSecondary
-        : (activity.isEnrolled ? p.onSuccessContainer : p.onAccentContainer);
+        : (rejected ? activity.enrolStatusText : st.label);
+    final Color statusBg = rejected
+        ? p.dangerContainer
+        : (ended
+              ? p.surfaceBlock
+              : (activity.isEnrolled ? p.successContainer : p.accentContainer));
+    final Color statusFg = rejected
+        ? p.onDangerContainer
+        : (ended
+              ? p.textSecondary
+              : (activity.isEnrolled
+                    ? p.onSuccessContainer
+                    : p.onAccentContainer));
+
+    final String creditBadge = activity.creditSummaryBadge;
+    final bool isNumericHoursBadge =
+        !creditBadge.contains('档认定') &&
+        RegExp(r'^\d+(?:\.\d+)?\s*学时$').hasMatch(creditBadge);
+    final String creditLabel =
+        isNumericHoursBadge && !creditBadge.startsWith('+')
+        ? '+$creditBadge'
+        : creditBadge;
 
     final String compactTime = formatCompactSecondClassTime(activity.startTime);
 
@@ -1204,11 +1233,9 @@ class SecondClassActivityCard extends StatelessWidget {
                         backgroundColor: cat.color.withValues(alpha: 0.14),
                         foregroundColor: cat.color,
                       ),
-                    if (activity.creditSummaryBadge.isNotEmpty)
+                    if (creditLabel.isNotEmpty)
                       PrismStatusChip(
-                        label: activity.creditSummaryBadge.startsWith('+')
-                            ? activity.creditSummaryBadge
-                            : '+${activity.creditSummaryBadge}',
+                        label: creditLabel,
                         backgroundColor: p.surfaceBlock,
                         foregroundColor: p.textPrimary,
                       ),

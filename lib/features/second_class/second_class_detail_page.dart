@@ -87,7 +87,9 @@ class _SecondClassDetailPageState extends State<SecondClassDetailPage> {
       final bool next = !_act.collected;
       await widget.controller.toggleCollect(_act.id, collect: next);
       if (!mounted) return;
-      setState(() => _act = _act.copyWith(collected: next));
+      final SecondClassActivity nextAct = _act.copyWith(collected: next);
+      setState(() => _act = nextAct);
+      widget.controller.updateCachedActivity(nextAct);
       _toast(next ? '已收藏活动' : '已取消收藏');
     } catch (_) {
       if (mounted) _toast('收藏状态更新失败，请重试');
@@ -102,13 +104,13 @@ class _SecondClassDetailPageState extends State<SecondClassDetailPage> {
     try {
       final String msg = await widget.controller.enrolActivity(_act.id);
       if (!mounted) return;
-      setState(() {
-        _act = _act.copyWith(
-          isEnrolled: true,
-          enrolStatusText: msg,
-          enrolledCount: _act.enrolledCount + 1,
-        );
-      });
+      final SecondClassActivity nextAct = _act.copyWith(
+        isEnrolled: true,
+        enrolStatusText: msg,
+        enrolledCount: _act.enrolledCount + 1,
+      );
+      setState(() => _act = nextAct);
+      widget.controller.updateCachedActivity(nextAct);
       _toast(msg);
     } on CampusException catch (e) {
       if (mounted) _toast(e.message);
@@ -143,13 +145,13 @@ class _SecondClassDetailPageState extends State<SecondClassDetailPage> {
     try {
       final String msg = await widget.controller.cancelEnrol(_act.id);
       if (!mounted) return;
-      setState(() {
-        _act = _act.copyWith(
-          isEnrolled: false,
-          enrolStatusText: '',
-          enrolledCount: _act.enrolledCount > 0 ? _act.enrolledCount - 1 : 0,
-        );
-      });
+      final SecondClassActivity nextAct = _act.copyWith(
+        isEnrolled: false,
+        enrolStatusText: '',
+        enrolledCount: _act.enrolledCount > 0 ? _act.enrolledCount - 1 : 0,
+      );
+      setState(() => _act = nextAct);
+      widget.controller.updateCachedActivity(nextAct);
       _toast(msg);
     } on CampusException catch (e) {
       if (mounted) _toast(e.message);

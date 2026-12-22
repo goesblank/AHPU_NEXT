@@ -627,8 +627,11 @@ class _SecondClassPageState extends State<SecondClassPage>
     );
   }
 
-  Widget _buildErrorBanner(PrismPalette p, VoidCallback onRetry) {
-    final String err = widget.controller.error!;
+  Widget _buildErrorBanner(
+    PrismPalette p,
+    String err,
+    VoidCallback onRetry,
+  ) {
     final bool needWebAuth =
         err.contains('验证码') || err.contains('网页') || err.contains('认证');
     return Padding(
@@ -692,8 +695,12 @@ class _SecondClassPageState extends State<SecondClassPage>
             LinearProgressIndicator(minHeight: 2, color: p.accent),
             const SizedBox(height: 10),
           ],
-          if (widget.controller.error != null)
-            _buildErrorBanner(p, widget.controller.refreshOverview),
+          if (widget.controller.overviewError != null)
+            _buildErrorBanner(
+              p,
+              widget.controller.overviewError!,
+              widget.controller.refreshOverview,
+            ),
 
           // 1. 学分与毕业进度核心 Bento 卡（整合累计学时 / 项目与组织 / 毕业与学年进度 / 缺口找活动）
           SecondClassHeroDashboardCard(
@@ -1004,12 +1011,24 @@ class _SecondClassPageState extends State<SecondClassPage>
           ),
           const SizedBox(height: 10),
 
+          if (widget.controller.isSquareSearchMode &&
+              !widget.controller.loadingSquare) ...<Widget>[
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8, left: 4, right: 4),
+              child: Text(
+                '搜索「${widget.controller.squareKeyword}」· 共 ${list.length} 条（已按最新时间排序，含活动名/主办班级）',
+                style: PrismTypography.caption2.copyWith(
+                  color: p.textSecondary,
+                ),
+              ),
+            ),
+          ],
           if (widget.controller.loadingSquare) ...<Widget>[
             LinearProgressIndicator(minHeight: 2, color: p.accent),
             const SizedBox(height: 10),
           ],
-          if (widget.controller.error != null)
-            _buildErrorBanner(p, _reloadSquare),
+          if (widget.controller.squareError != null)
+            _buildErrorBanner(p, widget.controller.squareError!, _reloadSquare),
 
           if (list.isEmpty && !widget.controller.loadingSquare)
             PrismCard(
@@ -1019,9 +1038,11 @@ class _SecondClassPageState extends State<SecondClassPage>
                   children: <Widget>[
                     Text(
                       all.isEmpty
-                          ? (_channel == SecondClassChannel.eligible
-                                ? '当前暂无符合本账号报名条件的活动'
-                                : '当前榜单暂无活动，试试切换其他榜单或搜索关键词')
+                          ? (widget.controller.isSquareSearchMode
+                                ? '未找到与「${widget.controller.squareKeyword}」相关的活动，可尝试缩短关键词（如班级简称）或前往「网页版」核对'
+                                : (_channel == SecondClassChannel.eligible
+                                      ? '当前暂无符合本账号报名条件的活动'
+                                      : '当前榜单暂无活动，试试切换其他榜单或搜索关键词'))
                           : '当前五育/状态筛选下暂无匹配活动',
                       textAlign: TextAlign.center,
                       style: PrismTypography.footnote.copyWith(
@@ -1034,6 +1055,15 @@ class _SecondClassPageState extends State<SecondClassPage>
                       runSpacing: 8,
                       alignment: WrapAlignment.center,
                       children: <Widget>[
+                        if (widget.controller.isSquareSearchMode)
+                          PrismStatusChip(
+                            label: '清空搜索',
+                            onTap: () {
+                              _searchCtrl.clear();
+                              setState(() {});
+                              unawaited(_reloadSquare());
+                            },
+                          ),
                         if (_squareCatFilter != null)
                           PrismStatusChip(
                             label: '查看全部五育',
@@ -1194,9 +1224,10 @@ class _SecondClassPageState extends State<SecondClassPage>
             LinearProgressIndicator(minHeight: 2, color: p.accent),
             const SizedBox(height: 10),
           ],
-          if (widget.controller.error != null)
+          if (widget.controller.mineError != null)
             _buildErrorBanner(
               p,
+              widget.controller.mineError!,
               () => widget.controller.loadMyActivities(isTeam: _myTeam),
             ),
           if (list.isEmpty && !widget.controller.loadingMine)
@@ -1233,7 +1264,7 @@ class _SecondClassPageState extends State<SecondClassPage>
                 ),
               ),
             )
-          else
+          else ...<Widget>[
             ...list.map(
               (SecondClassActivity a) => Padding(
                 padding: const EdgeInsets.only(bottom: 10),
@@ -1246,6 +1277,25 @@ class _SecondClassPageState extends State<SecondClassPage>
                 ),
               ),
             ),
+            if (widget.controller.hasMoreMine)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: FilledButton.tonal(
+                  style: FilledButton.styleFrom(
+                    shape: const StadiumBorder(),
+                    minimumSize: const Size.fromHeight(44),
+                  ),
+                  onPressed: widget.controller.loadingMoreMine
+                      ? null
+                      : widget.controller.loadMoreMyActivities,
+                  child: Text(
+                    widget.controller.loadingMoreMine
+                        ? '正在加载更多…'
+                        : '加载更多报名记录',
+                  ),
+                ),
+              ),
+          ],
         ],
       ),
     );

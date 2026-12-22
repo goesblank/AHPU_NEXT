@@ -2442,6 +2442,164 @@ void main() {
       expect(find.text('去活动广场'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    test('matchesKeyword, sortActivitiesByNewest & data audit fixes behave accurately', () {
+      const SecondClassActivity old2024 = SecondClassActivity(
+        id: 'old_2024',
+        title: '软件247班主题班会',
+        organizer: '软件247',
+        startTime: '2024-11-10 18:30:00',
+        endTime: '2024-11-10 20:00:00',
+        statusCode: 8,
+      );
+      const SecondClassActivity new2026ByOrg = SecondClassActivity(
+        id: 'new_2026',
+        title: '冬至主题团日活动',
+        organizer: '软件247',
+        audience: '内部成员',
+        startTime: '2026-12-23 15:00:00',
+        endTime: '2026-12-23 17:00:00',
+        statusCode: 5,
+      );
+      const SecondClassActivity unrelated = SecondClassActivity(
+        id: 'other',
+        title: '图书馆志愿服务',
+        organizer: '青年志愿者协会',
+        startTime: '2026-12-24 09:00:00',
+      );
+
+      // 1) 主办班级/组织匹配（即使活动标题未含「247」也能检索到）
+      expect(old2024.matchesKeyword('247'), isTrue);
+      expect(new2026ByOrg.matchesKeyword('247'), isTrue);
+      expect(unrelated.matchesKeyword('247'), isFalse);
+
+      // 2) 搜索结果严格按最新时间倒序置顶（2026 排在 2024 前）
+      final List<SecondClassActivity> sorted =
+          SecondClassController.sortActivitiesByNewest(<SecondClassActivity>[
+            old2024,
+            new2026ByOrg,
+          ]);
+      expect(sorted.map((SecondClassActivity a) => a.id).toList(), <String>[
+        'new_2026',
+        'old_2024',
+      ]);
+
+      // 3) 五育匹配防误判（「团学活动/新媒体/集体」不再误归智育/体育，「勤工助学」归劳育）
+      expect(FiveEduCategory.match('团学活动'), isNull);
+      expect(FiveEduCategory.match('新媒体'), isNull);
+      expect(FiveEduCategory.match('集体活动'), isNull);
+      expect(FiveEduCategory.match('勤工助学'), FiveEduCategory.lao);
+      expect(FiveEduCategory.match('正 德'), FiveEduCategory.de);
+      expect(FiveEduCategory.match('壮 体'), FiveEduCategory.ti);
+
+      // 4) statusAt 在报名已截止但活动尚未开始时返回 upcoming 而非 enrolling
+      final SecondClassActivity enrolClosed = SecondClassActivity.fromServerJson(
+        const <String, dynamic>{
+          'acid': 'closed_1',
+          'name': '待开展讲座',
+          'acstatus': 5,
+          'enrolstartdatetime': '2026-12-10 08:00:00',
+          'enrolenddatetime': '2026-12-15 18:00:00',
+          'startdatetime': '2026-12-25 14:00:00',
+          'enddatetime': '2026-12-25 16:00:00',
+        },
+      );
+      expect(
+        enrolClosed.statusAt(DateTime(2026, 12, 22, 9, 0)),
+        SecondClassActivityStatus.upcoming,
+      );
+
+      // 5) 浮点人数/零学时/可报名文案/null show 边界解析
+      final SecondClassActivity edge = SecondClassActivity.fromServerJson(
+        const <String, dynamic>{
+          'acid': 'edge_1',
+          'name': '边界活动',
+          'bmcount': '12.0',
+          'bmrs': '30.0',
+          'xfxs': '0.00',
+          'canEnroll': '可以报名',
+          'show': null,
+        },
+      );
+      expect(edge.enrolledCount, 12);
+      expect(edge.capacity, 30);
+      expect(edge.hoursText, isEmpty);
+      expect(edge.canEnrollMessage, isEmpty);
+      expect(edge.serverShowEligible, isNull);
+
+      // 6) parseActivityList 兼容 rows/list/records
+      expect(
+        SecondClassController.parseActivityList(<String, dynamic>{
+          'list': <Map<String, dynamic>>[
+            <String, dynamic>{'acid': 'l1', 'name': '列表活动'},
+          ],
+        }),
+        hasLength(1),
+      );
+      expect(
+        SecondClassController.parseActivityList(<String, dynamic>{
+          'records': <Map<String, dynamic>>[
+            <String, dynamic>{'acid': 'r1', 'name': '记录活动'},
+          ],
+        }),
+        hasLength(1),
+      );
+
+      // 7) 大一仅有实时预警规则时 currentYearStageWarning 正确回退
+      final SecondClassOverview freshmanOv = SecondClassOverview(
+        items: const <SecondClassCreditItem>[],
+        stageWarnings: const <SecondClassStageWarning>[
+          SecondClassStageWarning(
+            baseHours: 10,
+            devHours: 0,
+            totalHours: 10,
+            targetHours: 32,
+            qualified: false,
+            ruleName: '实时预警',
+            ruleType: 3,
+          ),
+        ],
+        fetchedAt: DateTime(2026, 12, 22),
+      );
+      expect(freshmanOv.currentYearStageWarning, isNotNull);
+      expect(freshmanOv.currentYearStageWarning!.isFreshmanRealtimeRule, isTrue);
+    });
+
+    testWidgets('SecondClassActivityCard does not prefix + to multi-tier credit badge and displays rejection', (
+      WidgetTester tester,
+    ) async {
+      const SecondClassActivity multiTier = SecondClassActivity(
+        id: 'mt_1',
+        title: '学科竞赛',
+        categoryName: '智育',
+        creditTiers: <CreditTierInfo>[
+          CreditTierInfo(name: '一等奖', baseHours: 4, developmentHours: 4),
+          CreditTierInfo(name: '二等奖', baseHours: 2, developmentHours: 2),
+        ],
+        enrolStatusText: '报名被拒',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: PrismTheme.build(brightness: Brightness.light),
+          home: Scaffold(
+            body: SecondClassActivityCard(
+              activity: multiTier,
+              pinned: false,
+              isMineTab: true,
+              onTap: () {},
+              onTogglePin: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('2 档认定 · 最高 8 学时'), findsOneWidget);
+      expect(find.text('+2 档认定 · 最高 8 学时'), findsNothing);
+      expect(find.text('报名被拒'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 }
 

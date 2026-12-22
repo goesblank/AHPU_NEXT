@@ -20,26 +20,40 @@ enum FiveEduCategory {
   static FiveEduCategory? match(String raw) {
     final String t = raw.replaceAll(' ', '').trim();
     if (t.isEmpty) return null;
-    if (t.contains('德') || t.contains('正') || t.contains('思想')) {
+    // 1. 优先精确/明确五育名称与经典双字搭配，避免「团学/新媒体/集体/勤工助学」误判
+    if (t == '德' || t == '正' || t.contains('德育') || t.contains('正德')) {
       return FiveEduCategory.de;
     }
-    if (t.contains('智') ||
-        t.contains('学') ||
-        t.contains('学术') ||
-        t.contains('创新')) {
+    if (t == '智' || t == '学' || t.contains('智育') || t.contains('学智')) {
       return FiveEduCategory.zhi;
     }
-    if (t.contains('体') || t.contains('壮') || t.contains('运动')) {
+    if (t == '体' || t == '壮' || t.contains('体育') || t.contains('壮体')) {
       return FiveEduCategory.ti;
     }
-    if (t.contains('美') || t.contains('艺') || t.contains('艺术')) {
+    if (t == '美' || t == '艺' || t.contains('美育') || t.contains('艺美')) {
       return FiveEduCategory.mei;
     }
+    if (t == '劳' || t == '勤' || t.contains('劳育') || t.contains('勤劳')) {
+      return FiveEduCategory.lao;
+    }
+    // 2. 语义关键词兜底（劳育优先于泛化的「学」，避免「勤工助学」误归智育）
+    if (t.contains('德') || t.contains('思想')) {
+      return FiveEduCategory.de;
+    }
     if (t.contains('劳') ||
-        t.contains('勤') ||
+        t.contains('勤工') ||
         t.contains('实践') ||
         t.contains('志愿')) {
       return FiveEduCategory.lao;
+    }
+    if (t.contains('美') || t.contains('艺术')) {
+      return FiveEduCategory.mei;
+    }
+    if (t.contains('运动') || t.contains('健步') || t.contains('体测')) {
+      return FiveEduCategory.ti;
+    }
+    if (t.contains('智') || t.contains('学术') || t.contains('创新')) {
+      return FiveEduCategory.zhi;
     }
     return null;
   }
@@ -675,6 +689,29 @@ class SecondClassActivity {
     return '长期 · 共 $d 天';
   }
 
+  /// 活动广场关键词本地匹配（覆盖活动名、主办班级/社团、地点、面向组织、分类与简介）。
+  bool matchesKeyword(String rawQuery) {
+    final String q = rawQuery.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return title.toLowerCase().contains(q) ||
+        organizer.toLowerCase().contains(q) ||
+        location.toLowerCase().contains(q) ||
+        audience.toLowerCase().contains(q) ||
+        level.toLowerCase().contains(q) ||
+        categoryName.toLowerCase().contains(q) ||
+        topicLabel.toLowerCase().contains(q) ||
+        initiators.toLowerCase().contains(q) ||
+        advisor.toLowerCase().contains(q) ||
+        campus.toLowerCase().contains(q) ||
+        description.toLowerCase().contains(q);
+  }
+
+  /// 是否已被服务端明确拒绝或退回报名。
+  bool get isEnrollmentRejected =>
+      enrolStatusText.contains('被拒') ||
+      enrolStatusText.contains('退回') ||
+      enrolStatusText.contains('拒绝');
+
   /// 计算当前时间的活动状态。
   SecondClassActivityStatus statusAt([DateTime? now]) {
     final DateTime t = now ?? DateTime.now();
@@ -691,6 +728,9 @@ class SecondClassActivity {
     final DateTime? ee = enrolEndDateTime;
     if (es != null && ee != null && !t.isBefore(es) && !t.isAfter(ee)) {
       return SecondClassActivityStatus.enrolling;
+    }
+    if (ee != null && t.isAfter(ee)) {
+      return SecondClassActivityStatus.upcoming;
     }
     if (statusText.contains('进行中') || statusCode == 3) {
       return SecondClassActivityStatus.ongoing;
@@ -898,7 +938,15 @@ class SecondClassActivity {
       'canEnroll',
     ]);
     final String canEnrollNorm =
-        canEnrollRaw == '报名参加' || canEnrollRaw == '立即报名'
+        const <String>{
+          '报名参加',
+          '立即报名',
+          '可以报名',
+          '可报名',
+          '允许报名',
+          'true',
+          '1',
+        }.contains(canEnrollRaw.toLowerCase())
         ? ''
         : canEnrollRaw;
     final String rawEnrolState = _firstStr(raw, const <String>[
@@ -944,8 +992,11 @@ class SecondClassActivity {
       'xf',
       'XF',
     ]);
+    final double? parsedHours = _parseNum(rawHours);
     final String hoursLabel =
-        rawHours.isEmpty || rawHours == '0' ? '' : rawHours;
+        (parsedHours == null || parsedHours <= 0)
+        ? ''
+        : formatSecondClassHours(parsedHours);
 
     final String rawCover = _firstStr(raw, const <String>[
       'HB',
@@ -1047,14 +1098,14 @@ class SecondClassActivity {
       statusText: status,
       hoursText: hoursLabel,
       enrolledCount:
-          int.tryParse(
-            '${raw['bmcount'] ?? raw['BMCOUNT'] ?? raw['ybmrs'] ?? 0}',
-          ) ??
+          _parseNum(
+            raw['bmcount'] ?? raw['BMCOUNT'] ?? raw['ybmrs'] ?? 0,
+          )?.round() ??
           0,
       capacity:
-          int.tryParse(
-            '${raw['RS'] ?? raw['rs'] ?? raw['bmrs'] ?? raw['BMRS'] ?? raw['zdrs'] ?? raw['xzrs'] ?? 0}',
-          ) ??
+          _parseNum(
+            raw['RS'] ?? raw['rs'] ?? raw['bmrs'] ?? raw['BMRS'] ?? raw['zdrs'] ?? raw['xzrs'] ?? 0,
+          )?.round() ??
           0,
       isEnrolled: enrolled,
       enrolStatusText: effEnrolState,
@@ -1095,11 +1146,7 @@ class SecondClassActivity {
       canEnrollMessage: canEnrollNorm,
       starRating: _parseNum(raw['star'] ?? raw['starRating']) ?? 0.0,
       creditTiers: List<CreditTierInfo>.unmodifiable(tiers),
-      serverShowEligible: raw.containsKey('show') || raw.containsKey('SHOW')
-          ? ('${raw['show'] ?? raw['SHOW']}' == '1' ||
-                raw['show'] == true ||
-                raw['SHOW'] == true)
-          : null,
+      serverShowEligible: _parseNullableBool(raw['show'] ?? raw['SHOW']),
     );
   }
 }
@@ -1483,7 +1530,7 @@ class SecondClassOverview {
     return List<SecondClassStageWarning>.unmodifiable(list);
   }
 
-  /// 当前学年预警阶段条目（优先取服务端最新明确学期的非毕业阶段项）。
+  /// 当前学年预警阶段条目（优先取服务端最新明确学期的非毕业阶段项，兜底大一实时预警）。
   SecondClassStageWarning? get currentYearStageWarning {
     SecondClassStageWarning? best;
     for (final SecondClassStageWarning w in stageWarnings) {
@@ -1492,7 +1539,11 @@ class SecondClassOverview {
         best = w;
       }
     }
-    return best;
+    if (best != null) return best;
+    for (final SecondClassStageWarning w in stageWarnings) {
+      if (w.isFreshmanRealtimeRule) return w;
+    }
+    return null;
   }
 
   /// 按五育归类汇总已获学时。
@@ -1632,6 +1683,16 @@ double? _parseNum(Object? raw) {
   if (raw == null) return null;
   if (raw is num) return raw.toDouble();
   return double.tryParse('$raw'.trim());
+}
+
+bool? _parseNullableBool(Object? raw) {
+  if (raw == null) return null;
+  if (raw is bool) return raw;
+  final String t = '$raw'.trim().toLowerCase();
+  if (t.isEmpty || t == 'null') return null;
+  if (t == '1' || t == 'true') return true;
+  if (t == '0' || t == 'false') return false;
+  return null;
 }
 
 DateTime? _parseDateTime(String raw) {

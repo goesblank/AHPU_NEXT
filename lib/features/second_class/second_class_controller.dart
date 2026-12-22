@@ -53,8 +53,16 @@ class SecondClassController extends ChangeNotifier {
   String _squareKeyword = '';
   String _squareTopic = '';
   bool _loadingMine = false;
+  bool _loadingMoreMine = false;
+  bool _hasMoreMine = false;
+  int _myPage = 0;
+  bool _myTeamMode = false;
+  int _mineReqSeq = 0;
   bool _loadingApprovals = false;
   bool _recounting = false;
+  String? _overviewError;
+  String? _squareError;
+  String? _mineError;
   String? _error;
 
   SecondClassOverview? get overview => _overview;
@@ -74,9 +82,16 @@ class SecondClassController extends ChangeNotifier {
   bool get loadingSquare => _loadingSquare;
   bool get loadingMoreSquare => _loadingMoreSquare;
   bool get hasMoreSquare => _hasMoreSquare;
+  String get squareKeyword => _squareKeyword;
+  bool get isSquareSearchMode => _squareKeyword.isNotEmpty;
   bool get loadingMine => _loadingMine;
+  bool get loadingMoreMine => _loadingMoreMine;
+  bool get hasMoreMine => _hasMoreMine;
   bool get loadingApprovals => _loadingApprovals;
   bool get recounting => _recounting;
+  String? get overviewError => _overviewError;
+  String? get squareError => _squareError;
+  String? get mineError => _mineError;
   String? get error => _error;
 
   /// 从热缓存同步预热学分总览、预警配置与已钉选课表的二课日程。
@@ -180,6 +195,7 @@ class SecondClassController extends ChangeNotifier {
   Future<void> refreshOverview() async {
     if (_loadingOverview) return;
     _loadingOverview = true;
+    _overviewError = null;
     _error = null;
     notifyListeners();
 
@@ -305,6 +321,7 @@ class SecondClassController extends ChangeNotifier {
         },
       );
     } on CampusException catch (e, st) {
+      _overviewError = e.message;
       _error = e.message;
       _log.warning(
         'overview.campus_error',
@@ -317,7 +334,8 @@ class SecondClassController extends ChangeNotifier {
         stackTrace: e.originalStackTrace ?? st,
       );
     } catch (error, stackTrace) {
-      _error = '第二课堂数据同步失败，请稍后重试';
+      _overviewError = '第二课堂数据同步失败，请稍后重试';
+      _error = _overviewError;
       _log.warning('overview.failed', error: error, stackTrace: stackTrace);
     } finally {
       _loadingOverview = false;
@@ -372,7 +390,129 @@ class SecondClassController extends ChangeNotifier {
 
   int _squareReqSeq = 0;
 
-  /// 加载活动广场首页（支持 5 个官方榜单、官方分类与关键词全校搜索，后发切换覆盖旧请求）。
+  /// 按活动开始时间（缺失则回退报名开始/结束时间）倒序排列，确保 2026 等最新活动置顶。
+  static List<SecondClassActivity> sortActivitiesByNewest(
+    List<SecondClassActivity> list,
+  ) {
+    final List<SecondClassActivity> copy = List<SecondClassActivity>.from(list);
+    copy.sort((SecondClassActivity a, SecondClassActivity b) {
+      final DateTime? ta =
+          a.startDateTime ?? a.enrolStartDateTime ?? a.endDateTime;
+      final DateTime? tb =
+          b.startDateTime ?? b.enrolStartDateTime ?? b.endDateTime;
+      if (ta != null && tb != null) {
+        final int cmp = tb.compareTo(ta);
+        if (cmp != 0) return cmp;
+      } else if (ta != null) {
+        return -1;
+      } else if (tb != null) {
+        return 1;
+      }
+      final bool aEnded = a.statusAt() == SecondClassActivityStatus.ended;
+      final bool bEnded = b.statusAt() == SecondClassActivityStatus.ended;
+      if (aEnded != bEnded) return aEnded ? 1 : -1;
+      return 0;
+    });
+    return copy;
+  }
+
+  /// 合并重复活动条目（保留信息更完整的一条）。
+  static SecondClassActivity _mergeActivity(
+    SecondClassActivity a,
+    SecondClassActivity b,
+  ) {
+    return SecondClassActivity(
+      id: a.id.isNotEmpty ? a.id : b.id,
+      title: a.title.isNotEmpty ? a.title : b.title,
+      orgCode: a.orgCode.isNotEmpty ? a.orgCode : b.orgCode,
+      organizer: a.organizer.isNotEmpty ? a.organizer : b.organizer,
+      categoryName: a.categoryName.isNotEmpty ? a.categoryName : b.categoryName,
+      level: a.level.isNotEmpty ? a.level : b.level,
+      startTime: a.startTime.isNotEmpty ? a.startTime : b.startTime,
+      endTime: a.endTime.isNotEmpty ? a.endTime : b.endTime,
+      enrolStart: a.enrolStart.isNotEmpty ? a.enrolStart : b.enrolStart,
+      enrolEnd: a.enrolEnd.isNotEmpty ? a.enrolEnd : b.enrolEnd,
+      location: a.location.isNotEmpty ? a.location : b.location,
+      campus: a.campus.isNotEmpty ? a.campus : b.campus,
+      audience: a.audience.isNotEmpty ? a.audience : b.audience,
+      statusCode: a.statusCode ?? b.statusCode,
+      statusText: a.statusText.isNotEmpty ? a.statusText : b.statusText,
+      hoursText: a.hoursText.isNotEmpty ? a.hoursText : b.hoursText,
+      enrolledCount:
+          a.enrolledCount > 0 ? a.enrolledCount : b.enrolledCount,
+      capacity: a.capacity > 0 ? a.capacity : b.capacity,
+      isEnrolled: (a.isEnrollmentRejected || b.isEnrollmentRejected)
+          ? false
+          : (a.isEnrolled || b.isEnrolled),
+      enrolStatusText: a.enrolStatusText.isNotEmpty
+          ? a.enrolStatusText
+          : b.enrolStatusText,
+      collected: a.collected || b.collected,
+      canEvaluate: a.canEvaluate || b.canEvaluate,
+      signType: a.signType.isNotEmpty ? a.signType : b.signType,
+      signInLimit: a.signInLimit ?? b.signInLimit,
+      activityForm: a.activityForm.isNotEmpty ? a.activityForm : b.activityForm,
+      activityFormCode: a.activityFormCode ?? b.activityFormCode,
+      courseTypeText: a.courseTypeText.isNotEmpty
+          ? a.courseTypeText
+          : b.courseTypeText,
+      topicLabel: a.topicLabel.isNotEmpty ? a.topicLabel : b.topicLabel,
+      requiredPoints: a.requiredPoints.isNotEmpty
+          ? a.requiredPoints
+          : b.requiredPoints,
+      advisor: a.advisor.isNotEmpty ? a.advisor : b.advisor,
+      initiators: a.initiators.isNotEmpty ? a.initiators : b.initiators,
+      contact: a.contact.isNotEmpty ? a.contact : b.contact,
+      contactPhone: a.contactPhone.isNotEmpty ? a.contactPhone : b.contactPhone,
+      description: a.description.isNotEmpty ? a.description : b.description,
+      expectedOutcome: a.expectedOutcome.isNotEmpty
+          ? a.expectedOutcome
+          : b.expectedOutcome,
+      coverUrl: a.coverUrl.isNotEmpty ? a.coverUrl : b.coverUrl,
+      requiresMaterial: a.requiresMaterial || b.requiresMaterial,
+      canEnrollMessage: a.canEnrollMessage.isNotEmpty
+          ? a.canEnrollMessage
+          : b.canEnrollMessage,
+      starRating: a.starRating > 0 ? a.starRating : b.starRating,
+      creditTiers: a.creditTiers.isNotEmpty ? a.creditTiers : b.creditTiers,
+      serverShowEligible: a.serverShowEligible ?? b.serverShowEligible,
+    );
+  }
+
+  /// 活动详情页执行报名/取消/收藏后，同步回写广场与我的活动内存列表。
+  void updateCachedActivity(SecondClassActivity updated) {
+    if (updated.id.isEmpty) return;
+    bool changed = false;
+    final List<SecondClassActivity> nextSquare = _squareActivities
+        .map((SecondClassActivity a) {
+          if (a.id == updated.id) {
+            changed = true;
+            return updated;
+          }
+          return a;
+        })
+        .toList(growable: false);
+    final List<SecondClassActivity> nextMine = _myActivities
+        .map((SecondClassActivity a) {
+          if (a.id == updated.id) {
+            changed = true;
+            return updated;
+          }
+          return a;
+        })
+        .toList(growable: false);
+    if (changed) {
+      _squareActivities = nextSquare;
+      _myActivities = nextMine;
+      notifyListeners();
+    }
+  }
+
+  /// 加载活动广场首页（支持 5 个官方榜单、官方分类与关键词全校混合搜索，后发切换覆盖旧请求）。
+  ///
+  /// 搜索模式说明：学校 `searchAcByName` 接口仅匹配活动标题且可能按历史顺序返回旧活动（2024/2025），
+  /// 因此首页检索时并行拉取 `searchAcByName` 前多页 + `ActivityForStu` 最新/正在报名列表本地全字段匹配
+  /// （涵盖活动名、主办班级/社团、地点、面向组织等），合并去重后严格按开始时间倒序置顶展示。
   Future<void> loadSquare({
     SecondClassChannel channel = SecondClassChannel.latest,
     String keyword = '',
@@ -381,27 +521,31 @@ class SecondClassController extends ChangeNotifier {
   }) async {
     final int reqSeq = ++_squareReqSeq;
     _loadingSquare = true;
+    _loadingMoreSquare = false;
     _squareChannel = channel;
     _squareKeyword = keyword.trim();
     _squareTopic = topicValue.trim();
     _squarePage = pageIndex;
     _hasMoreSquare = true;
+    _squareError = null;
     _error = null;
     notifyListeners();
 
     try {
-      final List<SecondClassActivity> parsed = await _fetchSquarePage(
-        channel: _squareChannel,
-        keyword: _squareKeyword,
-        topicValue: _squareTopic,
-        pageIndex: pageIndex,
-      );
+      final ({List<SecondClassActivity> items, bool hasMore, int nextPage}) res =
+          await _fetchSquareResult(
+            channel: _squareChannel,
+            keyword: _squareKeyword,
+            topicValue: _squareTopic,
+            pageIndex: pageIndex,
+          );
       if (reqSeq != _squareReqSeq) return;
-      _squareActivities = parsed;
-      _hasMoreSquare =
-          _squareChannel != SecondClassChannel.eligible && parsed.length >= 10;
+      _squareActivities = res.items;
+      _squarePage = res.nextPage - 1;
+      _hasMoreSquare = res.hasMore;
     } on CampusException catch (e, st) {
       if (reqSeq != _squareReqSeq) return;
+      _squareError = e.message;
       _error = e.message;
       _log.warning(
         'square.campus_error',
@@ -415,7 +559,8 @@ class SecondClassController extends ChangeNotifier {
       );
     } catch (e, st) {
       if (reqSeq != _squareReqSeq) return;
-      _error = '活动广场加载失败，请稍后重试';
+      _squareError = '活动广场加载失败，请稍后重试';
+      _error = _squareError;
       _log.warning('square.failed', error: e, stackTrace: st);
     } finally {
       if (reqSeq == _squareReqSeq) {
@@ -425,73 +570,147 @@ class SecondClassController extends ChangeNotifier {
     }
   }
 
-  /// 活动广场加载下一页并去重追加。
+  /// 活动广场加载下一页并去重追加（带请求序号防串页，瞬时失败保留重试入口）。
   Future<void> loadMoreSquare() async {
     if (_loadingSquare || _loadingMoreSquare || !_hasMoreSquare) return;
+    final int reqSeq = _squareReqSeq;
+    final String kw = _squareKeyword;
+    final String topic = _squareTopic;
+    final SecondClassChannel ch = _squareChannel;
+    final int nextPage = _squarePage + 1;
     _loadingMoreSquare = true;
+    _squareError = null;
     notifyListeners();
     try {
-      final int nextPage = _squarePage + 1;
-      final List<SecondClassActivity> more = await _fetchSquarePage(
-        channel: _squareChannel,
-        keyword: _squareKeyword,
-        topicValue: _squareTopic,
+      final List<SecondClassActivity> more = await _fetchSingleSquarePage(
+        channel: ch,
+        keyword: kw,
+        topicValue: topic,
         pageIndex: nextPage,
       );
-      final Set<String> seen = <String>{
-        for (final SecondClassActivity a in _squareActivities) a.id,
-      };
-      final List<SecondClassActivity> added = more
-          .where((SecondClassActivity a) => a.id.isNotEmpty && seen.add(a.id))
-          .toList(growable: false);
-      if (added.isEmpty) {
+      if (reqSeq != _squareReqSeq) return;
+      final Map<String, SecondClassActivity> byId =
+          <String, SecondClassActivity>{
+            for (final SecondClassActivity a in _squareActivities)
+              if (a.id.isNotEmpty) a.id: a,
+          };
+      int addedCount = 0;
+      for (final SecondClassActivity a in more) {
+        if (a.id.isEmpty) continue;
+        final SecondClassActivity? prev = byId[a.id];
+        if (prev == null) {
+          byId[a.id] = a;
+          addedCount++;
+        } else {
+          byId[a.id] = _mergeActivity(prev, a);
+        }
+      }
+      if (addedCount == 0) {
         _hasMoreSquare = false;
       } else {
         _squarePage = nextPage;
-        _squareActivities = <SecondClassActivity>[
-          ..._squareActivities,
-          ...added,
-        ];
+        final List<SecondClassActivity> merged = byId.values.toList(
+          growable: false,
+        );
+        _squareActivities = (kw.isNotEmpty || topic.isNotEmpty)
+            ? sortActivitiesByNewest(merged)
+            : merged;
         _hasMoreSquare = more.length >= 10;
       }
+    } on CampusException catch (e) {
+      if (reqSeq != _squareReqSeq) return;
+      _squareError = e.message;
+      _error = e.message;
     } catch (_) {
-      _hasMoreSquare = false;
+      if (reqSeq != _squareReqSeq) return;
+      _squareError = '加载更多活动失败，请点击重试';
+      _error = _squareError;
     } finally {
-      _loadingMoreSquare = false;
-      notifyListeners();
+      if (reqSeq == _squareReqSeq) {
+        _loadingMoreSquare = false;
+        notifyListeners();
+      }
     }
   }
 
-  Future<List<SecondClassActivity>> _fetchSquarePage({
+  Future<({List<SecondClassActivity> items, bool hasMore, int nextPage})>
+  _fetchSquareResult({
     required SecondClassChannel channel,
     required String keyword,
     required String topicValue,
     required int pageIndex,
   }) async {
-    final Object? raw;
-    if (keyword.isNotEmpty) {
-      raw = await _send(
-        path: '/acinfoService/searchAcByName',
-        method: 'POST',
-        data: <String, dynamic>{
-          'lb': '1',
-          'page': '${pageIndex + 1}',
-          'mk': '',
-          'submk': '',
-          'name': keyword,
-        },
+    if (keyword.isNotEmpty && pageIndex == 0) {
+      final Future<({List<SecondClassActivity> items, bool hasMore, int nextPage})>
+      serverSearchFuture = _fetchSearchAcByNameWindow(keyword);
+      final Future<List<SecondClassActivity>> recentScanFuture =
+          _scanRecentActivitiesForKeyword(keyword);
+      final List<Object?> pair = await Future.wait<Object?>(<Future<Object?>>[
+        serverSearchFuture.then<Object?>((v) => v, onError: (Object e) => e),
+        recentScanFuture.then<Object?>((v) => v, onError: (Object e) => e),
+      ]);
+
+      final Object? serverRes = pair[0];
+      final Object? recentRes = pair[1];
+      if (serverRes
+              is! ({
+                List<SecondClassActivity> items,
+                bool hasMore,
+                int nextPage,
+              }) &&
+          recentRes is! List<SecondClassActivity>) {
+        if (serverRes != null) throw serverRes;
+        throw recentRes ??
+            const CampusServiceError(
+              '活动检索失败，请稍后重试',
+              code: 'second_class_search_failed',
+            );
+      }
+
+      final Map<String, SecondClassActivity> byId =
+          <String, SecondClassActivity>{};
+      void mergeList(List<SecondClassActivity> list) {
+        for (final SecondClassActivity a in list) {
+          if (a.id.isEmpty) continue;
+          final SecondClassActivity? prev = byId[a.id];
+          byId[a.id] = prev == null ? a : _mergeActivity(prev, a);
+        }
+      }
+
+      if (recentRes is List<SecondClassActivity>) {
+        mergeList(recentRes);
+      }
+      bool hasMore = false;
+      int nextPage = 1;
+      if (serverRes
+          is ({List<SecondClassActivity> items, bool hasMore, int nextPage})) {
+        mergeList(serverRes.items);
+        hasMore = serverRes.hasMore;
+        nextPage = serverRes.nextPage;
+      }
+
+      return (
+        items: sortActivitiesByNewest(byId.values.toList(growable: false)),
+        hasMore: hasMore,
+        nextPage: nextPage,
       );
-    } else if (topicValue.isNotEmpty) {
-      raw = await _send(
-        path: '/kcrepoController/getHdByKcnr',
-        method: 'GET',
-        query: <String, String>{
-          'page': '${pageIndex + 1}',
-          'rows': '30',
-          'kcnr': topicValue,
-        },
+    }
+
+    if (topicValue.isNotEmpty) {
+      final List<SecondClassActivity> list = await _fetchSingleSquarePage(
+        channel: channel,
+        keyword: keyword,
+        topicValue: topicValue,
+        pageIndex: pageIndex,
       );
-    } else if (channel == SecondClassChannel.eligible) {
+      return (
+        items: sortActivitiesByNewest(list),
+        hasMore: list.length >= 10,
+        nextPage: pageIndex + 1,
+      );
+    }
+
+    if (channel == SecondClassChannel.eligible) {
       // 学校服务端 ActivityForStu?type=3 恒返回空数组，改为拉取「正在报名(type=2)」
       // 多页结果并按服务端为当前账号计算的 show=1 资格标志与名额状态精确筛选。
       final String edt = _formatEdt(DateTime.now());
@@ -535,7 +754,161 @@ class SecondClassController extends ChangeNotifier {
           }
         }
       }
-      return eligible;
+      return (items: eligible, hasMore: false, nextPage: 1);
+    }
+
+    final List<SecondClassActivity> list = await _fetchSingleSquarePage(
+      channel: channel,
+      keyword: keyword,
+      topicValue: topicValue,
+      pageIndex: pageIndex,
+    );
+    return (
+      items: list,
+      hasMore: list.length >= 10,
+      nextPage: pageIndex + 1,
+    );
+  }
+
+  /// 连续拉取服务端 `searchAcByName` 多页（防止第 1 页全是 2024/2025 旧活动遮蔽 2026 新活动）。
+  Future<({List<SecondClassActivity> items, bool hasMore, int nextPage})>
+  _fetchSearchAcByNameWindow(String keyword) async {
+    const int maxInitialPages = 4;
+    final Map<String, SecondClassActivity> byId =
+        <String, SecondClassActivity>{};
+    bool hasMore = false;
+    int pagesFetched = 0;
+
+    for (int pIdx = 0; pIdx < maxInitialPages; pIdx++) {
+      final List<SecondClassActivity> batch = await _fetchSingleSquarePage(
+        channel: SecondClassChannel.latest,
+        keyword: keyword,
+        topicValue: '',
+        pageIndex: pIdx,
+      );
+      pagesFetched = pIdx + 1;
+      if (batch.isEmpty) {
+        hasMore = false;
+        break;
+      }
+      int added = 0;
+      for (final SecondClassActivity a in batch) {
+        if (a.id.isEmpty) continue;
+        final SecondClassActivity? prev = byId[a.id];
+        if (prev == null) {
+          byId[a.id] = a;
+          added++;
+        } else {
+          byId[a.id] = _mergeActivity(prev, a);
+        }
+      }
+      if (added == 0 || batch.length < 10) {
+        hasMore = false;
+        break;
+      }
+      hasMore = true;
+    }
+
+    return (
+      items: byId.values.toList(growable: false),
+      hasMore: hasMore,
+      nextPage: pagesFetched,
+    );
+  }
+
+  /// 并行扫描「最新活动」前 4 页与「正在报名」前 2 页并做本地全字段匹配，
+  /// 弥补服务端 `searchAcByName` 仅按标题匹配或遗漏最新班级/内部活动的缺陷。
+  Future<List<SecondClassActivity>> _scanRecentActivitiesForKeyword(
+    String keyword,
+  ) async {
+    final String edt = _formatEdt(DateTime.now());
+    final Map<String, SecondClassActivity> matches =
+        <String, SecondClassActivity>{};
+    int succeeded = 0;
+    Object? firstError;
+
+    Future<List<SecondClassActivity>> safeFetch(
+      Map<String, String> query,
+    ) async {
+      try {
+        final Object? raw = await _send(
+          path: '/wxController/ActivityForStu',
+          method: 'GET',
+          query: query,
+          userIdParam: 'userId',
+        );
+        succeeded++;
+        return parseActivityList(raw);
+      } catch (e) {
+        firstError ??= e;
+        return const <SecondClassActivity>[];
+      }
+    }
+
+    final List<Future<List<SecondClassActivity>>> tasks =
+        <Future<List<SecondClassActivity>>>[
+          for (int p = 0; p < 4; p++)
+            safeFetch(<String, String>{
+              'pageIndex': '$p',
+              'type': SecondClassChannel.latest.typeCode,
+              'hdxs': '20',
+              'edt': '',
+            }),
+          for (int p = 0; p < 2; p++)
+            safeFetch(<String, String>{
+              'pageIndex': '$p',
+              'type': SecondClassChannel.enrolling.typeCode,
+              'hdxs': '20',
+              'edt': edt,
+            }),
+        ];
+
+    final List<List<SecondClassActivity>> results = await Future.wait(tasks);
+    if (succeeded == 0 && firstError != null) {
+      throw firstError!;
+    }
+    for (final List<SecondClassActivity> batch in results) {
+      for (final SecondClassActivity a in batch) {
+        if (a.id.isNotEmpty && a.matchesKeyword(keyword)) {
+          final SecondClassActivity? prev = matches[a.id];
+          matches[a.id] = prev == null ? a : _mergeActivity(prev, a);
+        }
+      }
+    }
+    return matches.values.toList(growable: false);
+  }
+
+  Future<List<SecondClassActivity>> _fetchSingleSquarePage({
+    required SecondClassChannel channel,
+    required String keyword,
+    required String topicValue,
+    required int pageIndex,
+  }) async {
+    final Object? raw;
+    if (keyword.isNotEmpty) {
+      raw = await _send(
+        path: '/acinfoService/searchAcByName',
+        method: 'POST',
+        data: <String, dynamic>{
+          'lb': '1',
+          'page': '${pageIndex + 1}',
+          'mk': '',
+          'submk': '',
+          'name': keyword,
+        },
+        userIdParam: 'userId',
+      );
+    } else if (topicValue.isNotEmpty) {
+      raw = await _send(
+        path: '/kcrepoController/getHdByKcnr',
+        method: 'GET',
+        query: <String, String>{
+          'page': '${pageIndex + 1}',
+          'rows': '30',
+          'kcnr': topicValue,
+        },
+        userIdParam: 'userId',
+      );
     } else {
       final String edt = channel == SecondClassChannel.enrolling
           ? _formatEdt(DateTime.now())
@@ -555,10 +928,15 @@ class SecondClassController extends ChangeNotifier {
     return parseActivityList(raw);
   }
 
-  /// 加载我的活动（`POST /acinfoService/MyActivity`，`isTeam`: `0` 个人 / `1` 团队）。
+  /// 加载我的活动首页（`POST /acinfoService/MyActivity`，`isTeam`: `0` 个人 / `1` 团队，带竞态保护）。
   Future<void> loadMyActivities({bool isTeam = false}) async {
-    if (_loadingMine) return;
+    final int reqSeq = ++_mineReqSeq;
     _loadingMine = true;
+    _loadingMoreMine = false;
+    _myTeamMode = isTeam;
+    _myPage = 0;
+    _hasMoreMine = false;
+    _mineError = null;
     _error = null;
     notifyListeners();
     try {
@@ -571,8 +949,13 @@ class SecondClassController extends ChangeNotifier {
         },
         userIdParam: 'userId',
       );
-      _myActivities = parseActivityList(raw);
+      if (reqSeq != _mineReqSeq) return;
+      final List<SecondClassActivity> parsed = parseActivityList(raw);
+      _myActivities = parsed;
+      _hasMoreMine = parsed.length >= 10;
     } on CampusException catch (e, st) {
+      if (reqSeq != _mineReqSeq) return;
+      _mineError = e.message;
       _error = e.message;
       _log.warning(
         'mine.campus_error',
@@ -581,11 +964,66 @@ class SecondClassController extends ChangeNotifier {
         stackTrace: e.originalStackTrace ?? st,
       );
     } catch (e, st) {
-      _error = '我的活动加载失败，请稍后重试';
+      if (reqSeq != _mineReqSeq) return;
+      _mineError = '我的活动加载失败，请稍后重试';
+      _error = _mineError;
       _log.warning('mine.failed', error: e, stackTrace: st);
     } finally {
-      _loadingMine = false;
-      notifyListeners();
+      if (reqSeq == _mineReqSeq) {
+        _loadingMine = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// 我的活动加载下一页并去重追加。
+  Future<void> loadMoreMyActivities() async {
+    if (_loadingMine || _loadingMoreMine || !_hasMoreMine) return;
+    final int reqSeq = _mineReqSeq;
+    final bool isTeam = _myTeamMode;
+    final int nextPage = _myPage + 1;
+    _loadingMoreMine = true;
+    _mineError = null;
+    notifyListeners();
+    try {
+      final Object? raw = await _send(
+        path: '/acinfoService/MyActivity',
+        method: 'POST',
+        data: <String, dynamic>{
+          'pageIndex': '$nextPage',
+          'isTeam': isTeam ? '1' : '0',
+        },
+        userIdParam: 'userId',
+      );
+      if (reqSeq != _mineReqSeq) return;
+      final List<SecondClassActivity> more = parseActivityList(raw);
+      final Set<String> seen = <String>{
+        for (final SecondClassActivity a in _myActivities)
+          if (a.id.isNotEmpty) a.id,
+      };
+      final List<SecondClassActivity> added = more
+          .where((SecondClassActivity a) => a.id.isNotEmpty && seen.add(a.id))
+          .toList(growable: false);
+      if (added.isEmpty) {
+        _hasMoreMine = false;
+      } else {
+        _myPage = nextPage;
+        _myActivities = <SecondClassActivity>[..._myActivities, ...added];
+        _hasMoreMine = more.length >= 10;
+      }
+    } on CampusException catch (e) {
+      if (reqSeq != _mineReqSeq) return;
+      _mineError = e.message;
+      _error = e.message;
+    } catch (_) {
+      if (reqSeq != _mineReqSeq) return;
+      _mineError = '加载更多报名记录失败，请点击重试';
+      _error = _mineError;
+    } finally {
+      if (reqSeq == _mineReqSeq) {
+        _loadingMoreMine = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -618,6 +1056,8 @@ class SecondClassController extends ChangeNotifier {
       'canEnroll',
       'SUBSCRIBE',
       'subscribe',
+      'show',
+      'SHOW',
     ]) {
       if (map[k] != null && (merged[k] == null || '${merged[k]}'.isEmpty)) {
         merged[k] = map[k];
@@ -672,7 +1112,9 @@ class SecondClassController extends ChangeNotifier {
       enrolledCount:
           parsed.enrolledCount > 0 ? parsed.enrolledCount : base.enrolledCount,
       capacity: parsed.capacity > 0 ? parsed.capacity : base.capacity,
-      isEnrolled: parsed.isEnrolled || base.isEnrolled,
+      isEnrolled: parsed.isEnrollmentRejected
+          ? false
+          : (parsed.isEnrolled || base.isEnrolled),
       enrolStatusText: parsed.enrolStatusText.isNotEmpty
           ? parsed.enrolStatusText
           : base.enrolStatusText,
@@ -712,6 +1154,7 @@ class SecondClassController extends ChangeNotifier {
       starRating: parsed.starRating > 0 ? parsed.starRating : base.starRating,
       creditTiers:
           parsed.creditTiers.isNotEmpty ? parsed.creditTiers : base.creditTiers,
+      serverShowEligible: parsed.serverShowEligible ?? base.serverShowEligible,
     );
   }
 
@@ -773,6 +1216,19 @@ class SecondClassController extends ChangeNotifier {
                 .toList(growable: false)
           : const <SecondClassApproval>[];
       _approvals = list;
+      if (spzt == 0 &&
+          _overview != null &&
+          _overview!.pendingApprovals != list.length) {
+        _overview = SecondClassOverview(
+          profile: _overview!.profile,
+          items: _overview!.items,
+          notices: _overview!.notices,
+          pendingApprovals: list.length,
+          serverWarnings: _overview!.serverWarnings,
+          stageWarnings: _overview!.stageWarnings,
+          fetchedAt: _overview!.fetchedAt,
+        );
+      }
       return list;
     } finally {
       _loadingApprovals = false;
@@ -1298,9 +1754,21 @@ class SecondClassController extends ChangeNotifier {
     );
     ServiceContract.requireOk(res, service: _contract.id, endpoint: path);
     final Object? raw = res.data;
-    final Object? decoded = raw is String && raw.trim().isNotEmpty
-        ? jsonDecode(raw)
-        : raw;
+    final Object? decoded;
+    if (raw is String && raw.trim().isNotEmpty) {
+      try {
+        decoded = jsonDecode(raw);
+      } on FormatException catch (e) {
+        throw CampusServiceError(
+          '第二课堂返回异常内容，请稍后重试',
+          code: 'second_class_bad_json',
+          stage: path,
+          cause: e,
+        );
+      }
+    } else {
+      decoded = raw;
+    }
     if (decoded is Map) {
       final String code = '${decoded['code'] ?? '200'}';
       if (code != '200' && code != '0' && code.isNotEmpty) {
@@ -1351,7 +1819,11 @@ class SecondClassController extends ChangeNotifier {
         ? raw
         : (raw is Map && raw['rows'] is List
               ? raw['rows'] as List<dynamic>
-              : const <dynamic>[]);
+              : (raw is Map && raw['list'] is List
+                    ? raw['list'] as List<dynamic>
+                    : (raw is Map && raw['records'] is List
+                          ? raw['records'] as List<dynamic>
+                          : const <dynamic>[])));
     return list
         .whereType<Map<dynamic, dynamic>>()
         .map(
