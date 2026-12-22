@@ -27,9 +27,13 @@ class LiveActivityReceiver : BroadcastReceiver() {
         when (action) {
             LiveActivityController.ACTION_REFRESH,
             Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_DATE_CHANGED,
-            Intent.ACTION_TIMEZONE_CHANGED -> {
-                if (action == Intent.ACTION_DATE_CHANGED) {
+            Intent.ACTION_TIMEZONE_CHANGED,
+            Intent.ACTION_TIME_SET -> {
+                if (action == Intent.ACTION_DATE_CHANGED ||
+                    action == Intent.ACTION_MY_PACKAGE_REPLACED
+                ) {
                     LiveActivityController.clearDismissed(appCtx)
                 }
                 LiveActivityController.sync(appCtx, WidgetStore.load(appCtx))
@@ -271,13 +275,14 @@ object LiveActivityController {
 
             "low_electricity" -> {
                 val threshold = payload.prefs.liveElectricityThresholdYuan.coerceIn(1.0, 500.0)
-                val demoBalance = (threshold * 0.56).coerceAtLeast(1.0).coerceAtMost(11.21)
+                val demoBalance = (threshold * 0.56).coerceAtLeast(0.5).coerceAtMost(11.21)
                 val pct = ((demoBalance / threshold) * 100.0).roundToInt().coerceIn(5, 95)
                 val building = payload.electricity.buildingName.ifBlank { "梦溪7-1栋" }
+                val chip = if (demoBalance < 1.0) "电<1元" else "电${demoBalance.toInt()}元"
                 ResolvedLiveState(
                     kind = LiveKind.LOW_ELECTRICITY,
                     eventKey = "preview|low_electricity",
-                    shortChipText = "电${demoBalance.toInt()}元",
+                    shortChipText = chip,
                     subText = "宿舍电费",
                     smallIconRes = R.drawable.ic_stat_electricity,
                     title = "电费偏低 · 剩 ${formatYuan(demoBalance)} 元",
@@ -355,7 +360,8 @@ object LiveActivityController {
     private fun isPreviewActive(context: Context): Boolean {
         val until = context.getSharedPreferences(PREFS_STATE, Context.MODE_PRIVATE)
             .getLong(KEY_PREVIEW_UNTIL_MS, 0L)
-        return until > System.currentTimeMillis()
+        val remain = until - System.currentTimeMillis()
+        return remain in 1..PREVIEW_DURATION_MS
     }
 
     private fun resolveState(payload: WidgetPayload, nowCal: Calendar): ResolvedLiveState? {
@@ -376,7 +382,7 @@ object LiveActivityController {
                 val duration = (activeExam.endMinutes - activeExam.startMinutes).coerceAtLeast(1)
                 val elapsed = (nowMin - activeExam.startMinutes).coerceIn(0, duration)
                 val remain = (activeExam.endMinutes - nowMin).coerceAtLeast(0)
-                val chip = if (remain < 1) "考试尾声" else "考剩${remain}m"
+                val chip = "考剩${remain.coerceAtLeast(1)}m"
                 return ResolvedLiveState(
                     kind = LiveKind.EXAM_ONGOING,
                     eventKey = "exam_on|$todayIso|${activeExam.courseName}|${activeExam.startMinutes}",
@@ -404,7 +410,7 @@ object LiveActivityController {
             val duration = (activeCourse.endMinutes - activeCourse.startMinutes).coerceAtLeast(1)
             val elapsed = (nowMin - activeCourse.startMinutes).coerceIn(0, duration)
             val remain = (activeCourse.endMinutes - nowMin).coerceAtLeast(0)
-            val chip = if (remain < 1) "即将下课" else "剩${remain}分"
+            val chip = "剩${remain.coerceAtLeast(1)}分"
             val segCount = (activeCourse.endNode - activeCourse.startNode + 1).coerceIn(1, 4)
             val segments = buildEqualSegments(duration, segCount)
             val points = buildMidPoints(duration, segCount)
@@ -438,7 +444,7 @@ object LiveActivityController {
             }
             if (upcomingExam != null) {
                 val remain = (upcomingExam.startMinutes - nowMin).coerceAtLeast(0)
-                val chip = if (remain < 1) "即将开考" else "考 ${remain}m"
+                val chip = "考 ${remain.coerceAtLeast(1)}m"
                 val startText = formatMinutesHhMm(upcomingExam.startMinutes)
                 return ResolvedLiveState(
                     kind = LiveKind.EXAM_UPCOMING,
@@ -468,7 +474,7 @@ object LiveActivityController {
             )
             val remain = nextCourse.startMinutes - nowMin
             if (remain in 1..effectiveLead) {
-                val chip = if (remain < 1) "即将上课" else "课 ${remain}m"
+                val chip = "课 ${remain}m"
                 val title = if (nextCourse.room.isNotBlank()) {
                     "下节 · ${nextCourse.room} · ${nextCourse.name}"
                 } else {
@@ -501,7 +507,11 @@ object LiveActivityController {
         val threshold = payload.prefs.liveElectricityThresholdYuan.coerceIn(1.0, 500.0)
         if (payload.prefs.liveElectricityEnabled && elec.hasData && elec.balanceYuan < threshold) {
             val balance = elec.balanceYuan
-            val chip = if (balance <= 0.0) "电费欠费" else "电${balance.toInt()}元"
+            val chip = when {
+                balance <= 0.0 -> "电费欠费"
+                balance < 1.0 -> "电<1元"
+                else -> "电${balance.toInt()}元"
+            }
             val bucket = floor(balance / 5.0).toInt()
             val place = elec.buildingName.ifBlank { elec.roomLabel }
             val bodyParts = ArrayList<String>(3)
@@ -539,6 +549,9 @@ object LiveActivityController {
         isPreview: Boolean,
     ): Boolean {
         ensureChannel(context)
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            return false
+        }
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             ?: return false
 
@@ -634,6 +647,7 @@ object LiveActivityController {
         val nowMs = nowCal.timeInMillis
         val todayIso = WidgetRefreshScheduler.formatIsoDate(nowCal)
         val nowMin = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
+        val dismissedKey = getDismissedKey(context)
         val candidates = ArrayList<Long>(24)
 
         val todayCourses = resolveTodayCourses(payload, todayIso).sortedBy { it.startMinutes }
@@ -653,7 +667,8 @@ object LiveActivityController {
             }
             if (c.endMinutes > c.startMinutes) {
                 addFutureCandidate(candidates, minuteOfDayToEpochMs(nowCal, c.endMinutes, extraSeconds = 5), nowMs)
-                if (nowMin in c.startMinutes until c.endMinutes) {
+                val ongoingKey = "class_on|$todayIso|${c.name}|${c.startMinutes}"
+                if (nowMin in c.startMinutes until c.endMinutes && dismissedKey != ongoingKey) {
                     val stepMs = nowMs + PROGRESS_STEP_MINUTES * 60_000L
                     val endMs = minuteOfDayToEpochMs(nowCal, c.endMinutes, extraSeconds = 5)
                     if (stepMs < endMs) candidates.add(stepMs)
@@ -671,7 +686,8 @@ object LiveActivityController {
                 }
                 if (ex.endMinutes > ex.startMinutes) {
                     addFutureCandidate(candidates, minuteOfDayToEpochMs(nowCal, ex.endMinutes, extraSeconds = 5), nowMs)
-                    if (nowMin in ex.startMinutes until ex.endMinutes) {
+                    val ongoingKey = "exam_on|$todayIso|${ex.courseName}|${ex.startMinutes}"
+                    if (nowMin in ex.startMinutes until ex.endMinutes && dismissedKey != ongoingKey) {
                         val stepMs = nowMs + PROGRESS_STEP_MINUTES * 60_000L
                         val endMs = minuteOfDayToEpochMs(nowCal, ex.endMinutes, extraSeconds = 5)
                         if (stepMs < endMs) candidates.add(stepMs)
@@ -847,11 +863,11 @@ object LiveActivityController {
 
     private fun buildEqualSegments(totalDuration: Int, count: Int): List<Int> {
         val safeTotal = totalDuration.coerceAtLeast(1)
-        val safeCount = count.coerceIn(1, 4)
-        val base = (safeTotal / safeCount).coerceAtLeast(1)
+        val safeCount = count.coerceIn(1, minOf(4, safeTotal))
+        val base = safeTotal / safeCount
         val rem = safeTotal - base * safeCount
         return List(safeCount) { idx ->
-            if (idx == safeCount - 1) (base + rem).coerceAtLeast(1) else base
+            if (idx == safeCount - 1) base + rem else base
         }
     }
 

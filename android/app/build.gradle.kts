@@ -19,7 +19,8 @@ android {
     val signingStorePassword = System.getenv("KEYSTORE_PASSWORD")
     val signingKeyAlias = System.getenv("KEY_ALIAS")
     val signingKeyPassword = System.getenv("KEY_PASSWORD")
-    val configuredApplicationIdSuffix = System.getenv("APP_ID_SUFFIX") ?: ".debug"
+    val debugApplicationIdSuffix = System.getenv("APP_ID_SUFFIX") ?: ".debug"
+    val releaseApplicationIdSuffix = System.getenv("APP_ID_SUFFIX")?.takeIf { it.isNotBlank() }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -54,12 +55,14 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = configuredApplicationIdSuffix
+            applicationIdSuffix = debugApplicationIdSuffix
             signingConfig = signingConfigs.getByName("debug")
         }
 
         release {
-            applicationIdSuffix = configuredApplicationIdSuffix
+            if (releaseApplicationIdSuffix != null) {
+                applicationIdSuffix = releaseApplicationIdSuffix
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -80,6 +83,9 @@ android {
                     keyPassword = signingKeyPassword
                 }
             } else {
+                logger.warn(
+                    "Release signing secrets are missing; falling back to debug signing only for local builds.",
+                )
                 signingConfigs.getByName("debug")
             }
         }
@@ -138,6 +144,13 @@ abstract class GenerateNetworkSecurityConfigTask : DefaultTask() {
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
 
+    private fun escapeXml(raw: String): String =
+        raw.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&apos;")
+
     @TaskAction
     fun generate() {
         val hosts = cleartextHosts.get()
@@ -153,7 +166,7 @@ abstract class GenerateNetworkSecurityConfigTask : DefaultTask() {
                 appendLine("    </base-config>")
                 appendLine("""    <domain-config cleartextTrafficPermitted="true">""")
                 for (host in hosts) {
-                    appendLine("""        <domain includeSubdomains="false">$host</domain>""")
+                    appendLine("""        <domain includeSubdomains="false">${escapeXml(host)}</domain>""")
                 }
                 appendLine("""        <domain includeSubdomains="false">127.0.0.1</domain>""")
                 appendLine("""        <domain includeSubdomains="false">localhost</domain>""")
@@ -167,7 +180,7 @@ abstract class GenerateNetworkSecurityConfigTask : DefaultTask() {
                 appendLine("    </base-config>")
                 appendLine("""    <domain-config cleartextTrafficPermitted="true">""")
                 for (host in hosts) {
-                    appendLine("""        <domain includeSubdomains="false">$host</domain>""")
+                    appendLine("""        <domain includeSubdomains="false">${escapeXml(host)}</domain>""")
                 }
                 appendLine("""        <domain includeSubdomains="false">127.0.0.1</domain>""")
                 appendLine("    </domain-config>")

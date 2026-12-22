@@ -155,7 +155,8 @@ object WidgetStore {
         }
         return try {
             parsePayload(JSONObject(raw))
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            android.util.Log.w("WidgetStore", "Failed to parse widget payload", t)
             emptyPayload()
         }
     }
@@ -183,7 +184,8 @@ object WidgetStore {
         val rawCompact = prefsObj?.optString("compactStyle", WidgetPrefs.COMPACT_FOCUS_TIME).orEmpty()
         val rawWeek = prefsObj?.optString("weekStyle", WidgetPrefs.WEEK_BENTO_ROWS).orEmpty()
         val rawTheme = prefsObj?.optString("themeMode", WidgetPrefs.THEME_SYSTEM).orEmpty()
-        val rawOpacity = (prefsObj?.optDouble("opacity", 0.90) ?: 0.90).toFloat().coerceIn(0.40f, 1.0f)
+        val rawOpacityNum = prefsObj?.optDouble("opacity", 0.90) ?: 0.90
+        val rawOpacity = (if (rawOpacityNum.isFinite()) rawOpacityNum else 0.90).toFloat().coerceIn(0.40f, 1.0f)
 
         val prefs = WidgetPrefs(
             layoutMode = resolvedLayout,
@@ -216,13 +218,15 @@ object WidgetStore {
             liveUpdatesShowExam = prefsObj?.optBoolean("liveUpdatesShowExam", true) ?: true,
             liveElectricityEnabled = prefsObj?.optBoolean("liveElectricityEnabled", true) ?: true,
             liveElectricityThresholdYuan = (prefsObj?.optDouble("liveElectricityThresholdYuan", 20.0) ?: 20.0)
+                .let { if (it.isFinite()) it else 20.0 }
                 .coerceIn(1.0, 500.0),
         )
 
         val elecObj = root.optJSONObject("electricity")
+        val rawBalance = elecObj?.optDouble("balanceYuan", 0.0) ?: 0.0
         val electricity = WidgetElectricity(
             hasData = elecObj?.optBoolean("hasData", false) ?: false,
-            balanceYuan = elecObj?.optDouble("balanceYuan", 0.0) ?: 0.0,
+            balanceYuan = if (rawBalance.isFinite()) rawBalance else 0.0,
             buildingName = elecObj?.optString("buildingName", "").orEmpty(),
             roomLabel = elecObj?.optString("roomLabel", "").orEmpty(),
             recordedAt = elecObj?.optString("recordedAt", "").orEmpty(),
@@ -291,20 +295,22 @@ object WidgetStore {
             val startMin = obj.optInt("startMinutes", parseHhMmToMinutes(startTime))
             val endMin = obj.optInt("endMinutes", parseHhMmToMinutes(endTime))
             val name = obj.optString("name", "")
+            val startNode = obj.optInt("startNode", 1).coerceAtLeast(1)
+            val endNode = maxOf(startNode, obj.optInt("endNode", 2))
             list.add(
                 WidgetCourse(
                     name = name,
                     room = obj.optString("room", ""),
                     teacher = obj.optString("teacher", ""),
-                    startNode = obj.optInt("startNode", 1),
-                    endNode = obj.optInt("endNode", 2),
+                    startNode = startNode,
+                    endNode = endNode,
                     timeRange = range,
                     startTime = startTime,
                     endTime = endTime,
                     startMinutes = startMin,
                     endMinutes = endMin,
                     isEndingCourse = obj.optBoolean("isEndingCourse", false),
-                    colorIndex = obj.optInt("colorIndex", kotlin.math.abs(name.hashCode()) % 8),
+                    colorIndex = obj.optInt("colorIndex", (name.hashCode() and 0x7FFFFFFF) % 8),
                 ),
             )
         }
@@ -359,6 +365,7 @@ object WidgetStore {
         if (parts.size != 2) return 0
         val h = parts[0].toIntOrNull() ?: return 0
         val m = parts[1].toIntOrNull() ?: return 0
+        if (h !in 0..23 || m !in 0..59) return 0
         return h * 60 + m
     }
 

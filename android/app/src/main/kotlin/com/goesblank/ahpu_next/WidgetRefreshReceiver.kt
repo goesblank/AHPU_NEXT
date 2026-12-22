@@ -25,8 +25,10 @@ class WidgetRefreshReceiver : BroadcastReceiver() {
         val action = intent.action ?: return
         if (action != ACTION_WIDGET_REFRESH &&
             action != Intent.ACTION_BOOT_COMPLETED &&
+            action != Intent.ACTION_MY_PACKAGE_REPLACED &&
             action != Intent.ACTION_DATE_CHANGED &&
-            action != Intent.ACTION_TIMEZONE_CHANGED
+            action != Intent.ACTION_TIMEZONE_CHANGED &&
+            action != Intent.ACTION_TIME_SET
         ) {
             return
         }
@@ -54,8 +56,28 @@ class WidgetRefreshReceiver : BroadcastReceiver() {
 object WidgetRefreshScheduler {
     private const val REQUEST_CODE = 90421
 
+    fun cancelRefresh(context: Context) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val intent = Intent(context, WidgetRefreshReceiver::class.java).apply {
+            action = WidgetRefreshReceiver.ACTION_WIDGET_REFRESH
+        }
+        val pi = PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+        )
+        if (pi != null) {
+            am.cancel(pi)
+            pi.cancel()
+        }
+    }
+
     fun scheduleNextRefresh(context: Context, payload: WidgetPayload) {
-        if (!payload.hasData) return
+        if (!payload.hasData) {
+            cancelRefresh(context)
+            return
+        }
         val nowCal = Calendar.getInstance()
         val nowMs = nowCal.timeInMillis
         val todayIso = formatIsoDate(nowCal)

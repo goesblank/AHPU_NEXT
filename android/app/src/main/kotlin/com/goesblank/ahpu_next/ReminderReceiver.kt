@@ -17,15 +17,18 @@ import org.json.JSONObject
  */
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED ||
+            intent.action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+            intent.action == Intent.ACTION_TIME_SET
+        ) {
             ReminderScheduler.rescheduleFromStore(context)
             return
         }
         val title = intent.getStringExtra(EXTRA_TITLE) ?: return
         val body = intent.getStringExtra(EXTRA_BODY) ?: ""
-        val notifId = intent.getIntExtra(EXTRA_ID, 1001)
+        val notifId = intent.getIntExtra(EXTRA_ID, 60001)
 
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
@@ -50,7 +53,7 @@ class ReminderReceiver : BroadcastReceiver() {
         }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_stat_timetable)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -76,22 +79,31 @@ object ReminderScheduler {
     private const val KEY_PAYLOAD = "payload_json"
     private const val KEY_IDS = "scheduled_ids"
 
+    private const val REMINDER_ID_BASE = 60000
+    private const val REMINDER_ID_MASK = 0x7FFF
+
     fun sync(context: Context, payloadJson: String) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val parsed = runCatching { JSONObject(payloadJson) }.getOrNull()
         cancelExisting(context, prefs.getString(KEY_IDS, "") ?: "")
+        if (parsed == null) {
+            prefs.edit().remove(KEY_PAYLOAD).putString(KEY_IDS, "").apply()
+            return
+        }
         prefs.edit().putString(KEY_PAYLOAD, payloadJson).apply()
-        scheduleJson(context, payloadJson)
+        scheduleJson(context, parsed)
     }
 
     fun rescheduleFromStore(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val raw = prefs.getString(KEY_PAYLOAD, null) ?: return
-        scheduleJson(context, raw)
+        val parsed = runCatching { JSONObject(raw) }.getOrNull() ?: return
+        scheduleJson(context, parsed)
     }
 
     private fun cancelExisting(context: Context, rawIds: String) {
         if (rawIds.isBlank()) return
-        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         rawIds.split(",").forEach { token ->
             val id = token.toIntOrNull() ?: return@forEach
             val intent = Intent(context, ReminderReceiver::class.java).apply {
@@ -110,24 +122,28 @@ object ReminderScheduler {
         }
     }
 
-    private fun scheduleJson(context: Context, payloadJson: String) {
-        val root = runCatching { JSONObject(payloadJson) }.getOrNull() ?: return
+    private fun scheduleJson(context: Context, root: JSONObject) {
         val enabled = root.optBoolean("enabled", false)
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (!enabled) {
             prefs.edit().putString(KEY_IDS, "").apply()
             return
         }
-        val alarms: JSONArray = root.optJSONArray("alarms") ?: return
-        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val alarms: JSONArray = root.optJSONArray("alarms") ?: run {
+            prefs.edit().putString(KEY_IDS, "").apply()
+            return
+        }
+        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val nowMs = System.currentTimeMillis()
-        val ids = ArrayList<Int>()
+        val ids = LinkedHashSet<Int>()
 
         for (i in 0 until alarms.length()) {
             val obj = alarms.optJSONObject(i) ?: continue
             val triggerAt = obj.optLong("triggerAtMs", 0L)
             if (triggerAt <= nowMs) continue
-            val id = obj.optInt("id", 2000 + i)
+            val rawId = obj.optInt("id", 2000 + i)
+            val id = REMINDER_ID_BASE + (rawId and REMINDER_ID_MASK)
+            if (ids.contains(id)) continue
             val title = obj.optString("title", "课表提醒")
             val body = obj.optString("body", "")
             val intent = Intent(context, ReminderReceiver::class.java).apply {

@@ -13,6 +13,7 @@ import 'package:ahpu_next/core/net/http_pool.dart';
 import 'package:ahpu_next/core/net/webvpn_codec.dart';
 import 'package:ahpu_next/core/storage/hot_cache.dart';
 import 'package:ahpu_next/core/storage/secure_vault.dart';
+import 'package:ahpu_next/core/update/app_update_service.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -549,6 +550,90 @@ void main() {
         jwxtTimestamps[1].difference(jwxtTimestamps[0]).inMilliseconds,
         greaterThanOrEqualTo(65),
       );
+    });
+  });
+
+  group('AppUpdateService security & semver guards', () {
+    test('isAuthoritativeManifestSource rejects proxy URLs wrapping GitHub path', () {
+      expect(
+        AppUpdateService.isAuthoritativeManifestSource(
+          'https://raw.githubusercontent.com/goesblank/AHPU_NEXT/release-meta/latest.json',
+        ),
+        isTrue,
+      );
+      expect(
+        AppUpdateService.isAuthoritativeManifestSource(
+          'https://api.github.com/repos/goesblank/AHPU_NEXT/releases/latest',
+        ),
+        isTrue,
+      );
+      expect(
+        AppUpdateService.isAuthoritativeManifestSource(
+          'https://gh-proxy.com/https://raw.githubusercontent.com/goesblank/AHPU_NEXT/release-meta/latest.json',
+        ),
+        isFalse,
+      );
+      expect(
+        AppUpdateService.isAuthoritativeManifestSource(
+          'https://ghproxy.net/https://raw.githubusercontent.com/goesblank/AHPU_NEXT/release-meta/latest.json',
+        ),
+        isFalse,
+      );
+      expect(
+        AppUpdateService.isAuthoritativeManifestSource(
+          'http://raw.githubusercontent.com/goesblank/AHPU_NEXT/release-meta/latest.json',
+        ),
+        isFalse,
+      );
+    });
+
+    test('buildDownloadCandidates enforces HTTPS GitHub origin and mirrors', () {
+      const String sha =
+          '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+      final AppReleaseInfo? evil = AppReleaseInfo.fromManifestJson(
+        <String, Object?>{
+          'tag': 'v99.0.0',
+          'apkUrl': 'https://evil.example.org/app-release.apk',
+          'sha256': sha,
+          'mirrors': <String>['http://insecure.mirror/'],
+        },
+      );
+      expect(evil, isNotNull);
+      expect(evil!.mirrors, isEmpty);
+      expect(AppUpdateService.buildDownloadCandidates(evil), isEmpty);
+
+      final AppReleaseInfo valid = AppReleaseInfo.fromManifestJson(
+        <String, Object?>{
+          'tag': 'v0.1.11',
+          'apkUrl':
+              'https://github.com/goesblank/AHPU_NEXT/releases/download/v0.1.11/app-release.apk',
+          'sha256': sha,
+          'mirrors': <String>['http://insecure.mirror/', 'https://safe.mirror/'],
+        },
+      )!;
+      final List<ApkDownloadCandidate> cands =
+          AppUpdateService.buildDownloadCandidates(valid);
+      expect(cands, isNotEmpty);
+      expect(
+        cands.every((ApkDownloadCandidate c) => c.url.startsWith('https://')),
+        isTrue,
+      );
+      expect(
+        cands.any((ApkDownloadCandidate c) => c.url.contains('insecure.mirror')),
+        isFalse,
+      );
+      expect(cands.last.isThirdPartyMirror, isFalse);
+    });
+
+    test('compareSemver respects prerelease precedence', () {
+      expect(AppUpdateService.compareSemver('v0.1.11', '0.1.11-beta.1'), 1);
+      expect(AppUpdateService.compareSemver('v0.1.11-beta.1', '0.1.11'), -1);
+      expect(
+        AppUpdateService.compareSemver('v0.1.11-beta.2', '0.1.11-beta.1'),
+        1,
+      );
+      expect(AppUpdateService.compareSemver('v0.1.11-rc.1', '0.1.10'), 1);
+      expect(AppUpdateService.compareSemver('v0.1.10', '0.1.10'), 0);
     });
   });
 }

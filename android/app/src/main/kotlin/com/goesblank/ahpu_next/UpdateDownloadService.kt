@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -25,9 +26,19 @@ class UpdateDownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        UpdateDownloadNotifier.ensureChannels(applicationContext)
         if (intent == null || intent.action == ACTION_STOP) {
+            val stopPlaceholder = UpdateDownloadNotifier.buildProgressNotification(
+                context = applicationContext,
+                title = "正在完成更新",
+                body = "",
+                progress = 0,
+                maxProgress = 1,
+                indeterminate = true,
+            )
+            startForegroundCompat(stopPlaceholder)
             stopForegroundCompat()
-            stopSelf()
+            stopSelf(startId)
             return START_NOT_STICKY
         }
 
@@ -37,7 +48,6 @@ class UpdateDownloadService : Service() {
         val maxProgress = intent.getIntExtra(EXTRA_MAX_PROGRESS, 100)
         val indeterminate = intent.getBooleanExtra(EXTRA_INDETERMINATE, true)
 
-        UpdateDownloadNotifier.ensureChannels(applicationContext)
         val notification = UpdateDownloadNotifier.buildProgressNotification(
             context = applicationContext,
             title = title,
@@ -47,31 +57,37 @@ class UpdateDownloadService : Service() {
             indeterminate = indeterminate,
         )
 
-        val started = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    ONGOING_NOTIF_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-                )
-            } else {
-                startForeground(ONGOING_NOTIF_ID, notification)
-            }
-            true
-        }.getOrDefault(false)
-
+        val started = startForegroundCompat(notification)
         if (!started) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            runCatching { nm.notify(ONGOING_NOTIF_ID, notification) }
-            stopSelf()
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            runCatching { nm?.notify(ONGOING_NOTIF_ID, notification) }
+            stopSelf(startId)
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopForegroundCompat()
+        stopSelf(startId)
     }
 
     override fun onDestroy() {
         stopForegroundCompat()
         super.onDestroy()
     }
+
+    private fun startForegroundCompat(notification: Notification): Boolean = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                ONGOING_NOTIF_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+        } else {
+            startForeground(ONGOING_NOTIF_ID, notification)
+        }
+        true
+    }.getOrDefault(false)
 
     private fun stopForegroundCompat() {
         runCatching {
@@ -103,7 +119,7 @@ object UpdateDownloadNotifier {
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val progressChannel = NotificationChannel(
             PROGRESS_CHANNEL_ID,
             "应用更新下载进度",
@@ -135,7 +151,7 @@ object UpdateDownloadNotifier {
     ) {
         val appCtx = context.applicationContext
         ensureChannels(appCtx)
-        val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
 
         when (state) {
             "downloading", "verifying" -> {
@@ -170,9 +186,9 @@ object UpdateDownloadNotifier {
                 nm.cancel(UpdateDownloadService.ONGOING_NOTIF_ID)
                 val tapPi = buildInstallPendingIntent(appCtx, apkPath) ?: buildLaunchPendingIntent(appCtx, DONE_NOTIF_ID)
                 val builder = NotificationCompat.Builder(appCtx, READY_CHANNEL_ID)
-                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setSmallIcon(R.drawable.ic_stat_timetable)
                     .setContentTitle(title.ifBlank { "更新下载完成" })
-                    .setContentText(body.ifBlank { "安装包已通过 SHA-256 校验，点击立即安装" })
+                    .setContentText(body.ifBlank { "安装包已就绪，点击查看并安装" })
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setAutoCancel(true)
                 if (tapPi != null) {
@@ -186,7 +202,7 @@ object UpdateDownloadNotifier {
                 nm.cancel(UpdateDownloadService.ONGOING_NOTIF_ID)
                 val tapPi = buildLaunchPendingIntent(appCtx, DONE_NOTIF_ID)
                 val builder = NotificationCompat.Builder(appCtx, READY_CHANNEL_ID)
-                    .setSmallIcon(android.R.drawable.stat_notify_error)
+                    .setSmallIcon(R.drawable.ic_stat_timetable)
                     .setContentTitle(title.ifBlank { "应用更新下载失败" })
                     .setContentText(body.ifBlank { "点击返回应用重试下载" })
                     .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -214,14 +230,16 @@ object UpdateDownloadNotifier {
         indeterminate: Boolean,
     ): Notification {
         val launchPi = buildLaunchPendingIntent(context, UpdateDownloadService.ONGOING_NOTIF_ID)
+        val safeMax = maxProgress.coerceAtLeast(1)
+        val safeProgress = progress.coerceIn(0, safeMax)
         val builder = NotificationCompat.Builder(context, PROGRESS_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(R.drawable.ic_stat_timetable)
             .setContentTitle(title.ifBlank { "正在下载应用更新" })
             .setContentText(body)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setProgress(maxProgress.coerceAtLeast(1), progress.coerceAtLeast(0), indeterminate)
+            .setProgress(safeMax, safeProgress, indeterminate)
         if (launchPi != null) {
             builder.setContentIntent(launchPi)
         }
@@ -229,8 +247,17 @@ object UpdateDownloadNotifier {
     }
 
     private fun stopService(context: Context) {
-        runCatching {
-            context.stopService(Intent(context, UpdateDownloadService::class.java))
+        val stopIntent = Intent(context, UpdateDownloadService::class.java).apply {
+            action = UpdateDownloadService.ACTION_STOP
+        }
+        val sent = runCatching {
+            context.startService(stopIntent)
+            true
+        }.getOrDefault(false)
+        if (!sent) {
+            runCatching {
+                context.stopService(Intent(context, UpdateDownloadService::class.java))
+            }
         }
     }
 
@@ -254,8 +281,24 @@ object UpdateDownloadNotifier {
             }
             val cacheRoot = context.cacheDir.canonicalPath
             val filesRoot = context.filesDir.canonicalPath
-            if (!file.path.startsWith(cacheRoot) && !file.path.startsWith(filesRoot)) {
+            if (!file.path.startsWith("$cacheRoot${File.separator}") &&
+                !file.path.startsWith("$filesRoot${File.separator}")
+            ) {
                 return null
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                !context.packageManager.canRequestPackageInstalls()
+            ) {
+                val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                    data = android.net.Uri.parse("package:${context.packageName}")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                return@runCatching PendingIntent.getActivity(
+                    context,
+                    DONE_NOTIF_ID,
+                    permIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
             }
             val authority = "${context.packageName}.fileprovider"
             val contentUri = FileProvider.getUriForFile(context, authority, file)

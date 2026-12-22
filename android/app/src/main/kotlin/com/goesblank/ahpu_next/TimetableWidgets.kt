@@ -44,7 +44,11 @@ private class WidgetPalette(
     private val op = opacity.coerceIn(0.40f, 1.0f)
     private val tileOp = (op * 0.94f).coerceIn(0.48f, 1.0f)
     private val subOp = (op * 0.90f).coerceIn(0.46f, 1.0f)
-    private val accentColor = Color(accentArgb.toInt())
+    private val accentColor = if ((accentArgb and 0xFF000000L) == 0L) {
+        Color(0xFF0082EF)
+    } else {
+        Color(accentArgb.toInt())
+    }
 
     private val defaultBars: List<Color> = listOf(
         Color(0xFF0082EF),
@@ -85,9 +89,10 @@ private class WidgetPalette(
         day = Color(0xFFFFFFFF).copy(alpha = (op + 0.06f).coerceAtMost(1.0f)),
         night = Color(0xFF2B3548).copy(alpha = (op + 0.06f).coerceAtMost(1.0f)),
     )
+    private val alphaScale = op.coerceIn(0.45f, 1.0f)
     val divider: GlanceColorProvider = pair(
-        day = Color(0xFFE3E8F3),
-        night = Color(0xFF2E374B),
+        day = Color(0xFFE3E8F3).copy(alpha = alphaScale),
+        night = Color(0xFF2E374B).copy(alpha = alphaScale),
     )
     val textPrimary: GlanceColorProvider = pair(
         day = Color(0xFF141B2B),
@@ -100,20 +105,20 @@ private class WidgetPalette(
     val accent: GlanceColorProvider = ColorProvider(day = accentColor, night = accentColor)
     val onAccent: GlanceColorProvider = ColorProvider(day = Color.White, night = Color.White)
     val accentSoft: GlanceColorProvider = pair(
-        day = accentColor.copy(alpha = 0.13f),
-        night = accentColor.copy(alpha = 0.25f),
+        day = accentColor.copy(alpha = (0.13f * alphaScale).coerceIn(0.08f, 0.2f)),
+        night = accentColor.copy(alpha = (0.25f * alphaScale).coerceIn(0.14f, 0.3f)),
     )
     val warnBg: GlanceColorProvider = pair(
-        day = Color(0xFFFFF3E4),
-        night = Color(0xFF3A2918),
+        day = Color(0xFFFFF3E4).copy(alpha = alphaScale),
+        night = Color(0xFF3A2918).copy(alpha = alphaScale),
     )
     val warnFg: GlanceColorProvider = pair(
         day = Color(0xFFB55D00),
         night = Color(0xFFFFC17A),
     )
     val dangerBg: GlanceColorProvider = pair(
-        day = Color(0xFFFFEBEB),
-        night = Color(0xFF3B1E24),
+        day = Color(0xFFFFEBEB).copy(alpha = alphaScale),
+        night = Color(0xFF3B1E24).copy(alpha = alphaScale),
     )
     val dangerFg: GlanceColorProvider = pair(
         day = Color(0xFFC23030),
@@ -121,15 +126,15 @@ private class WidgetPalette(
     )
 
     fun courseBar(index: Int): GlanceColorProvider {
-        val c = activeBars[kotlin.math.abs(index) % activeBars.size]
+        val c = activeBars[(index and 0x7FFFFFFF) % activeBars.size]
         return ColorProvider(day = c, night = c)
     }
 
     fun courseSoftBg(index: Int): GlanceColorProvider {
-        val c = activeBars[kotlin.math.abs(index) % activeBars.size]
+        val c = activeBars[(index and 0x7FFFFFFF) % activeBars.size]
         return pair(
-            day = c.copy(alpha = 0.15f),
-            night = c.copy(alpha = 0.24f),
+            day = c.copy(alpha = (0.15f * alphaScale).coerceIn(0.08f, 0.22f)),
+            night = c.copy(alpha = (0.24f * alphaScale).coerceIn(0.12f, 0.30f)),
         )
     }
 }
@@ -141,6 +146,9 @@ private data class WidgetRuntimeState(
     val nowMinutes: Int,
     val todayDayOfWeek: Int,
     val isStaleCrossDay: Boolean,
+    val isStaleWeek: Boolean = false,
+    val effectiveNextDayTitle: String = "",
+    val effectiveNextDayCourses: List<WidgetCourse> = emptyList(),
     val todayShortTitle: String,
     val todayDualHeader: String,
     val tomorrowDualHeader: String,
@@ -232,6 +240,8 @@ private fun resolveWidgetRuntimeState(payload: WidgetPayload): WidgetRuntimeStat
             todayShortTitle = payload.todayShortTitle.ifEmpty { payload.todayTitle },
             todayDualHeader = defaultTodayDual,
             tomorrowDualHeader = defaultTomorrowDual,
+            effectiveNextDayTitle = payload.nextDayTitle,
+            effectiveNextDayCourses = payload.nextDayCourses,
             activeTodayExams = activeExams,
             effectiveTomorrowExams = payload.tomorrowExams,
             upcomingExams = payload.upcomingExams,
@@ -247,7 +257,9 @@ private fun resolveWidgetRuntimeState(payload: WidgetPayload): WidgetRuntimeStat
         val promotedToday = payload.tomorrow
         val activeCourses = promotedToday.filter { it.endMinutes <= 0 || it.endMinutes > nowMin }
         val promotedTodayExams = payload.tomorrowExams.filter { it.endMinutes <= 0 || it.endMinutes > nowMin }
-        val nextDaySlot = if (todayDow in 1..6) {
+        // 若今天是周一，说明 payloadDate 是上周日，weekDays/weekLabel 均属于上一周
+        val isNewWeekFromSunday = todayDow == 1
+        val nextDaySlot = if (!isNewWeekFromSunday && todayDow in 2..6) {
             payload.weekDays.firstOrNull { it.dayOfWeek == todayDow + 1 }
         } else {
             null
@@ -264,6 +276,9 @@ private fun resolveWidgetRuntimeState(payload: WidgetPayload): WidgetRuntimeStat
             nowMinutes = nowMin,
             todayDayOfWeek = todayDow,
             isStaleCrossDay = false,
+            isStaleWeek = isNewWeekFromSunday,
+            effectiveNextDayTitle = "",
+            effectiveNextDayCourses = emptyList(),
             todayShortTitle = payload.tomorrowShortTitle.ifEmpty { "今天" },
             todayDualHeader = if (payload.tomorrowCompactDate.isNotEmpty()) {
                 "今天 ${payload.tomorrowCompactDate}"
@@ -278,7 +293,13 @@ private fun resolveWidgetRuntimeState(payload: WidgetPayload): WidgetRuntimeStat
             finishedTodayCount = (promotedToday.size - activeCourses.size).coerceAtLeast(0),
             effectiveTomorrow = derivedTomorrow,
             tomorrowHasEarlyEight = derivedTomorrow.any { it.startNode == 1 },
-            effectiveWeather = baseWeather.copy(tip = ""),
+            effectiveWeather = baseWeather.copy(
+                enabled = false,
+                tempText = "",
+                condLabel = "",
+                tomorrowText = "",
+                tip = "",
+            ),
         )
     }
 
@@ -288,6 +309,9 @@ private fun resolveWidgetRuntimeState(payload: WidgetPayload): WidgetRuntimeStat
         nowMinutes = nowMin,
         todayDayOfWeek = todayDow,
         isStaleCrossDay = true,
+        isStaleWeek = true,
+        effectiveNextDayTitle = "",
+        effectiveNextDayCourses = emptyList(),
         todayShortTitle = "课表已跨天",
         todayDualHeader = "课表已跨天",
         tomorrowDualHeader = "明天",
@@ -298,7 +322,13 @@ private fun resolveWidgetRuntimeState(payload: WidgetPayload): WidgetRuntimeStat
         finishedTodayCount = 0,
         effectiveTomorrow = emptyList(),
         tomorrowHasEarlyEight = false,
-        effectiveWeather = baseWeather.copy(tip = ""),
+        effectiveWeather = baseWeather.copy(
+            enabled = false,
+            tempText = "",
+            condLabel = "",
+            tomorrowText = "",
+            tip = "",
+        ),
     )
 }
 
@@ -326,7 +356,6 @@ private fun buildExamMeta(exam: WidgetExam): String {
 class TimetableWidget2x2 : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val payload = WidgetStore.load(context)
-        WidgetRefreshScheduler.scheduleNextRefresh(context, payload)
         val runtime = resolveWidgetRuntimeState(payload)
         provideContent { Widget2x2Content(runtime) }
     }
@@ -340,7 +369,6 @@ class TimetableWidget2x2Receiver : GlanceAppWidgetReceiver() {
 class TimetableWidget4x2 : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val payload = WidgetStore.load(context)
-        WidgetRefreshScheduler.scheduleNextRefresh(context, payload)
         val runtime = resolveWidgetRuntimeState(payload)
         provideContent { Widget4x2Content(runtime) }
     }
@@ -354,7 +382,6 @@ class TimetableWidget4x2Receiver : GlanceAppWidgetReceiver() {
 class TimetableWidget4x4 : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val payload = WidgetStore.load(context)
-        WidgetRefreshScheduler.scheduleNextRefresh(context, payload)
         val runtime = resolveWidgetRuntimeState(payload)
         provideContent { Widget4x4Content(runtime) }
     }
@@ -368,7 +395,6 @@ class TimetableWidget4x4Receiver : GlanceAppWidgetReceiver() {
 class TimetableWidget4x6 : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val payload = WidgetStore.load(context)
-        WidgetRefreshScheduler.scheduleNextRefresh(context, payload)
         val runtime = resolveWidgetRuntimeState(payload)
         provideContent { Widget4x6Content(runtime) }
     }
@@ -1118,8 +1144,8 @@ private fun Widget2x2Content(runtime: WidgetRuntimeState) {
                     }
                     "近期考试 · $dTag ${nextEx.courseName}"
                 }
-                payload.prefs.showTomorrow && payload.nextDayCourses.isNotEmpty() && payload.nextDayTitle.isNotEmpty() ->
-                    "${payload.nextDayTitle} · ${payload.nextDayCourses.first().name}"
+                payload.prefs.showTomorrow && runtime.effectiveNextDayCourses.isNotEmpty() && runtime.effectiveNextDayTitle.isNotEmpty() ->
+                    "${runtime.effectiveNextDayTitle} · ${runtime.effectiveNextDayCourses.first().name}"
                 else -> "享受自由时光"
             }
             EmptyBentoBox(
@@ -1392,8 +1418,8 @@ private fun Widget4x2Content(runtime: WidgetRuntimeState) {
                     }
                     "近期考试：$dTag ${nextEx.courseName} ${nextEx.dateText}"
                 }
-                payload.prefs.showTomorrow && payload.nextDayCourses.isNotEmpty() && payload.nextDayTitle.isNotEmpty() ->
-                    "${payload.nextDayTitle}共 ${payload.nextDayCourses.size} 节 · 首节 ${payload.nextDayCourses.first().name}"
+                payload.prefs.showTomorrow && runtime.effectiveNextDayCourses.isNotEmpty() && runtime.effectiveNextDayTitle.isNotEmpty() ->
+                    "${runtime.effectiveNextDayTitle}共 ${runtime.effectiveNextDayCourses.size} 节 · 首节 ${runtime.effectiveNextDayCourses.first().name}"
                 runtime.finishedTodayCount > 0 -> "今日课程已全部结束，好好休息"
                 else -> "今天没有课程安排，好好休息"
             }
@@ -1843,8 +1869,8 @@ private fun Widget4x4Content(runtime: WidgetRuntimeState) {
                             }
                             "近期考试：$dTag ${nextEx.courseName} ${nextEx.dateText}"
                         }
-                        payload.prefs.showTomorrow && payload.nextDayCourses.isNotEmpty() && payload.nextDayTitle.isNotEmpty() ->
-                            "下一有课日：${payload.nextDayTitle} · ${payload.nextDayCourses.first().name}"
+                        payload.prefs.showTomorrow && runtime.effectiveNextDayCourses.isNotEmpty() && runtime.effectiveNextDayTitle.isNotEmpty() ->
+                            "下一有课日：${runtime.effectiveNextDayTitle} · ${runtime.effectiveNextDayCourses.first().name}"
                         else -> "可提前预习或好好休息"
                     },
                     modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
@@ -2084,7 +2110,7 @@ private fun Widget4x6Content(runtime: WidgetRuntimeState) {
             .padding(13.dp),
     ) {
         val title = when {
-            runtime.isStaleCrossDay -> "${payload.weekLabel} · 课表已跨天"
+            runtime.isStaleCrossDay || runtime.isStaleWeek -> "课表已跨周/跨天"
             payload.prefs.weekStyle == WidgetPrefs.WEEK_COLOR_GRID -> "${payload.weekLabel} · 周课表网格"
             else -> "${payload.weekLabel} · 本周课表"
         }
@@ -2095,10 +2121,10 @@ private fun Widget4x6Content(runtime: WidgetRuntimeState) {
         )
         Spacer(modifier = GlanceModifier.height(8.dp))
 
-        if (daysToShow.isEmpty() || runtime.isStaleCrossDay) {
+        if (daysToShow.isEmpty() || runtime.isStaleCrossDay || runtime.isStaleWeek) {
             EmptyBentoBox(
                 pal = pal,
-                title = if (runtime.isStaleCrossDay) "课表数据已跨天" else "打开 AHPU Next",
+                title = if (runtime.isStaleCrossDay || runtime.isStaleWeek) "课表数据待同步" else "打开 AHPU Next",
                 subtitle = "点击同步本周最新课表",
                 modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
             )

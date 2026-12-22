@@ -70,7 +70,7 @@ class AppReleaseInfo {
     if (rawMirrors is List) {
       for (final Object? m in rawMirrors) {
         final String s = '$m'.trim();
-        if (s.startsWith('https://') || s.startsWith('http://')) {
+        if (s.startsWith('https://')) {
           parsedMirrors.add(s.endsWith('/') ? s : '$s/');
         }
       }
@@ -412,10 +412,20 @@ class AppUpdateService {
         ),
       ];
 
-  static bool _isAuthoritativeManifestSource(String url) {
-    final String lower = url.toLowerCase();
-    return lower.contains('raw.githubusercontent.com') ||
-        lower.contains('api.github.com');
+  @visibleForTesting
+  static bool isAuthoritativeManifestSource(String url) {
+    final Uri? uri = Uri.tryParse(url.trim());
+    if (uri == null || uri.scheme.toLowerCase() != 'https') return false;
+    final String host = uri.host.toLowerCase();
+    return host == 'raw.githubusercontent.com' || host == 'api.github.com';
+  }
+
+  /// 校验 APK 下载地址是否源自官方 GitHub 域（HTTPS）。
+  @visibleForTesting
+  static bool isAllowedApkOrigin(Uri uri) {
+    if (uri.scheme.toLowerCase() != 'https') return false;
+    final String host = uri.host.toLowerCase();
+    return host == 'github.com' || host.endsWith('.githubusercontent.com');
   }
 
   final Dio _dio;
@@ -463,8 +473,22 @@ class AppUpdateService {
     }
     if (cur.isReady &&
         cur.matchesTag(release.tag) &&
+        cur.downloadedPath != null &&
         File(cur.downloadedPath!).existsSync()) {
-      return Future<String?>.value(cur.downloadedPath);
+      final File cachedFile = File(cur.downloadedPath!);
+      if (!release.hasValidSha256) {
+        return Future<String?>.value(cur.downloadedPath);
+      }
+      return (() async {
+        final bool magicOk = await hasValidApkMagic(cachedFile);
+        if (magicOk &&
+            await computeFileSha256(cachedFile) == release.normalizedSha256) {
+          return cachedFile.path;
+        }
+        await _safeDelete(cachedFile);
+        downloadState.value = const AppUpdateDownloadState.idle();
+        return startDownload(release, inBackground: inBackground);
+      })();
     }
 
     // 若之前有其他版本正在下载，先取消旧任务
@@ -685,56 +709,90 @@ class AppUpdateService {
   }
 
   /// 语义化版本对比：`> 0` 表示 `remoteTag` 更新，`0` 表示同版本，`< 0` 表示本地更新。
+  /// 严格支持 `-prerelease` 优先级（正式版 > 同版本号预发布版）。
   static int compareSemver(String remoteTag, String currentVersion) {
-    List<int> parse(String raw) {
-      final String clean = raw
+    ({List<int> core, List<String> pre}) parse(String raw) {
+      final String stripped = raw
           .trim()
           .replaceFirst(RegExp(r'^[vV]'), '')
-          .split(RegExp(r'[-+\s]'))
+          .split(RegExp(r'[+\s]'))
           .first;
-      return clean
+      final int dashIdx = stripped.indexOf('-');
+      final String corePart =
+          dashIdx >= 0 ? stripped.substring(0, dashIdx) : stripped;
+      final String prePart =
+          dashIdx >= 0 ? stripped.substring(dashIdx + 1) : '';
+      final List<int> core = corePart
           .split('.')
           .map((String s) => int.tryParse(s) ?? 0)
           .toList(growable: false);
+      final List<String> pre = prePart.isEmpty
+          ? const <String>[]
+          : prePart
+                .split('.')
+                .where((String s) => s.isNotEmpty)
+                .toList(growable: false);
+      return (core: core, pre: pre);
     }
 
-    final List<int> r = parse(remoteTag);
-    final List<int> c = parse(currentVersion);
-    final int len = r.length > c.length ? r.length : c.length;
+    final r = parse(remoteTag);
+    final c = parse(currentVersion);
+    final int len = r.core.length > c.core.length ? r.core.length : c.core.length;
     for (int i = 0; i < len; i++) {
-      final int rv = i < r.length ? r[i] : 0;
-      final int cv = i < c.length ? c[i] : 0;
+      final int rv = i < r.core.length ? r.core[i] : 0;
+      final int cv = i < c.core.length ? c.core[i] : 0;
       if (rv != cv) return rv.compareTo(cv);
+    }
+    if (r.pre.isEmpty && c.pre.isEmpty) return 0;
+    if (r.pre.isEmpty) return 1;
+    if (c.pre.isEmpty) return -1;
+    final int preLen = r.pre.length > c.pre.length ? r.pre.length : c.pre.length;
+    for (int i = 0; i < preLen; i++) {
+      if (i >= r.pre.length) return -1;
+      if (i >= c.pre.length) return 1;
+      final int? rn = int.tryParse(r.pre[i]);
+      final int? cn = int.tryParse(c.pre[i]);
+      if (rn != null && cn != null) {
+        if (rn != cn) return rn.compareTo(cn);
+      } else if (rn != null) {
+        return -1;
+      } else if (cn != null) {
+        return 1;
+      } else {
+        final int cmp = r.pre[i].compareTo(c.pre[i]);
+        if (cmp != 0) return cmp;
+      }
     }
     return 0;
   }
 
   /// 根据发行版信息构造下载候选链。
   ///
-  /// 安全规则：仅当 [AppReleaseInfo.hasValidSha256] 为 `true` 时才启用第三方公益加速镜像；
-  /// 若缺少 SHA-256 哈希，则跳过第三方镜像、仅保留官方直链，杜绝无校验劫持风险。
+  /// 安全规则：仅接受 HTTPS `github.com` / `*.githubusercontent.com` 官方源；
+  /// 仅当 [AppReleaseInfo.hasValidSha256] 为 `true` 时才启用第三方 HTTPS 公益加速镜像。
   static List<ApkDownloadCandidate> buildDownloadCandidates(
     AppReleaseInfo release,
   ) {
     final String rawUrl = release.apkUrl.trim();
     if (rawUrl.isEmpty) return const <ApkDownloadCandidate>[];
     final Uri? parsed = Uri.tryParse(rawUrl);
-    if (parsed == null) return const <ApkDownloadCandidate>[];
+    if (parsed == null || !isAllowedApkOrigin(parsed)) {
+      return const <ApkDownloadCandidate>[];
+    }
 
-    final bool isGitHubAsset =
-        parsed.host.toLowerCase() == 'github.com' ||
-        parsed.host.toLowerCase().endsWith('.githubusercontent.com');
     final List<ApkDownloadCandidate> list = <ApkDownloadCandidate>[];
     final Set<String> seen = <String>{};
 
-    if (isGitHubAsset && release.hasValidSha256) {
+    if (release.hasValidSha256) {
       final List<String> prefixes = <String>[
         ...release.mirrors,
         ...defaultMirrorPrefixes,
       ];
       int idx = 1;
       for (final String p in prefixes) {
-        final String norm = p.endsWith('/') ? p : '$p/';
+        final String trimmed = p.trim();
+        if (!trimmed.startsWith('https://')) continue;
+        final String norm = trimmed.endsWith('/') ? trimmed : '$trimmed/';
         final String proxied = '$norm$rawUrl';
         if (seen.add(proxied)) {
           list.add(
@@ -752,7 +810,7 @@ class AppUpdateService {
     if (seen.add(rawUrl)) {
       list.add(
         ApkDownloadCandidate(
-          label: isGitHubAsset ? 'GitHub 官方直链' : '官方直链',
+          label: 'GitHub 官方直链',
           url: rawUrl,
           isThirdPartyMirror: false,
         ),
@@ -1105,13 +1163,21 @@ class AppUpdateService {
         } on DioException catch (e) {
           if (CancelToken.isCancel(e)) rethrow;
           await _safeDelete(partFile);
-          // Dart 下载因 VPN 握手/代理异常失败时，自动切换 Android 原生双路由流式下载兜底
+          // 仅在网络/代理/TLS 异常时启用原生双路由兜底；明确的 HTTP 4xx/5xx 响应直接换源
+          if (e.type == DioExceptionType.badResponse) rethrow;
           final NativeDownloadResult? nativeDl = await _nativeDownloadFile(
             cand.url,
             partFile.path,
             headers: const <String, String>{'User-Agent': 'AHPU-Next/1.0'},
             timeout: const Duration(minutes: 3),
           );
+          if (cancelToken?.isCancelled == true) {
+            await _safeDelete(partFile);
+            throw DioException.requestCancelled(
+              requestOptions: RequestOptions(path: cand.url),
+              reason: '用户已取消下载',
+            );
+          }
           if (nativeDl == null || !nativeDl.ok || !await partFile.exists()) {
             _log.warning(
               'update.download.native_fallback_failed',
@@ -1295,7 +1361,7 @@ class AppUpdateService {
             best != null && compareSemver(best!.tag, currentVersion) > 0;
         if (foundNewer) {
           scheduleSettle(const Duration(milliseconds: 350));
-        } else if (_isAuthoritativeManifestSource(src.url)) {
+        } else if (isAuthoritativeManifestSource(src.url)) {
           scheduleSettle(const Duration(milliseconds: 350));
         } else if (settleTimer == null) {
           final Duration grace = _manifestTimeout < const Duration(milliseconds: 1800)
@@ -1406,7 +1472,7 @@ class AppUpdateService {
         }
         final bool foundNewer =
             best != null && compareSemver(best!.tag, currentVersion) > 0;
-        if (foundNewer || _isAuthoritativeManifestSource(target.url)) {
+        if (foundNewer || isAuthoritativeManifestSource(target.url)) {
           scheduleSettle(const Duration(milliseconds: 350));
         } else if (settleTimer == null) {
           final Duration grace =

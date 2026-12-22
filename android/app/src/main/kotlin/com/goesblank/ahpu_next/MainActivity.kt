@@ -28,12 +28,15 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URL
+import java.util.Locale
 import java.util.zip.GZIPInputStream
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -47,6 +50,8 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL_NAME = "com.goesblank.ahpu_next/native"
         private const val NAMESPACE = "com.goesblank.ahpu_next"
         private const val MAX_NATIVE_HTTP_BYTES = 2 * 1024 * 1024
+        private const val MAX_NATIVE_DOWNLOAD_BYTES = 200L * 1024 * 1024
+        private const val REQ_POST_NOTIFICATIONS = 10086
         private val WIDGET_SYNC_REV_KEY = longPreferencesKey("ahpu_widget_sync_rev")
         private val ALLOWED_ROUTES = setOf(
             LiveActivityController.ROUTE_TIMETABLE,
@@ -68,6 +73,31 @@ class MainActivity : FlutterActivity() {
 
     private var nativeChannel: MethodChannel? = null
     private var pendingTargetRoute: String? = null
+    private var pendingNotifPermissionResult: MethodChannel.Result? = null
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onDestroy() {
+        ioScope.cancel()
+        nativeChannel?.setMethodCallHandler(null)
+        nativeChannel = null
+        pendingNotifPermissionResult = null
+        super.onDestroy()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_POST_NOTIFICATIONS) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            val cb = pendingNotifPermissionResult
+            pendingNotifPermissionResult = null
+            cb?.success(granted)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -107,8 +137,14 @@ class MainActivity : FlutterActivity() {
                         if (key == null || !ICON_ALIASES.containsKey(key)) {
                             result.error("INVALID_ICON", "未知的图标标识: $key", null)
                         } else {
-                            applyIconAlias(key)
-                            result.success(true)
+                            val ok = runCatching {
+                                applyIconAlias(key)
+                                true
+                            }.getOrElse { err ->
+                                result.error("ICON_SWITCH_FAILED", err.message, null)
+                                return@setMethodCallHandler
+                            }
+                            result.success(ok)
                         }
                     }
                     "getPlatformInfo" -> result.success(
@@ -122,11 +158,12 @@ class MainActivity : FlutterActivity() {
                         if (payloadJson.isNullOrBlank()) {
                             result.success(false)
                         } else {
-                            WidgetStore.save(applicationContext, payloadJson)
-                            val parsed = WidgetStore.load(applicationContext)
-                            WidgetRefreshScheduler.scheduleNextRefresh(applicationContext, parsed)
-                            LiveActivityController.sync(applicationContext, parsed)
-                            CoroutineScope(Dispatchers.IO).launch {
+                            val appCtx = applicationContext
+                            ioScope.launch {
+                                WidgetStore.save(appCtx, payloadJson)
+                                val parsed = WidgetStore.load(appCtx)
+                                WidgetRefreshScheduler.scheduleNextRefresh(appCtx, parsed)
+                                LiveActivityController.sync(appCtx, parsed)
                                 forceRefreshWidget(TimetableWidget2x2())
                                 forceRefreshWidget(TimetableWidget4x2())
                                 forceRefreshWidget(TimetableWidget4x4())
@@ -142,7 +179,7 @@ class MainActivity : FlutterActivity() {
                         val targetUrl = call.argument<String>("url").orEmpty().trim()
                         val rawHeaders = call.argument<Map<*, *>>("headers")
                         val timeoutMs = (call.argument<Int>("timeoutMs") ?: 6000).coerceIn(1500, 25000)
-                        val proxyMode = call.argument<String>("proxyMode").orEmpty().trim().lowercase()
+                        val proxyMode = call.argument<String>("proxyMode").orEmpty().trim().lowercase(Locale.ROOT)
                         if (!targetUrl.startsWith("https://") && !targetUrl.startsWith("http://")) {
                             result.success(mapOf("error" to "invalid_url"))
                         } else {
@@ -154,7 +191,7 @@ class MainActivity : FlutterActivity() {
                                     headerMap[key] = value
                                 }
                             }
-                            CoroutineScope(Dispatchers.IO).launch {
+                            ioScope.launch {
                                 val res = executeNativeHttpGetWithFallback(
                                     urlString = targetUrl,
                                     headers = headerMap,
@@ -162,7 +199,9 @@ class MainActivity : FlutterActivity() {
                                     proxyMode = proxyMode,
                                 )
                                 withContext(Dispatchers.Main) {
-                                    result.success(res)
+                                    if (!isFinishing && !isDestroyed) {
+                                        runCatching { result.success(res) }
+                                    }
                                 }
                             }
                         }
@@ -183,7 +222,7 @@ class MainActivity : FlutterActivity() {
                                     headerMap[key] = value
                                 }
                             }
-                            CoroutineScope(Dispatchers.IO).launch {
+                            ioScope.launch {
                                 val res = executeNativeDownloadFile(
                                     urlString = targetUrl,
                                     savePath = savePath,
@@ -191,7 +230,9 @@ class MainActivity : FlutterActivity() {
                                     timeoutMs = timeoutMs,
                                 )
                                 withContext(Dispatchers.Main) {
-                                    result.success(res)
+                                    if (!isFinishing && !isDestroyed) {
+                                        runCatching { result.success(res) }
+                                    }
                                 }
                             }
                         }
@@ -229,14 +270,18 @@ class MainActivity : FlutterActivity() {
                                 this,
                                 Manifest.permission.POST_NOTIFICATIONS,
                             ) == PackageManager.PERMISSION_GRANTED
-                            if (!granted) {
+                            if (granted) {
+                                result.success(true)
+                            } else if (pendingNotifPermissionResult != null) {
+                                result.success(false)
+                            } else {
+                                pendingNotifPermissionResult = result
                                 ActivityCompat.requestPermissions(
                                     this,
                                     arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                                    10086,
+                                    REQ_POST_NOTIFICATIONS,
                                 )
                             }
-                            result.success(granted)
                         } else {
                             result.success(true)
                         }
@@ -269,7 +314,11 @@ class MainActivity : FlutterActivity() {
                     }
                     "openExternalUrl" -> {
                         val url = call.argument<String>("url").orEmpty().trim()
-                        val opened = if (url.startsWith("https://") || url.startsWith("http://")) {
+                        val allowed = url.startsWith("https://") ||
+                            url.startsWith("http://") ||
+                            url.startsWith("mqqapi://card/show_pslcard") ||
+                            url.startsWith("mqqopensdkapi://bizAgent/qm/qr")
+                        val opened = if (allowed) {
                             runCatching {
                                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -379,6 +428,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun applyIconAlias(targetKey: String) {
+        if (resolveActiveIconKey() == targetKey) return
         val pm = applicationContext.packageManager
         val pkg = applicationContext.packageName
         val targetClass = ICON_ALIASES[targetKey] ?: return
@@ -585,11 +635,21 @@ class MainActivity : FlutterActivity() {
         val startMs = System.currentTimeMillis()
         return try {
             var currentUrl = urlString
+            var activeHeaders = LinkedHashMap(headers)
             var redirects = 0
             while (redirects < 6) {
+                val parsedUrl = URL(currentUrl)
+                val proto = parsedUrl.protocol.lowercase(Locale.ROOT)
+                if (proto != "http" && proto != "https") {
+                    return mapOf(
+                        "error" to "disallowed_protocol",
+                        "route" to routeLabel,
+                        "elapsedMs" to (System.currentTimeMillis() - startMs),
+                    )
+                }
                 val conn = openConfiguredConnection(
-                    url = URL(currentUrl),
-                    headers = headers,
+                    url = parsedUrl,
+                    headers = activeHeaders,
                     connectTimeoutMs = timeoutMs,
                     readTimeoutMs = timeoutMs,
                     useNoProxy = useNoProxy,
@@ -600,14 +660,39 @@ class MainActivity : FlutterActivity() {
                     if (code in setOf(301, 302, 303, 307, 308)) {
                         val loc = conn.getHeaderField("Location")?.trim().orEmpty()
                         if (loc.isNotEmpty()) {
-                            currentUrl = URL(URL(currentUrl), loc).toString()
+                            val nextUrl = URL(parsedUrl, loc)
+                            val nextProto = nextUrl.protocol.lowercase(Locale.ROOT)
+                            if (nextProto != "http" && nextProto != "https") {
+                                return mapOf(
+                                    "error" to "disallowed_redirect_protocol",
+                                    "route" to routeLabel,
+                                    "elapsedMs" to (System.currentTimeMillis() - startMs),
+                                )
+                            }
+                            if (proto == "https" && nextProto == "http") {
+                                return mapOf(
+                                    "error" to "insecure_redirect_downgrade",
+                                    "route" to routeLabel,
+                                    "elapsedMs" to (System.currentTimeMillis() - startMs),
+                                )
+                            }
+                            if (!nextUrl.host.equals(parsedUrl.host, ignoreCase = true)) {
+                                activeHeaders = LinkedHashMap(activeHeaders).apply {
+                                    keys.removeAll {
+                                        it.equals("Cookie", ignoreCase = true) ||
+                                            it.equals("Authorization", ignoreCase = true)
+                                    }
+                                }
+                            }
+                            currentUrl = nextUrl.toString()
                             redirects++
                             continue
                         }
                     }
                     val rawStream = if (code in 200..399) conn.inputStream else conn.errorStream
+                    var truncated = false
                     val body = if (rawStream != null) {
-                        val enc = conn.contentEncoding.orEmpty().lowercase()
+                        val enc = conn.contentEncoding.orEmpty().lowercase(Locale.ROOT)
                         val input = if (enc.contains("gzip")) {
                             GZIPInputStream(BufferedInputStream(rawStream))
                         } else {
@@ -622,10 +707,14 @@ class MainActivity : FlutterActivity() {
                                 if (read <= 0) break
                                 val allowed = (MAX_NATIVE_HTTP_BYTES - total).coerceAtLeast(0)
                                 if (allowed > 0) {
-                                    out.write(buf, 0, read.coerceAtMost(allowed))
-                                    total += read.coerceAtMost(allowed)
+                                    val chunk = read.coerceAtMost(allowed)
+                                    out.write(buf, 0, chunk)
+                                    total += chunk
                                 }
-                                if (total >= MAX_NATIVE_HTTP_BYTES) break
+                                if (read > allowed || total >= MAX_NATIVE_HTTP_BYTES) {
+                                    truncated = true
+                                    break
+                                }
                             }
                             out.toString(Charsets.UTF_8.name())
                         }
@@ -635,6 +724,7 @@ class MainActivity : FlutterActivity() {
                     return mapOf(
                         "statusCode" to code,
                         "body" to body,
+                        "truncated" to truncated,
                         "finalUrl" to currentUrl,
                         "route" to routeLabel,
                         "elapsedMs" to (System.currentTimeMillis() - startMs),
@@ -670,7 +760,9 @@ class MainActivity : FlutterActivity() {
             ?: return mapOf("ok" to false, "error" to "invalid_save_path")
         val cacheRoot = applicationContext.cacheDir.canonicalPath
         val filesRoot = applicationContext.filesDir.canonicalPath
-        if (!targetFile.path.startsWith(cacheRoot) && !targetFile.path.startsWith(filesRoot)) {
+        if (!targetFile.path.startsWith("$cacheRoot${File.separator}") &&
+            !targetFile.path.startsWith("$filesRoot${File.separator}")
+        ) {
             return mapOf("ok" to false, "error" to "disallowed_save_path")
         }
 
@@ -681,11 +773,18 @@ class MainActivity : FlutterActivity() {
                 targetFile.parentFile?.mkdirs()
                 if (targetFile.exists()) targetFile.delete()
                 var currentUrl = urlString
+                var activeHeaders = LinkedHashMap(headers)
                 var redirects = 0
                 while (redirects < 8) {
+                    val parsedUrl = URL(currentUrl)
+                    val proto = parsedUrl.protocol.lowercase(Locale.ROOT)
+                    if (proto != "http" && proto != "https") {
+                        lastError = "$routeLabel:disallowed_protocol"
+                        return@runCatching null
+                    }
                     val conn = openConfiguredConnection(
-                        url = URL(currentUrl),
-                        headers = headers,
+                        url = parsedUrl,
+                        headers = activeHeaders,
                         connectTimeoutMs = 15000.coerceAtMost(timeoutMs),
                         readTimeoutMs = timeoutMs,
                         useNoProxy = useNoProxy,
@@ -696,7 +795,25 @@ class MainActivity : FlutterActivity() {
                         if (code in setOf(301, 302, 303, 307, 308)) {
                             val loc = conn.getHeaderField("Location")?.trim().orEmpty()
                             if (loc.isNotEmpty()) {
-                                currentUrl = URL(URL(currentUrl), loc).toString()
+                                val nextUrl = URL(parsedUrl, loc)
+                                val nextProto = nextUrl.protocol.lowercase(Locale.ROOT)
+                                if (nextProto != "http" && nextProto != "https") {
+                                    lastError = "$routeLabel:disallowed_redirect_protocol"
+                                    return@runCatching null
+                                }
+                                if (proto == "https" && nextProto == "http") {
+                                    lastError = "$routeLabel:insecure_redirect_downgrade"
+                                    return@runCatching null
+                                }
+                                if (!nextUrl.host.equals(parsedUrl.host, ignoreCase = true)) {
+                                    activeHeaders = LinkedHashMap(activeHeaders).apply {
+                                        keys.removeAll {
+                                            it.equals("Cookie", ignoreCase = true) ||
+                                                it.equals("Authorization", ignoreCase = true)
+                                        }
+                                    }
+                                }
+                                currentUrl = nextUrl.toString()
                                 redirects++
                                 continue
                             }
@@ -712,11 +829,19 @@ class MainActivity : FlutterActivity() {
                                 while (true) {
                                     val n = input.read(buf)
                                     if (n <= 0) break
-                                    output.write(buf, 0, n)
                                     totalBytes += n
+                                    if (totalBytes > MAX_NATIVE_DOWNLOAD_BYTES) {
+                                        throw IllegalStateException("file_too_large")
+                                    }
+                                    output.write(buf, 0, n)
                                 }
                                 output.flush()
                             }
+                        }
+                        if (totalBytes <= 0L) {
+                            runCatching { targetFile.delete() }
+                            lastError = "$routeLabel:empty_body"
+                            return@runCatching null
                         }
                         return@runCatching mapOf(
                             "ok" to true,
@@ -748,8 +873,14 @@ class MainActivity : FlutterActivity() {
             }
             val cacheRoot = applicationContext.cacheDir.canonicalPath
             val filesRoot = applicationContext.filesDir.canonicalPath
-            val allowedDir = file.path.startsWith(cacheRoot) || file.path.startsWith(filesRoot)
+            val allowedDir = file.path.startsWith("$cacheRoot${File.separator}") ||
+                file.path.startsWith("$filesRoot${File.separator}")
             if (!allowedDir) return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                !packageManager.canRequestPackageInstalls()
+            ) {
+                return false
+            }
 
             val authority = "${applicationContext.packageName}.fileprovider"
             val contentUri = FileProvider.getUriForFile(applicationContext, authority, file)
