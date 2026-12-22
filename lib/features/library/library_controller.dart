@@ -62,6 +62,10 @@ class LibraryController extends ChangeNotifier {
 
   List<LibraryBook> _books = <LibraryBook>[];
   bool _loading = false;
+  int _reqSeq = 0;
+  String _lastQuery = '';
+  LibrarySearchField _lastField = LibrarySearchField.keyword;
+  int _page = 1;
   String? _error;
   int _total = 0;
 
@@ -69,6 +73,17 @@ class LibraryController extends ChangeNotifier {
   bool get loading => _loading;
   String? get error => _error;
   int get total => _total;
+  bool get hasMore => _books.length < _total && _lastQuery.isNotEmpty;
+
+  Future<void> loadMore() async {
+    if (_loading || !hasMore) return;
+    await search(_lastQuery, field: _lastField, page: _page + 1);
+  }
+
+  Future<void> retry() async {
+    if (_lastQuery.isEmpty) return;
+    await search(_lastQuery, field: _lastField, page: 1);
+  }
 
   Future<void> search(
     String keyword, {
@@ -76,8 +91,12 @@ class LibraryController extends ChangeNotifier {
     int page = 1,
   }) async {
     final String q = keyword.trim();
-    if (q.isEmpty || _loading) return;
+    if (q.isEmpty) return;
+    if (page > 1 && _loading) return;
 
+    final int mySeq = ++_reqSeq;
+    _lastQuery = q;
+    _lastField = field;
     _loading = true;
     _error = null;
     notifyListeners();
@@ -106,15 +125,20 @@ class LibraryController extends ChangeNotifier {
           },
         ),
       );
+      if (mySeq != _reqSeq) return;
       final parsed = parseChaoxingSearch(res.data);
       _books = page == 1 ? parsed.books : <LibraryBook>[..._books, ...parsed.books];
       _total = parsed.total;
+      _page = page;
     } catch (error, stackTrace) {
+      if (mySeq != _reqSeq) return;
       _error = '馆藏检索失败，请稍后重试';
       _log.warning('library.search_failed', error: error, stackTrace: stackTrace);
     } finally {
-      _loading = false;
-      notifyListeners();
+      if (mySeq == _reqSeq) {
+        _loading = false;
+        notifyListeners();
+      }
     }
   }
 

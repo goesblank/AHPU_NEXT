@@ -72,12 +72,17 @@ class _ElectricityPageState extends State<ElectricityPage> {
                   const SizedBox(height: 6),
                   DropdownButtonFormField<ElecOption>(
                     initialValue: selectedBuilding,
+                    isExpanded: true,
                     decoration: const InputDecoration(hintText: '选择楼栋'),
                     items: AhpuDormCatalog.buildings
                         .map(
                           (ElecOption b) => DropdownMenuItem<ElecOption>(
                             value: b,
-                            child: Text(b.name),
+                            child: Text(
+                              b.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         )
                         .toList(growable: false),

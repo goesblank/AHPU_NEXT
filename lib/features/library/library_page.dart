@@ -32,7 +32,19 @@ class _LibraryPageState extends State<LibraryPage> {
   void _openPersonalCenter() {
     final WebViewController web = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..loadRequest(LibraryController.personalCenterUri);
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onNavigationRequest: (NavigationRequest req) {
+            final Uri? uri = Uri.tryParse(req.url);
+            if (uri == null ||
+                (uri.scheme != 'http' && uri.scheme != 'https')) {
+              return NavigationDecision.prevent;
+            }
+            return NavigationDecision.navigate;
+          },
+        ),
+      )
+      ..loadRequest(LibraryController.personalCenterUri).catchError((_) {});
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => Scaffold(
@@ -123,12 +135,26 @@ class _LibraryPageState extends State<LibraryPage> {
                 if (widget.controller.loading && widget.controller.books.isEmpty) {
                   return const Center(child: CircularProgressIndicator());
                 }
-                if (widget.controller.error != null) {
+                if (widget.controller.error != null &&
+                    widget.controller.books.isEmpty) {
                   return Center(
-                    child: Text(
-                      widget.controller.error!,
-                      style: PrismTypography.footnote.copyWith(
-                        color: p.textSecondary,
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(
+                            widget.controller.error!,
+                            style: PrismTypography.footnote.copyWith(
+                              color: p.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          FilledButton(
+                            onPressed: widget.controller.retry,
+                            child: const Text('重试'),
+                          ),
+                        ],
                       ),
                     ),
                   );
@@ -144,11 +170,31 @@ class _LibraryPageState extends State<LibraryPage> {
                     ),
                   );
                 }
+                final bool showLoadMore = widget.controller.hasMore;
                 return ListView.separated(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                  itemCount: books.length,
+                  itemCount: books.length + (showLoadMore ? 1 : 0),
                   separatorBuilder: (_, _) => const SizedBox(height: 10),
                   itemBuilder: (BuildContext context, int index) {
+                    if (index == books.length) {
+                      return Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: widget.controller.loading
+                              ? const SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : OutlinedButton(
+                                  onPressed: widget.controller.loadMore,
+                                  child: const Text('加载更多'),
+                                ),
+                        ),
+                      );
+                    }
                     final LibraryBook b = books[index];
                     final bool avail = b.availableCount > 0;
                     return PrismCard(

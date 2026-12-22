@@ -392,9 +392,17 @@ class _BulletinReaderPageState extends State<_BulletinReaderPage> {
           onProgress: (int p) {
             if (mounted) setState(() => _progress = p / 100.0);
           },
+          onNavigationRequest: (NavigationRequest req) {
+            final Uri? uri = Uri.tryParse(req.url);
+            if (uri == null ||
+                (uri.scheme != 'http' && uri.scheme != 'https')) {
+              return NavigationDecision.prevent;
+            }
+            return NavigationDecision.navigate;
+          },
         ),
       )
-      ..loadRequest(Uri.parse(widget.item.url));
+      ..loadRequest(Uri.parse(widget.item.url)).catchError((_) {});
   }
 
   @override

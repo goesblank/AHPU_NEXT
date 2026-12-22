@@ -17,6 +17,7 @@ class _CampusMapPageState extends State<CampusMapPage> {
   final TransformationController _transform = TransformationController();
   String _campusId = IllustratedCampusSpec.main.campusId;
   Offset? _lastDoubleTapLocal;
+  Size _viewportSize = Size.zero;
 
   @override
   void dispose() {
@@ -46,8 +47,14 @@ class _CampusMapPageState extends State<CampusMapPage> {
     }
     const double targetScale = 2.6;
     final Offset tap = _lastDoubleTapLocal ?? Offset.zero;
-    final double dx = -tap.dx * (targetScale - 1);
-    final double dy = -tap.dy * (targetScale - 1);
+    double dx = -tap.dx * (targetScale - 1);
+    double dy = -tap.dy * (targetScale - 1);
+    if (_viewportSize.width > 0 && _viewportSize.height > 0) {
+      final double minDx = -_viewportSize.width * (targetScale - 1);
+      final double minDy = -_viewportSize.height * (targetScale - 1);
+      dx = dx.clamp(minDx, 0.0);
+      dy = dy.clamp(minDy, 0.0);
+    }
     setState(() {
       _transform.value = Matrix4.translationValues(dx, dy, 0)
         ..multiply(Matrix4.diagonal3Values(targetScale, targetScale, 1));
@@ -95,6 +102,7 @@ class _CampusMapPageState extends State<CampusMapPage> {
                 builder: (BuildContext context, BoxConstraints box) {
                   final double maxW = box.maxWidth;
                   final double maxH = box.maxHeight;
+                  _viewportSize = Size(maxW, maxH);
                   final double containerRatio = maxH > 0 ? maxW / maxH : 1.0;
                   final double drawW;
                   final double drawH;
@@ -119,6 +127,25 @@ class _CampusMapPageState extends State<CampusMapPage> {
                         filterQuality: FilterQuality.high,
                         color: p.isDark ? const Color(0xFFD2D7E0) : null,
                         colorBlendMode: p.isDark ? BlendMode.modulate : null,
+                        errorBuilder: (_, _, _) => Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Icon(
+                                Icons.map_outlined,
+                                size: 42,
+                                color: p.textTertiary,
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                '手绘地图资源暂不可用',
+                                style: PrismTypography.footnote.copyWith(
+                                  color: p.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   );

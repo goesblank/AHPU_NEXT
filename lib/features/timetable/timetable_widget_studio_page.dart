@@ -957,14 +957,20 @@ class _BentoWidgetPreview extends StatelessWidget {
   }
 
   String _wmoLabel(int code) {
-    if (code == 0) return '晴';
-    if (code <= 3) return '多云';
-    if (code == 45 || code == 48) return '雾';
-    if (code >= 51 && code <= 67) return '小雨';
-    if (code >= 71 && code <= 77) return '雪';
-    if (code >= 80 && code <= 82) return '阵雨';
-    if (code >= 95) return '雷雨';
-    return '阴';
+    return switch (code) {
+      0 => '晴',
+      1 || 2 => '多云',
+      3 => '阴',
+      45 || 48 => '有雾',
+      51 || 53 || 55 || 61 => '小雨',
+      56 || 57 => '冻雨',
+      63 => '中雨',
+      65 || 66 || 67 => '大雨',
+      71 || 73 || 75 || 77 || 85 || 86 => '降雪',
+      80 || 81 || 82 => '阵雨',
+      95 || 96 || 99 => '雷雨',
+      _ => '多云',
+    };
   }
 
   ({String todayWeather, String tomorrowWeather}) _cachedWeatherLabels() {
@@ -1004,7 +1010,7 @@ class _BentoWidgetPreview extends StatelessWidget {
         return (todayWeather: todayText, tomorrowWeather: tmrText);
       }
     }
-    return (todayWeather: '小雨 12°', tomorrowWeather: '晴 17°');
+    return (todayWeather: '', tomorrowWeather: '');
   }
 
   @override
