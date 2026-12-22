@@ -424,7 +424,20 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('精选主题包'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('纯黑深色（OLED）'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
       expect(find.text('纯黑深色（OLED）'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('桌面应用图标（原地切换）'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('桌面应用图标（原地切换）'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

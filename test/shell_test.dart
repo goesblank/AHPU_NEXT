@@ -91,11 +91,17 @@ void main() {
 
       await tester.tap(find.text('外观、主题色与图标'));
       await tester.pumpAndSettle();
-      expect(find.text('桌面应用图标（原地切换）'), findsOneWidget);
-
       await tester.tap(find.text('深色'));
       await tester.pumpAndSettle();
       expect(controller.config.themeMode, ThemeMode.dark);
+
+      await tester.scrollUntilVisible(
+        find.text('桌面应用图标（原地切换）'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('桌面应用图标（原地切换）'), findsOneWidget);
 
       expect(tester.takeException(), isNull);
     });
