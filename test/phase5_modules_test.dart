@@ -2607,12 +2607,22 @@ void main() {
       final SecondClassCreditItem item = SecondClassCreditItem.fromJson(
         <String, dynamic>{
           'title': '测试负学时条目',
-          'allxs': -5,
+          'score': -5,
           'fzxs': 3,
         },
       );
       expect(item.hours, 0.0);
       expect(item.developmentHours, 0.0);
+
+      final SecondClassCreditItem clamped = SecondClassCreditItem.fromJson(
+        <String, dynamic>{
+          'title': '发展学时上限钳位',
+          'allxs': 2,
+          'fzxs': 3,
+        },
+      );
+      expect(clamped.hours, 2.0);
+      expect(clamped.developmentHours, 2.0);
 
       final SecondClassWarningConfig cfg = SecondClassWarningConfig.fromJson(
         <String, dynamic>{

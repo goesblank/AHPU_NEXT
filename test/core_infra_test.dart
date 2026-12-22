@@ -657,7 +657,11 @@ void main() {
           await tmp.delete(recursive: true);
         }
       });
-      final File pFile = File('${tmp.path}${Platform.pathSeparator}demo.json');
+      final Directory hotDir = Directory(
+        '${tmp.path}${Platform.pathSeparator}hot_cache',
+      );
+      await hotDir.create(recursive: true);
+      final File pFile = File('${hotDir.path}${Platform.pathSeparator}demo.json');
       await pFile.writeAsString(jsonEncode(<String, Object?>{'k': 'old', 'onlyDisk': 'yes'}));
 
       final Completer<Directory?> gate = Completer<Directory?>();
