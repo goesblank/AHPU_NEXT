@@ -47,9 +47,6 @@ class _TimetableLiveUpdateSettingsPageState
   LiveUpdateCapability _capability = const LiveUpdateCapability();
   bool _sendingPreview = false;
 
-  static const Color _examRed = Color(0xFFDC2626);
-  static const Color _elecAmber = Color(0xFFEA580C);
-
   @override
   void initState() {
     super.initState();
@@ -223,8 +220,8 @@ class _TimetableLiveUpdateSettingsPageState
                     _LivePreviewStage(
                       scenario: _scenario,
                       accentColor: p.accent,
-                      examColor: _examRed,
-                      elecColor: _elecAmber,
+                      examColor: p.danger,
+                      elecColor: p.warning,
                       thresholdLabel: s.liveElectricityThresholdLabel,
                       buildingName:
                           (widget.electricityBuildingName ?? '').isNotEmpty

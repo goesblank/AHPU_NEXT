@@ -674,13 +674,15 @@ class _PreviewCourseBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    final Color fg = p.isDark ? Color.lerp(color, Colors.white, 0.32)! : color;
     return Expanded(
       child: Container(
         height: height,
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
-          color: color.withValues(alpha: opacity * 0.22),
-          border: Border.all(color: color.withValues(alpha: 0.45)),
+          color: color.withValues(alpha: opacity * (p.isDark ? 0.28 : 0.22)),
+          border: Border.all(color: fg.withValues(alpha: 0.45)),
           borderRadius: BorderRadius.circular(10),
         ),
         child: Column(
@@ -693,7 +695,7 @@ class _PreviewCourseBox extends StatelessWidget {
               style: TextStyle(
                 fontSize: 11 * fontScale,
                 fontWeight: FontWeight.w700,
-                color: color,
+                color: fg,
               ),
             ),
             const Spacer(),
@@ -703,7 +705,7 @@ class _PreviewCourseBox extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 9.5 * fontScale,
-                color: color.withValues(alpha: 0.85),
+                color: fg.withValues(alpha: 0.88),
               ),
             ),
           ],

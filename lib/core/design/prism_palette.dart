@@ -55,6 +55,28 @@ enum PrismColorStyle {
   }
 }
 
+/// 卡片表面视觉风格。
+enum PrismSurfaceStyle {
+  /// 柔影阶梯：无边框纯色层叠配合柔和投影。
+  elevated('柔影阶梯'),
+
+  /// 轻描边：极细分割线边框，通透扁平，适合 OLED 与素雅皮肤。
+  outlined('轻描边');
+
+  const PrismSurfaceStyle(this.label);
+
+  /// 中文展示名。
+  final String label;
+
+  /// 按名称还原风格，未知值回退柔影阶梯。
+  static PrismSurfaceStyle fromName(String? name) {
+    for (final PrismSurfaceStyle value in values) {
+      if (value.name == name) return value;
+    }
+    return PrismSurfaceStyle.elevated;
+  }
+}
+
 /// Prism 全局语义调色板。
 ///
 /// 通过 `ThemeExtension` 挂在 `ThemeData` 上，所有界面统一经由 `PrismPalette.of(context)` 取色，
@@ -65,6 +87,9 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
     required this.brightness,
     required this.seedPreset,
     required this.colorStyle,
+    this.pureBlackDark = false,
+    this.surfaceStyle = PrismSurfaceStyle.elevated,
+    this.customSeedColor,
     required this.accent,
     required this.onAccent,
     required this.accentContainer,
@@ -82,15 +107,19 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
     required this.divider,
     required this.shadowColor,
     required this.success,
+    required this.onSuccess,
     required this.successContainer,
     required this.onSuccessContainer,
     required this.warning,
+    required this.onWarning,
     required this.warningContainer,
     required this.onWarningContainer,
     required this.danger,
+    required this.onDanger,
     required this.dangerContainer,
     required this.onDangerContainer,
     required this.info,
+    required this.onInfo,
     required this.infoContainer,
     required this.onInfoContainer,
   });
@@ -98,6 +127,9 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
   final Brightness brightness;
   final PrismSeedPreset seedPreset;
   final PrismColorStyle colorStyle;
+  final bool pureBlackDark;
+  final PrismSurfaceStyle surfaceStyle;
+  final Color? customSeedColor;
 
   final Color accent;
   final Color onAccent;
@@ -120,18 +152,22 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
   final Color shadowColor;
 
   final Color success;
+  final Color onSuccess;
   final Color successContainer;
   final Color onSuccessContainer;
 
   final Color warning;
+  final Color onWarning;
   final Color warningContainer;
   final Color onWarningContainer;
 
   final Color danger;
+  final Color onDanger;
   final Color dangerContainer;
   final Color onDangerContainer;
 
   final Color info;
+  final Color onInfo;
   final Color infoContainer;
   final Color onInfoContainer;
 
@@ -193,9 +229,14 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
     required Brightness brightness,
     required PrismSeedPreset seedPreset,
     required PrismColorStyle colorStyle,
+    bool pureBlackDark = false,
+    PrismSurfaceStyle surfaceStyle = PrismSurfaceStyle.elevated,
+    Color? customSeedColor,
   }) {
     final bool dark = brightness == Brightness.dark;
-    final HSLColor seedHsl = HSLColor.fromColor(seedPreset.seedColor);
+    final bool oled = dark && pureBlackDark;
+    final Color effectiveSeed = customSeedColor ?? seedPreset.seedColor;
+    final HSLColor seedHsl = HSLColor.fromColor(effectiveSeed);
 
     // 风格系数：控制主色饱和度与中性表面微染强度
     final double accentSatScale = switch (colorStyle) {
@@ -208,22 +249,26 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
       PrismColorStyle.tinted => 0.042,
       PrismColorStyle.soft => 0.022,
     };
-    final double darkTintStrength = tintStrength * 0.42;
+    final double darkTintStrength = tintStrength * (oled ? 0.25 : 0.42);
 
     final double accentSat = (seedHsl.saturation * accentSatScale).clamp(
       0.16,
       0.96,
     );
 
-    // 四级表面色阶（对齐 FlClash 无边框阶梯：浅色冷灰画布→纯白主卡→微灰子卡；深色炭黑严格递增）
-    final Color pageBase =
-        dark ? const Color(0xFF0E1013) : const Color(0xFFF2F3F7);
-    final Color cardBase =
-        dark ? const Color(0xFF191B1F) : const Color(0xFFFFFFFF);
-    final Color blockBase =
-        dark ? const Color(0xFF24262B) : const Color(0xFFF3F4F8);
-    final Color insetBase =
-        dark ? const Color(0xFF2E323A) : const Color(0xFFEAECEF);
+    // 四级表面色阶（对齐 FlClash 无边框阶梯；纯黑 OLED 模式 page 严格保持 #000000）
+    final Color pageBase = dark
+        ? (oled ? const Color(0xFF000000) : const Color(0xFF0E1013))
+        : const Color(0xFFF2F3F7);
+    final Color cardBase = dark
+        ? (oled ? const Color(0xFF101216) : const Color(0xFF191B1F))
+        : const Color(0xFFFFFFFF);
+    final Color blockBase = dark
+        ? (oled ? const Color(0xFF1A1D23) : const Color(0xFF24262B))
+        : const Color(0xFFF3F4F8);
+    final Color insetBase = dark
+        ? (oled ? const Color(0xFF252932) : const Color(0xFF2E323A))
+        : const Color(0xFFEAECEF);
 
     final Color tintColor = HSLColor.fromAHSL(
       1,
@@ -232,11 +277,13 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
       dark ? 0.56 : 0.46,
     ).toColor();
 
-    final Color surfacePage = Color.lerp(
-      pageBase,
-      tintColor,
-      dark ? darkTintStrength * 0.5 : tintStrength,
-    )!;
+    final Color surfacePage = oled
+        ? const Color(0xFF000000)
+        : Color.lerp(
+            pageBase,
+            tintColor,
+            dark ? darkTintStrength * 0.5 : tintStrength,
+          )!;
     final Color surfaceCard = Color.lerp(
       cardBase,
       tintColor,
@@ -253,12 +300,16 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
       dark ? darkTintStrength : tintStrength * 0.95,
     )!;
     final Color floatingDock = Color.lerp(
-      dark ? const Color(0xFF1E2025) : const Color(0xFFFFFFFF),
+      dark
+          ? (oled ? const Color(0xFF12151B) : const Color(0xFF1E2025))
+          : const Color(0xFFFFFFFF),
       tintColor,
       dark ? darkTintStrength * 0.6 : tintStrength * 0.12,
     )!;
     final Color dockIndicator = Color.lerp(
-      dark ? const Color(0xFF2E323A) : const Color(0xFFEEF0F4),
+      dark
+          ? (oled ? const Color(0xFF222730) : const Color(0xFF2E323A))
+          : const Color(0xFFEEF0F4),
       tintColor,
       dark ? darkTintStrength * 0.9 : tintStrength * 0.55,
     )!;
@@ -274,7 +325,7 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
     final Color accent = _ensureContrast(
       foreground: rawAccent,
       background: surfaceCard,
-      minRatio: dark ? 4.5 : 4.5,
+      minRatio: 4.5,
     );
 
     final Color onAccent = contrastRatio(Colors.white, accent) >= 4.5
@@ -312,8 +363,8 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
       minRatio: 4.5,
     );
 
-    // 语义状态色构造器
-    (Color, Color, Color) statusTriple(double hue, double sat) {
+    // 语义状态色构造器（同步生成实心背景前景色 on*，确保 AA >= 4.5:1）
+    (Color, Color, Color, Color) statusQuad(double hue, double sat) {
       final Color raw = HSLColor.fromAHSL(
         1,
         hue,
@@ -325,6 +376,13 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
         background: surfaceCard,
         minRatio: 4.5,
       );
+      final Color onFg = contrastRatio(Colors.white, fg) >= 4.5
+          ? Colors.white
+          : _ensureContrast(
+              foreground: const Color(0xFF0B0E14),
+              background: fg,
+              minRatio: 4.5,
+            );
       final Color container = Color.lerp(
         surfaceCard,
         raw,
@@ -337,22 +395,41 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
         background: container,
         minRatio: 4.6,
       );
-      return (fg, container, onContainer);
+      return (fg, onFg, container, onContainer);
     }
 
-    final (Color success, Color successContainer, Color onSuccessContainer) =
-        statusTriple(148, 0.62);
-    final (Color warning, Color warningContainer, Color onWarningContainer) =
-        statusTriple(34, 0.82);
-    final (Color danger, Color dangerContainer, Color onDangerContainer) =
-        statusTriple(354, 0.76);
-    final (Color info, Color infoContainer, Color onInfoContainer) =
-        statusTriple(208, 0.78);
+    final (
+      Color success,
+      Color onSuccess,
+      Color successContainer,
+      Color onSuccessContainer,
+    ) = statusQuad(148, 0.62);
+    final (
+      Color warning,
+      Color onWarning,
+      Color warningContainer,
+      Color onWarningContainer,
+    ) = statusQuad(34, 0.82);
+    final (
+      Color danger,
+      Color onDanger,
+      Color dangerContainer,
+      Color onDangerContainer,
+    ) = statusQuad(354, 0.76);
+    final (
+      Color info,
+      Color onInfo,
+      Color infoContainer,
+      Color onInfoContainer,
+    ) = statusQuad(208, 0.78);
 
     return PrismPalette(
       brightness: brightness,
       seedPreset: seedPreset,
       colorStyle: colorStyle,
+      pureBlackDark: pureBlackDark,
+      surfaceStyle: surfaceStyle,
+      customSeedColor: customSeedColor,
       accent: accent,
       onAccent: onAccent,
       accentContainer: accentContainer,
@@ -367,24 +444,28 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
       textSecondary: textSecondary,
       textTertiary: textTertiary,
       hairline: dark
-          ? Colors.white.withValues(alpha: 0.06)
+          ? Colors.white.withValues(alpha: oled ? 0.10 : 0.06)
           : Colors.black.withValues(alpha: 0.05),
       divider: dark
-          ? Colors.white.withValues(alpha: 0.07)
+          ? Colors.white.withValues(alpha: oled ? 0.12 : 0.07)
           : Colors.black.withValues(alpha: 0.06),
       shadowColor: dark
-          ? Colors.black.withValues(alpha: 0.42)
+          ? Colors.black.withValues(alpha: oled ? 0.58 : 0.42)
           : const Color(0xFF0E172A).withValues(alpha: 0.08),
       success: success,
+      onSuccess: onSuccess,
       successContainer: successContainer,
       onSuccessContainer: onSuccessContainer,
       warning: warning,
+      onWarning: onWarning,
       warningContainer: warningContainer,
       onWarningContainer: onWarningContainer,
       danger: danger,
+      onDanger: onDanger,
       dangerContainer: dangerContainer,
       onDangerContainer: onDangerContainer,
       info: info,
+      onInfo: onInfo,
       infoContainer: infoContainer,
       onInfoContainer: onInfoContainer,
     );
@@ -395,6 +476,9 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
     Brightness? brightness,
     PrismSeedPreset? seedPreset,
     PrismColorStyle? colorStyle,
+    bool? pureBlackDark,
+    PrismSurfaceStyle? surfaceStyle,
+    Color? customSeedColor,
     Color? accent,
     Color? onAccent,
     Color? accentContainer,
@@ -412,15 +496,19 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
     Color? divider,
     Color? shadowColor,
     Color? success,
+    Color? onSuccess,
     Color? successContainer,
     Color? onSuccessContainer,
     Color? warning,
+    Color? onWarning,
     Color? warningContainer,
     Color? onWarningContainer,
     Color? danger,
+    Color? onDanger,
     Color? dangerContainer,
     Color? onDangerContainer,
     Color? info,
+    Color? onInfo,
     Color? infoContainer,
     Color? onInfoContainer,
   }) {
@@ -428,6 +516,9 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
       brightness: brightness ?? this.brightness,
       seedPreset: seedPreset ?? this.seedPreset,
       colorStyle: colorStyle ?? this.colorStyle,
+      pureBlackDark: pureBlackDark ?? this.pureBlackDark,
+      surfaceStyle: surfaceStyle ?? this.surfaceStyle,
+      customSeedColor: customSeedColor ?? this.customSeedColor,
       accent: accent ?? this.accent,
       onAccent: onAccent ?? this.onAccent,
       accentContainer: accentContainer ?? this.accentContainer,
@@ -445,15 +536,19 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
       divider: divider ?? this.divider,
       shadowColor: shadowColor ?? this.shadowColor,
       success: success ?? this.success,
+      onSuccess: onSuccess ?? this.onSuccess,
       successContainer: successContainer ?? this.successContainer,
       onSuccessContainer: onSuccessContainer ?? this.onSuccessContainer,
       warning: warning ?? this.warning,
+      onWarning: onWarning ?? this.onWarning,
       warningContainer: warningContainer ?? this.warningContainer,
       onWarningContainer: onWarningContainer ?? this.onWarningContainer,
       danger: danger ?? this.danger,
+      onDanger: onDanger ?? this.onDanger,
       dangerContainer: dangerContainer ?? this.dangerContainer,
       onDangerContainer: onDangerContainer ?? this.onDangerContainer,
       info: info ?? this.info,
+      onInfo: onInfo ?? this.onInfo,
       infoContainer: infoContainer ?? this.infoContainer,
       onInfoContainer: onInfoContainer ?? this.onInfoContainer,
     );
@@ -466,6 +561,9 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
       brightness: t < 0.5 ? brightness : other.brightness,
       seedPreset: t < 0.5 ? seedPreset : other.seedPreset,
       colorStyle: t < 0.5 ? colorStyle : other.colorStyle,
+      pureBlackDark: t < 0.5 ? pureBlackDark : other.pureBlackDark,
+      surfaceStyle: t < 0.5 ? surfaceStyle : other.surfaceStyle,
+      customSeedColor: Color.lerp(customSeedColor, other.customSeedColor, t),
       accent: Color.lerp(accent, other.accent, t)!,
       onAccent: Color.lerp(onAccent, other.onAccent, t)!,
       accentContainer: Color.lerp(accentContainer, other.accentContainer, t)!,
@@ -487,6 +585,7 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
       divider: Color.lerp(divider, other.divider, t)!,
       shadowColor: Color.lerp(shadowColor, other.shadowColor, t)!,
       success: Color.lerp(success, other.success, t)!,
+      onSuccess: Color.lerp(onSuccess, other.onSuccess, t)!,
       successContainer: Color.lerp(
         successContainer,
         other.successContainer,
@@ -498,6 +597,7 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
         t,
       )!,
       warning: Color.lerp(warning, other.warning, t)!,
+      onWarning: Color.lerp(onWarning, other.onWarning, t)!,
       warningContainer: Color.lerp(
         warningContainer,
         other.warningContainer,
@@ -509,6 +609,7 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
         t,
       )!,
       danger: Color.lerp(danger, other.danger, t)!,
+      onDanger: Color.lerp(onDanger, other.onDanger, t)!,
       dangerContainer: Color.lerp(dangerContainer, other.dangerContainer, t)!,
       onDangerContainer: Color.lerp(
         onDangerContainer,
@@ -516,6 +617,7 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
         t,
       )!,
       info: Color.lerp(info, other.info, t)!,
+      onInfo: Color.lerp(onInfo, other.onInfo, t)!,
       infoContainer: Color.lerp(infoContainer, other.infoContainer, t)!,
       onInfoContainer: Color.lerp(onInfoContainer, other.onInfoContainer, t)!,
     );

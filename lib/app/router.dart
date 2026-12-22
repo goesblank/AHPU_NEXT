@@ -61,16 +61,19 @@ GoRouter buildAppRouter({
                 useFloatingDock: dock,
                 destinations: const <ShellTabDestination>[
                   ShellTabDestination(
+                    id: 'home',
                     label: '首页',
                     icon: Icons.home_outlined,
                     activeIcon: Icons.home_rounded,
                   ),
                   ShellTabDestination(
+                    id: 'study',
                     label: '学习',
                     icon: Icons.school_outlined,
                     activeIcon: Icons.school_rounded,
                   ),
                   ShellTabDestination(
+                    id: 'profile',
                     label: '我的',
                     icon: Icons.person_outline_rounded,
                     activeIcon: Icons.person_rounded,

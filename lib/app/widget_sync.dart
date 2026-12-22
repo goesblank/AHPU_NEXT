@@ -124,7 +124,9 @@ Map<String, dynamic> buildWidgetSyncPayload({
     'tomorrowHasEarlyEight': plan.hasTomorrowEarlyEight,
     'nextDayTitle': nextDay?.dayTitle ?? '',
     'nextDayHasEarlyEight': nextDay?.hasEarlyEight ?? false,
-    'accentArgb': themeConfig.seedPreset.seedColor.toARGB32(),
+    'accentArgb': themeConfig.syncWidgetTheme
+        ? themeConfig.effectiveSeedColor.toARGB32()
+        : PrismSeedPreset.oceanBlue.seedColor.toARGB32(),
     'paletteArgbs': <int>[
       for (final c in ttCfg.palette.colors) c.toARGB32(),
     ],
@@ -134,6 +136,7 @@ Map<String, dynamic> buildWidgetSyncPayload({
       'compactStyle': ttCfg.widgetCompactStyle,
       'weekStyle': ttCfg.widgetWeekStyle,
       'themeMode': ttCfg.widgetThemeMode,
+      'pureBlackDark': themeConfig.syncWidgetTheme && themeConfig.pureBlackDark,
       'opacity': ttCfg.widgetOpacity,
       'syncPalette': ttCfg.widgetSyncPalette,
       'showTomorrow': ttCfg.showTomorrowOnHome,

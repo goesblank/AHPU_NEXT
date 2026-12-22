@@ -63,6 +63,7 @@ data class WidgetPrefs(
     val compactStyle: String = COMPACT_FOCUS_TIME,
     val weekStyle: String = WEEK_BENTO_ROWS,
     val themeMode: String = THEME_SYSTEM,
+    val pureBlackDark: Boolean = false,
     val opacity: Float = 0.90f,
     val syncPalette: Boolean = true,
     val showTomorrow: Boolean = true,
@@ -205,6 +206,7 @@ object WidgetStore {
                 WidgetPrefs.THEME_DARK -> WidgetPrefs.THEME_DARK
                 else -> WidgetPrefs.THEME_SYSTEM
             },
+            pureBlackDark = prefsObj?.optBoolean("pureBlackDark", false) ?: false,
             opacity = rawOpacity,
             syncPalette = prefsObj?.optBoolean("syncPalette", true) ?: true,
             showTomorrow = prefsObj?.optBoolean("showTomorrow", true) ?: true,

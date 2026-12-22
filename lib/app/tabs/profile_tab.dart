@@ -143,10 +143,19 @@ class ProfileTab extends StatelessWidget {
                         listenable: themeController,
                         builder: (BuildContext context, _) {
                           final PrismThemeConfig cfg = themeController.config;
+                          final PrismSkinManifest? skin =
+                              PrismSkinRegistry.byId(cfg.activeSkinId);
+                          final String primaryLabel = skin != null
+                              ? skin.name
+                              : (cfg.customSeedArgb != null
+                                    ? '自定义色'
+                                    : cfg.seedPreset.label);
+                          final String oledTag =
+                              cfg.pureBlackDark ? ' · 纯黑' : '';
                           return PrismListTile(
                             title: '外观、主题色与图标',
                             subtitle:
-                                '${cfg.seedPreset.label} · ${cfg.colorStyle.label} · ${cfg.useFloatingDock ? '悬浮导航坞' : '经典底栏'}',
+                                '$primaryLabel · ${cfg.colorStyle.label}$oledTag · ${cfg.useFloatingDock ? '悬浮导航坞' : '经典底栏'}',
                             leadingIcon: Icons.palette_outlined,
                             minimalIcon: true,
                             onTap: () => context.push('/settings/appearance'),

@@ -529,7 +529,7 @@ class SecondClassUtilityStrip extends StatelessWidget {
         Expanded(
           child: _UtilityTile(
             icon: Icons.fact_check_outlined,
-            tint: const Color(0xFF2563EB),
+            tint: p.info,
             label: '审批中心',
             badgeCount: pendingApprovals,
             onTap: onOpenApprovals,
@@ -541,7 +541,7 @@ class SecondClassUtilityStrip extends StatelessWidget {
             icon: hasWarning
                 ? Icons.warning_amber_rounded
                 : Icons.verified_user_outlined,
-            tint: hasWarning ? const Color(0xFFEA580C) : p.success,
+            tint: hasWarning ? p.warning : p.success,
             label: '预警详情',
             showDot: hasWarning,
             onTap: onOpenWarningDetail,
@@ -703,7 +703,7 @@ class SecondClassFiveEduCard extends StatelessWidget {
             final bool selected = selectedCategory == c;
             final bool lacking = earned < target;
             final double gap = (target - earned).clamp(0, 999);
-            final Color barColor = lacking ? const Color(0xFFEA580C) : p.accent;
+            final Color barColor = lacking ? p.warning : p.accent;
 
             return Padding(
               padding: const EdgeInsets.only(bottom: 8),

@@ -272,6 +272,10 @@ class _AhpuNextAppState extends State<AhpuNextApp>
       listenable: _themeController,
       builder: (BuildContext context, _) {
         final PrismThemeConfig cfg = _themeController.config;
+        final Color? customSeed = cfg.customSeedArgb != null
+            ? Color(cfg.customSeedArgb!)
+            : null;
+        final PrismThemeSkin skin = PrismSkinRegistry.resolveSkin(cfg);
         return MaterialApp.router(
           title: kAppName,
           debugShowCheckedModeBanner: false,
@@ -281,11 +285,19 @@ class _AhpuNextAppState extends State<AhpuNextApp>
             brightness: Brightness.light,
             seedPreset: cfg.seedPreset,
             colorStyle: cfg.colorStyle,
+            pureBlackDark: cfg.pureBlackDark,
+            surfaceStyle: cfg.surfaceStyle,
+            customSeedColor: customSeed,
+            skin: skin,
           ),
           darkTheme: PrismTheme.build(
             brightness: Brightness.dark,
             seedPreset: cfg.seedPreset,
             colorStyle: cfg.colorStyle,
+            pureBlackDark: cfg.pureBlackDark,
+            surfaceStyle: cfg.surfaceStyle,
+            customSeedColor: customSeed,
+            skin: skin,
           ),
           builder: (BuildContext context, Widget? child) {
             final Brightness resolved = Theme.of(context).brightness;

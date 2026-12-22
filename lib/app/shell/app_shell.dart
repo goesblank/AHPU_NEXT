@@ -9,11 +9,13 @@ import '../../core/design/prism.dart';
 @immutable
 class ShellTabDestination {
   const ShellTabDestination({
+    this.id = '',
     required this.label,
     required this.icon,
     required this.activeIcon,
   });
 
+  final String id;
   final String label;
   final IconData icon;
   final IconData activeIcon;
@@ -65,30 +67,41 @@ class _AppShellState extends State<AppShell> {
     final bool reduceMotion =
         MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
-    final Widget body = Stack(
-      children: <Widget>[
-        for (int i = 0; i < widget.pages.length; i++)
-          Positioned.fill(
-            child: ExcludeSemantics(
-              excluding: i != _index,
-              child: IgnorePointer(
-                ignoring: i != _index,
-                // AnimatedOpacity 必须位于 TickerMode 之外，否则切走瞬间 Ticker 被冻结在 opacity=1.0 导致多页重叠
-                child: AnimatedOpacity(
-                  opacity: i == _index ? 1.0 : 0.0,
-                  duration: reduceMotion
-                      ? Duration.zero
-                      : PrismDurations.tabFade,
-                  curve: Curves.easeInOut,
-                  child: TickerMode(
-                    enabled: i == _index,
-                    child: widget.pages[i],
+    final PrismSkinPage activeSkinPage = switch (
+      widget.destinations[_index].id
+    ) {
+      'study' => PrismSkinPage.study,
+      'profile' => PrismSkinPage.profile,
+      _ => PrismSkinPage.home,
+    };
+
+    final Widget body = PrismSkinBackgroundLayer(
+      page: activeSkinPage,
+      child: Stack(
+        children: <Widget>[
+          for (int i = 0; i < widget.pages.length; i++)
+            Positioned.fill(
+              child: ExcludeSemantics(
+                excluding: i != _index,
+                child: IgnorePointer(
+                  ignoring: i != _index,
+                  // AnimatedOpacity 必须位于 TickerMode 之外，否则切走瞬间 Ticker 被冻结在 opacity=1.0 导致多页重叠
+                  child: AnimatedOpacity(
+                    opacity: i == _index ? 1.0 : 0.0,
+                    duration: reduceMotion
+                        ? Duration.zero
+                        : PrismDurations.tabFade,
+                    curve: Curves.easeInOut,
+                    child: TickerMode(
+                      enabled: i == _index,
+                      child: widget.pages[i],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
 
     return PopScope(
@@ -293,11 +306,18 @@ class _PrismFloatingDockState extends State<_PrismFloatingDock>
                                           mainAxisAlignment:
                                               MainAxisAlignment.center,
                                           children: <Widget>[
-                                            Icon(
-                                              active ? d.activeIcon : d.icon,
-                                              size: 22,
-                                              color: fg,
-                                            ),
+                                            PrismThemeSkin.of(context)
+                                                    .buildNavIcon(
+                                                      context,
+                                                      d.id,
+                                                      active: active,
+                                                      fallbackColor: fg,
+                                                    ) ??
+                                                Icon(
+                                                  active ? d.activeIcon : d.icon,
+                                                  size: 22,
+                                                  color: fg,
+                                                ),
                                             const SizedBox(height: 2),
                                             Text(
                                               d.label,
@@ -367,17 +387,28 @@ class _ClassicBottomBar extends StatelessWidget {
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: <Widget>[
-                        Icon(
-                          i == selectedIndex
-                              ? destinations[i].activeIcon
-                              : destinations[i].icon,
-                          size: 22,
-                          color:
-                              i == selectedIndex ? p.accent : p.textSecondary,
-                        ),
+                        PrismThemeSkin.of(context).buildNavIcon(
+                              context,
+                              destinations[i].id,
+                              active: i == selectedIndex,
+                              fallbackColor: i == selectedIndex
+                                  ? p.accent
+                                  : p.textSecondary,
+                            ) ??
+                            Icon(
+                              i == selectedIndex
+                                  ? destinations[i].activeIcon
+                                  : destinations[i].icon,
+                              size: 22,
+                              color: i == selectedIndex
+                                  ? p.accent
+                                  : p.textSecondary,
+                            ),
                         const SizedBox(height: 3),
                         Text(
                           destinations[i].label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: PrismTypography.caption2.copyWith(
                             color:
                                 i == selectedIndex ? p.accent : p.textSecondary,
@@ -452,18 +483,28 @@ class _WideNavigationRail extends StatelessWidget {
                     ),
                     child: Column(
                       children: <Widget>[
-                        Icon(
-                          i == selectedIndex
-                              ? destinations[i].activeIcon
-                              : destinations[i].icon,
-                          size: 22,
-                          color: i == selectedIndex
-                              ? p.onAccentContainer
-                              : p.textSecondary,
-                        ),
+                        PrismThemeSkin.of(context).buildNavIcon(
+                              context,
+                              destinations[i].id,
+                              active: i == selectedIndex,
+                              fallbackColor: i == selectedIndex
+                                  ? p.onAccentContainer
+                                  : p.textSecondary,
+                            ) ??
+                            Icon(
+                              i == selectedIndex
+                                  ? destinations[i].activeIcon
+                                  : destinations[i].icon,
+                              size: 22,
+                              color: i == selectedIndex
+                                  ? p.onAccentContainer
+                                  : p.textSecondary,
+                            ),
                         const SizedBox(height: 4),
                         Text(
                           destinations[i].label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: PrismTypography.caption2.copyWith(
                             color: i == selectedIndex
                                 ? p.onAccentContainer

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../../core/config/campus_config.dart';
+import '../../core/design/prism_palette.dart';
 
 /// 五育分类枚举（德智体美劳）。
 enum FiveEduCategory {
@@ -16,6 +17,10 @@ enum FiveEduCategory {
   final String shortLabel;
   final String label;
   final Color color;
+
+  /// 根据当前明暗调色板返回具备更高可读性的五育强调色。
+  Color colorOn(PrismPalette p) =>
+      p.isDark ? Color.lerp(color, Colors.white, 0.28)! : color;
 
   static FiveEduCategory? match(String raw) {
     final String t = raw.replaceAll(' ', '').trim();

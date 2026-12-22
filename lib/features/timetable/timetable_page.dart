@@ -727,9 +727,7 @@ class _TimetablePageState extends State<TimetablePage> {
                                   width: 5,
                                   height: 5,
                                   decoration: BoxDecoration(
-                                    color: isToday
-                                        ? p.onAccent
-                                        : const Color(0xFFEA580C),
+                                    color: isToday ? p.onAccent : p.warning,
                                     borderRadius: BorderRadius.circular(99),
                                   ),
                                 ),
@@ -1006,9 +1004,7 @@ class _TimetablePageState extends State<TimetablePage> {
                                     5,
                                   ),
                                   decoration: ShapeDecoration(
-                                    color: p.isDark
-                                        ? const Color(0xFF9F1239)
-                                        : const Color(0xFFD62839),
+                                    color: p.danger,
                                     shape: PrismShape.rounded(8),
                                   ),
                                   child: Column(
@@ -1022,7 +1018,7 @@ class _TimetablePageState extends State<TimetablePage> {
                                               TextSpan(
                                                 text: exam.courseName,
                                                 style: TextStyle(
-                                                  color: Colors.white,
+                                                  color: p.onDanger,
                                                   fontSize: 10.5 * fontScale,
                                                   fontWeight: FontWeight.w700,
                                                   height: 1.2,
@@ -1034,7 +1030,7 @@ class _TimetablePageState extends State<TimetablePage> {
                                                 TextSpan(
                                                   text: '\n${exam.timeRange}',
                                                   style: TextStyle(
-                                                    color: Colors.white
+                                                    color: p.onDanger
                                                         .withValues(
                                                           alpha: 0.94,
                                                         ),
@@ -1049,7 +1045,7 @@ class _TimetablePageState extends State<TimetablePage> {
                                                 TextSpan(
                                                   text: '\n@$shortRoom',
                                                   style: TextStyle(
-                                                    color: Colors.white
+                                                    color: p.onDanger
                                                         .withValues(
                                                           alpha: 0.92,
                                                         ),
@@ -1076,18 +1072,18 @@ class _TimetablePageState extends State<TimetablePage> {
                                             decoration: ShapeDecoration(
                                               shape: PrismShape.pill(
                                                 side: BorderSide(
-                                                  color: Colors.white
+                                                  color: p.onDanger
                                                       .withValues(alpha: 0.85),
                                                   width: 0.9,
                                                 ),
                                               ),
                                             ),
-                                            child: const Text(
+                                            child: Text(
                                               '考试',
                                               maxLines: 1,
                                               softWrap: false,
                                               style: TextStyle(
-                                                color: Colors.white,
+                                                color: p.onDanger,
                                                 fontSize: 8.8,
                                                 fontWeight: FontWeight.w600,
                                                 height: 1.1,

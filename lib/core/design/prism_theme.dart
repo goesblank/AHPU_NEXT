@@ -3,9 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'prism_palette.dart';
+import 'prism_skin.dart';
 import 'prism_tokens.dart';
 
-/// 应用外观配置快照。
+/// 应用外观配置快照（向后兼容旧版 JSON）。
 @immutable
 class PrismThemeConfig {
   const PrismThemeConfig({
@@ -13,28 +14,60 @@ class PrismThemeConfig {
     this.seedPreset = PrismSeedPreset.oceanBlue,
     this.colorStyle = PrismColorStyle.tinted,
     this.useFloatingDock = true,
+    this.pureBlackDark = false,
+    this.surfaceStyle = PrismSurfaceStyle.elevated,
+    this.customSeedArgb,
+    this.activeSkinId,
+    this.syncWidgetTheme = true,
   });
 
   final ThemeMode themeMode;
   final PrismSeedPreset seedPreset;
   final PrismColorStyle colorStyle;
   final bool useFloatingDock;
+  final bool pureBlackDark;
+  final PrismSurfaceStyle surfaceStyle;
+  final int? customSeedArgb;
+  final String? activeSkinId;
+  final bool syncWidgetTheme;
+
+  /// 当前有效种子色（自定义色优先于预设）。
+  Color get effectiveSeedColor =>
+      customSeedArgb != null ? Color(customSeedArgb!) : seedPreset.seedColor;
 
   /// 用于触发单帧快照换肤的稳定状态键。
   String get visualKey =>
-      '${themeMode.name}:${seedPreset.name}:${colorStyle.name}';
+      '${themeMode.name}:${seedPreset.name}:${colorStyle.name}:'
+      '${pureBlackDark ? 'oled' : 'std'}:${surfaceStyle.name}:'
+      '${customSeedArgb ?? 'preset'}:${activeSkinId ?? 'none'}';
 
   PrismThemeConfig copyWith({
     ThemeMode? themeMode,
     PrismSeedPreset? seedPreset,
     PrismColorStyle? colorStyle,
     bool? useFloatingDock,
+    bool? pureBlackDark,
+    PrismSurfaceStyle? surfaceStyle,
+    int? customSeedArgb,
+    bool clearCustomSeed = false,
+    String? activeSkinId,
+    bool clearActiveSkin = false,
+    bool? syncWidgetTheme,
   }) {
     return PrismThemeConfig(
       themeMode: themeMode ?? this.themeMode,
       seedPreset: seedPreset ?? this.seedPreset,
       colorStyle: colorStyle ?? this.colorStyle,
       useFloatingDock: useFloatingDock ?? this.useFloatingDock,
+      pureBlackDark: pureBlackDark ?? this.pureBlackDark,
+      surfaceStyle: surfaceStyle ?? this.surfaceStyle,
+      customSeedArgb: clearCustomSeed
+          ? null
+          : (customSeedArgb ?? this.customSeedArgb),
+      activeSkinId: clearActiveSkin
+          ? null
+          : (activeSkinId ?? this.activeSkinId),
+      syncWidgetTheme: syncWidgetTheme ?? this.syncWidgetTheme,
     );
   }
 
@@ -44,6 +77,11 @@ class PrismThemeConfig {
       'seedPreset': seedPreset.name,
       'colorStyle': colorStyle.name,
       'useFloatingDock': useFloatingDock,
+      'pureBlackDark': pureBlackDark,
+      'surfaceStyle': surfaceStyle.name,
+      if (customSeedArgb != null) 'customSeedArgb': customSeedArgb,
+      if (activeSkinId != null) 'activeSkinId': activeSkinId,
+      'syncWidgetTheme': syncWidgetTheme,
     };
   }
 
@@ -58,6 +96,11 @@ class PrismThemeConfig {
       seedPreset: PrismSeedPreset.fromName(json['seedPreset'] as String?),
       colorStyle: PrismColorStyle.fromName(json['colorStyle'] as String?),
       useFloatingDock: json['useFloatingDock'] as bool? ?? true,
+      pureBlackDark: json['pureBlackDark'] as bool? ?? false,
+      surfaceStyle: PrismSurfaceStyle.fromName(json['surfaceStyle'] as String?),
+      customSeedArgb: (json['customSeedArgb'] as num?)?.toInt(),
+      activeSkinId: json['activeSkinId'] as String?,
+      syncWidgetTheme: json['syncWidgetTheme'] as bool? ?? true,
     );
   }
 
@@ -67,12 +110,26 @@ class PrismThemeConfig {
         other.themeMode == themeMode &&
         other.seedPreset == seedPreset &&
         other.colorStyle == colorStyle &&
-        other.useFloatingDock == useFloatingDock;
+        other.useFloatingDock == useFloatingDock &&
+        other.pureBlackDark == pureBlackDark &&
+        other.surfaceStyle == surfaceStyle &&
+        other.customSeedArgb == customSeedArgb &&
+        other.activeSkinId == activeSkinId &&
+        other.syncWidgetTheme == syncWidgetTheme;
   }
 
   @override
-  int get hashCode =>
-      Object.hash(themeMode, seedPreset, colorStyle, useFloatingDock);
+  int get hashCode => Object.hash(
+    themeMode,
+    seedPreset,
+    colorStyle,
+    useFloatingDock,
+    pureBlackDark,
+    surfaceStyle,
+    customSeedArgb,
+    activeSkinId,
+    syncWidgetTheme,
+  );
 }
 
 /// 外观主题状态控制器。
@@ -93,29 +150,73 @@ class PrismThemeController extends ChangeNotifier {
 
   void setThemeMode(ThemeMode mode) => update(_config.copyWith(themeMode: mode));
 
-  void setSeedPreset(PrismSeedPreset preset) =>
-      update(_config.copyWith(seedPreset: preset));
+  void setSeedPreset(PrismSeedPreset preset) => update(
+    _config.copyWith(
+      seedPreset: preset,
+      clearCustomSeed: true,
+      clearActiveSkin: true,
+    ),
+  );
 
   void setColorStyle(PrismColorStyle style) =>
-      update(_config.copyWith(colorStyle: style));
+      update(_config.copyWith(colorStyle: style, clearActiveSkin: true));
 
   void setUseFloatingDock(bool value) =>
       update(_config.copyWith(useFloatingDock: value));
+
+  void setPureBlackDark(bool value) =>
+      update(_config.copyWith(pureBlackDark: value));
+
+  void setSurfaceStyle(PrismSurfaceStyle style) =>
+      update(_config.copyWith(surfaceStyle: style));
+
+  void setCustomSeedColor(Color color) => update(
+    _config.copyWith(
+      customSeedArgb: color.toARGB32(),
+      clearActiveSkin: true,
+    ),
+  );
+
+  void setSyncWidgetTheme(bool value) =>
+      update(_config.copyWith(syncWidgetTheme: value));
+
+  /// 一键套用内置或外部注册的主题皮肤包清单。
+  void applySkinPack(PrismSkinManifest manifest) => update(
+    _config.copyWith(
+      themeMode: manifest.preferredMode ?? _config.themeMode,
+      seedPreset: manifest.seedPreset,
+      customSeedArgb: manifest.customSeedArgb,
+      clearCustomSeed: manifest.customSeedArgb == null,
+      colorStyle: manifest.colorStyle,
+      pureBlackDark: manifest.pureBlackDark,
+      surfaceStyle: manifest.surfaceStyle,
+      activeSkinId: manifest.id,
+    ),
+  );
 }
 
 /// Prism `ThemeData` 构建器。
 abstract final class PrismTheme {
-  /// 构建完整 Material 3 主题，并挂载 `PrismPalette` 与 Android 预测性返回转场。
+  /// 构建完整 Material 3 主题，并挂载 `PrismPalette`、`PrismThemeSkin` 与转场。
   static ThemeData build({
     required Brightness brightness,
     PrismSeedPreset seedPreset = PrismSeedPreset.oceanBlue,
     PrismColorStyle colorStyle = PrismColorStyle.tinted,
+    bool pureBlackDark = false,
+    PrismSurfaceStyle surfaceStyle = PrismSurfaceStyle.elevated,
+    Color? customSeedColor,
+    PrismThemeSkin? skin,
   }) {
     final PrismPalette p = PrismPalette.generate(
       brightness: brightness,
       seedPreset: seedPreset,
       colorStyle: colorStyle,
+      pureBlackDark: pureBlackDark,
+      surfaceStyle: surfaceStyle,
+      customSeedColor: customSeedColor,
     );
+    final PrismThemeSkin effectiveSkin =
+        skin ?? PrismThemeSkin.standard(surfaceStyle: surfaceStyle);
 
     final ColorScheme scheme = ColorScheme(
       brightness: brightness,
@@ -282,10 +383,15 @@ abstract final class PrismTheme {
           borderSide: BorderSide(color: p.accent, width: 1.4),
         ),
       ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: p.accent,
+        linearTrackColor: p.surfaceInset,
+        circularTrackColor: p.surfaceInset,
+      ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith<Color>(
           (Set<WidgetState> states) => states.contains(WidgetState.selected)
-              ? Colors.white
+              ? p.onAccent
               : (p.isDark ? const Color(0xFFB4BDCB) : Colors.white),
         ),
         trackColor: WidgetStateProperty.resolveWith<Color>(
@@ -295,7 +401,7 @@ abstract final class PrismTheme {
         ),
         trackOutlineColor: WidgetStateProperty.all<Color>(Colors.transparent),
       ),
-      extensions: <ThemeExtension<dynamic>>[p],
+      extensions: <ThemeExtension<dynamic>>[p, effectiveSkin],
     );
   }
 }

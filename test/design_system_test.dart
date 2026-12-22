@@ -1,4 +1,6 @@
 import 'package:ahpu_next/app/app.dart';
+import 'package:ahpu_next/app/pages/appearance_page.dart';
+import 'package:ahpu_next/app/shell/app_shell.dart';
 import 'package:ahpu_next/core/config/campus_config.dart';
 import 'package:ahpu_next/core/design/prism.dart';
 import 'package:ahpu_next/core/storage/hot_cache.dart';
@@ -170,6 +172,259 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('测试列表项'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Theme v2: OLED, extreme custom seeds, skin packs & slots', () {
+    void assertWcagContrast(PrismPalette p) {
+      expect(
+        PrismPalette.contrastRatio(p.textPrimary, p.surfaceCard),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(
+        PrismPalette.contrastRatio(p.textSecondary, p.surfaceBlock),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(
+        PrismPalette.contrastRatio(p.textTertiary, p.surfaceBlock),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(
+        PrismPalette.contrastRatio(p.onAccent, p.accent),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(
+        PrismPalette.contrastRatio(p.onAccentContainer, p.accentContainer),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(
+        PrismPalette.contrastRatio(p.onSuccess, p.success),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(
+        PrismPalette.contrastRatio(p.onWarning, p.warning),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(
+        PrismPalette.contrastRatio(p.onDanger, p.danger),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(
+        PrismPalette.contrastRatio(p.onInfo, p.info),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(
+        PrismPalette.contrastRatio(p.onSuccessContainer, p.successContainer),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(
+        PrismPalette.contrastRatio(p.onWarningContainer, p.warningContainer),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(
+        PrismPalette.contrastRatio(p.onDangerContainer, p.dangerContainer),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(
+        PrismPalette.contrastRatio(p.onInfoContainer, p.infoContainer),
+        greaterThanOrEqualTo(4.5),
+      );
+      if (p.isDark) {
+        expect(
+          p.surfacePage.computeLuminance(),
+          lessThan(p.surfaceCard.computeLuminance()),
+        );
+        expect(
+          p.surfaceCard.computeLuminance(),
+          lessThan(p.surfaceBlock.computeLuminance()),
+        );
+        expect(
+          p.surfaceBlock.computeLuminance(),
+          lessThan(p.surfaceInset.computeLuminance()),
+        );
+      }
+    }
+
+    test('all 18 OLED dark palettes pass AA contrast and true-black page', () {
+      for (final PrismSeedPreset seed in PrismSeedPreset.values) {
+        for (final PrismColorStyle style in PrismColorStyle.values) {
+          final PrismPalette p = PrismPalette.generate(
+            brightness: Brightness.dark,
+            seedPreset: seed,
+            colorStyle: style,
+            pureBlackDark: true,
+          );
+          expect(p.surfacePage, const Color(0xFF000000));
+          assertWcagContrast(p);
+        }
+      }
+    });
+
+    test('extreme custom seeds stay AA-compliant in light and dark modes', () {
+      const List<Color> extremes = <Color>[
+        Color(0xFFFFFFFF),
+        Color(0xFF000000),
+        Color(0xFFFFFF00),
+        Color(0xFF00FF00),
+      ];
+      for (final Brightness b in Brightness.values) {
+        for (final Color seed in extremes) {
+          assertWcagContrast(
+            PrismPalette.generate(
+              brightness: b,
+              seedPreset: PrismSeedPreset.oceanBlue,
+              colorStyle: PrismColorStyle.vivid,
+              customSeedColor: seed,
+              pureBlackDark: b == Brightness.dark,
+            ),
+          );
+        }
+      }
+    });
+
+    test('all 6 built-in skin packs round-trip JSON and meet AA contrast', () {
+      expect(PrismSkinRegistry.builtInManifests.length, 6);
+      for (final PrismSkinManifest m in PrismSkinRegistry.builtInManifests) {
+        final PrismSkinManifest decoded = PrismSkinManifest.fromJson(
+          m.toJson(),
+        );
+        expect(decoded, m);
+        for (final Brightness b in Brightness.values) {
+          assertWcagContrast(
+            PrismPalette.generate(
+              brightness: b,
+              seedPreset: m.seedPreset,
+              colorStyle: m.colorStyle,
+              pureBlackDark: m.pureBlackDark,
+              surfaceStyle: m.surfaceStyle,
+              customSeedColor: m.customSeedArgb != null
+                  ? Color(m.customSeedArgb!)
+                  : null,
+            ),
+          );
+        }
+      }
+    });
+
+    test('PrismThemeConfig.fromJson stays compatible with legacy JSON', () {
+      final PrismThemeConfig legacy = PrismThemeConfig.fromJson(
+        const <String, dynamic>{
+          'themeMode': 'dark',
+          'seedPreset': 'bambooTeal',
+          'colorStyle': 'soft',
+          'useFloatingDock': false,
+        },
+      );
+      expect(legacy.themeMode, ThemeMode.dark);
+      expect(legacy.seedPreset, PrismSeedPreset.bambooTeal);
+      expect(legacy.colorStyle, PrismColorStyle.soft);
+      expect(legacy.useFloatingDock, isFalse);
+      expect(legacy.pureBlackDark, isFalse);
+      expect(legacy.surfaceStyle, PrismSurfaceStyle.elevated);
+      expect(legacy.syncWidgetTheme, isTrue);
+      expect(legacy.customSeedArgb, isNull);
+    });
+
+    testWidgets('custom PrismThemeSkin overrides AppShell nav icon & card slot', (
+      WidgetTester tester,
+    ) async {
+      final PrismThemeSkin customSkin = PrismThemeSkin(
+        surfaceStyle: PrismSurfaceStyle.outlined,
+        cardOpacity: 0.9,
+        navIconBuilder: (
+          BuildContext context,
+          String tabId, {
+          required bool active,
+          required Color fallbackColor,
+        }) {
+          if (tabId == 'home') {
+            return const Icon(Icons.star_rounded, key: ValueKey<String>('skin_home'));
+          }
+          return null;
+        },
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: PrismTheme.build(
+            brightness: Brightness.light,
+            surfaceStyle: PrismSurfaceStyle.outlined,
+            skin: customSkin,
+          ),
+          home: const AppShell(
+            useFloatingDock: true,
+            destinations: <ShellTabDestination>[
+              ShellTabDestination(
+                id: 'home',
+                label: '首页',
+                icon: Icons.home_outlined,
+                activeIcon: Icons.home_rounded,
+              ),
+              ShellTabDestination(
+                id: 'profile',
+                label: '我的',
+                icon: Icons.person_outline_rounded,
+                activeIcon: Icons.person_rounded,
+              ),
+            ],
+            pages: <Widget>[
+              Center(child: PrismCard(child: Text('卡片插槽'))),
+              Center(child: Text('我的页')),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey<String>('skin_home')), findsOneWidget);
+      expect(find.text('卡片插槽'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('AppearancePage renders cleanly at 320dp + 1.2x text scale', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 740);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final PrismThemeController ctrl = PrismThemeController();
+      addTearDown(ctrl.dispose);
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 740),
+            textScaler: TextScaler.linear(1.2),
+          ),
+          child: ListenableBuilder(
+            listenable: ctrl,
+            builder: (BuildContext context, _) {
+              final PrismThemeConfig cfg = ctrl.config;
+              return MaterialApp(
+                theme: PrismTheme.build(
+                  brightness: Brightness.light,
+                  seedPreset: cfg.seedPreset,
+                  colorStyle: cfg.colorStyle,
+                  pureBlackDark: cfg.pureBlackDark,
+                  surfaceStyle: cfg.surfaceStyle,
+                  customSeedColor: cfg.customSeedArgb != null
+                      ? Color(cfg.customSeedArgb!)
+                      : null,
+                  skin: PrismSkinRegistry.resolveSkin(cfg),
+                ),
+                home: AppearancePage(themeController: ctrl),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('精选主题包'), findsOneWidget);
+      expect(find.text('纯黑深色（OLED）'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

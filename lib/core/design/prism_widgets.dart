@@ -6,6 +6,7 @@ import 'package:flutter/physics.dart';
 import 'prism_motion.dart';
 import 'prism_palette.dart';
 import 'prism_shadows.dart';
+import 'prism_skin.dart';
 import 'prism_tokens.dart';
 
 /// Prism 一级超椭圆卡片。
@@ -43,8 +44,20 @@ class PrismCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    final Color bg = color ?? p.surfaceFor(level);
-    final BorderSide side = borderSide ?? BorderSide.none;
+    final PrismThemeSkin skin = PrismThemeSkin.of(context);
+    final bool isOutlined =
+        level == PrismSurfaceLevel.card &&
+        skin.surfaceStyle == PrismSurfaceStyle.outlined;
+    final Color rawBg = color ?? p.surfaceFor(level);
+    final Color bg =
+        (color == null &&
+                level == PrismSurfaceLevel.card &&
+                skin.cardOpacity < 0.999)
+            ? rawBg.withValues(alpha: skin.cardOpacity.clamp(0.45, 1.0))
+            : rawBg;
+    final BorderSide side =
+        borderSide ??
+        (isOutlined ? BorderSide(color: p.divider, width: 1.0) : BorderSide.none);
 
     Widget surface = DecoratedBox(
       decoration: ShapeDecoration(
@@ -60,7 +73,7 @@ class PrismCard extends StatelessWidget {
       ),
     );
 
-    if (elevated) {
+    if (elevated && !isOutlined) {
       surface = PrismHollowShadow(
         radius: radius,
         layers: PrismShadows.card(p),
@@ -406,13 +419,14 @@ class PrismWavyProgress extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
+    final Widget? thumb = PrismThemeSkin.of(context).buildProgressThumb(context);
     final double clamped = value.clamp(0.0, 1.0);
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(end: clamped),
       duration: PrismDurations.medium,
       curve: PrismCurves.gentle,
       builder: (BuildContext context, double animatedValue, Widget? _) {
-        return SizedBox(
+        final Widget track = SizedBox(
           height: height,
           width: double.infinity,
           child: CustomPaint(
@@ -425,6 +439,23 @@ class PrismWavyProgress extends StatelessWidget {
               strokeWidth: strokeWidth,
             ),
           ),
+        );
+        if (thumb == null) return track;
+        return LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints box) {
+            final double pad = strokeWidth / 2;
+            final double x =
+                (pad + math.max(0.0, box.maxWidth - strokeWidth) * animatedValue - 8)
+                    .clamp(0.0, math.max(0.0, box.maxWidth - 16));
+            return Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.centerLeft,
+              children: <Widget>[
+                track,
+                Positioned(left: x, child: thumb),
+              ],
+            );
+          },
         );
       },
     );
@@ -681,13 +712,15 @@ class PrismStatusChip extends StatelessWidget {
             Icon(icon, size: 14, color: fg),
             const SizedBox(width: 4),
           ],
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: PrismTypography.caption1.copyWith(
-              color: fg,
-              fontWeight: FontWeight.w600,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: PrismTypography.caption1.copyWith(
+                color: fg,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],
@@ -879,15 +912,20 @@ class PrismPageHeader extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.actions = const <Widget>[],
+    this.skinPage,
   });
 
   final String title;
   final String? subtitle;
   final List<Widget> actions;
+  final PrismSkinPage? skinPage;
 
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
+    final Widget? deco = skinPage == null
+        ? null
+        : PrismThemeSkin.of(context).buildHeaderDecoration(context, skinPage!);
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         PrismSpacing.pageHorizontal,
@@ -924,6 +962,10 @@ class PrismPageHeader extends StatelessWidget {
               ],
             ),
           ),
+          if (deco != null) ...<Widget>[
+            deco,
+            const SizedBox(width: 8),
+          ],
           if (actions.isNotEmpty)
             Row(
               mainAxisSize: MainAxisSize.min,

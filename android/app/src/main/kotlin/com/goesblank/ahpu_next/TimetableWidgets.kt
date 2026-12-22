@@ -40,6 +40,7 @@ private class WidgetPalette(
     accentArgb: Long,
     paletteArgbs: List<Long>,
     syncPalette: Boolean,
+    pureBlackDark: Boolean = false,
 ) {
     private val op = opacity.coerceIn(0.40f, 1.0f)
     private val tileOp = (op * 0.94f).coerceIn(0.48f, 1.0f)
@@ -75,19 +76,19 @@ private class WidgetPalette(
 
     val surface: GlanceColorProvider = pair(
         day = Color(0xFFFFFFFF).copy(alpha = op),
-        night = Color(0xFF161B26).copy(alpha = op),
+        night = Color(if (pureBlackDark) 0xFF000000 else 0xFF161B26).copy(alpha = op),
     )
     val tile: GlanceColorProvider = pair(
         day = Color(0xFFF2F5FC).copy(alpha = tileOp),
-        night = Color(0xFF212838).copy(alpha = tileOp),
+        night = Color(if (pureBlackDark) 0xFF101216 else 0xFF212838).copy(alpha = tileOp),
     )
     val subTile: GlanceColorProvider = pair(
         day = Color(0xFFE9EEFB).copy(alpha = subOp),
-        night = Color(0xFF293246).copy(alpha = subOp),
+        night = Color(if (pureBlackDark) 0xFF1A1D23 else 0xFF293246).copy(alpha = subOp),
     )
     val badgeBg: GlanceColorProvider = pair(
         day = Color(0xFFFFFFFF).copy(alpha = (op + 0.06f).coerceAtMost(1.0f)),
-        night = Color(0xFF2B3548).copy(alpha = (op + 0.06f).coerceAtMost(1.0f)),
+        night = Color(if (pureBlackDark) 0xFF252932 else 0xFF2B3548).copy(alpha = (op + 0.06f).coerceAtMost(1.0f)),
     )
     private val alphaScale = op.coerceIn(0.45f, 1.0f)
     val divider: GlanceColorProvider = pair(
@@ -184,6 +185,7 @@ private fun resolveWidgetRuntimeState(payload: WidgetPayload): WidgetRuntimeStat
         accentArgb = payload.accentArgb,
         paletteArgbs = payload.paletteArgbs,
         syncPalette = payload.prefs.syncPalette,
+        pureBlackDark = payload.prefs.pureBlackDark,
     )
     val baseWeather = if (payload.prefs.showWeather) {
         payload.weather
