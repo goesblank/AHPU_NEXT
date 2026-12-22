@@ -700,7 +700,7 @@ void main() {
     test('compares GitHub release semver tags accurately', () {
       expect(AboutPage.compareSemver('v2.3.0', '1.0.0'), greaterThan(0));
       expect(AboutPage.compareSemver('v1.0.0', '1.0.0'), 0);
-      expect(AboutPage.compareSemver('v1.0.0-beta.1', '1.0.0'), 0);
+      expect(AboutPage.compareSemver('v1.0.0-beta.1', '1.0.0'), lessThan(0));
       expect(AboutPage.compareSemver('v0.9.9', '1.0.0'), lessThan(0));
       expect(AboutPage.compareSemver('1.0.1', '1.0.0'), greaterThan(0));
     });
