@@ -348,56 +348,59 @@ class _PortalBindPageState extends State<PortalBindPage> {
   }
 
   void _showImportPasskeySheet() {
-    final TextEditingController ctrl = TextEditingController();
     showPrismSheet<void>(
       context: context,
       title: '导入 AHPU Next 通行密钥',
       builder: (BuildContext ctx) {
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              TextField(
-                controller: ctrl,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  hintText: '粘贴以 ahpukey1: 开头的加密密钥',
-                  border: OutlineInputBorder(),
-                ),
+        return PrismDisposableScope<TextEditingController>(
+          create: TextEditingController.new,
+          onDispose: (TextEditingController c) => c.dispose(),
+          builder: (BuildContext ctx, TextEditingController ctrl) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  TextField(
+                    controller: ctrl,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      hintText: '粘贴以 ahpukey1: 开头的加密密钥',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: PrismSpacing.md),
+                  FilledButton(
+                    onPressed: () async {
+                      final String raw = ctrl.text;
+                      Navigator.of(ctx).pop();
+                      setState(() {
+                        _submitting = true;
+                        _error = null;
+                      });
+                      try {
+                        await widget.authEngine.importPasskey(raw);
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('通行密钥导入并验证成功')),
+                        );
+                      } on CampusException catch (e) {
+                        if (!mounted) return;
+                        setState(() => _error = e.message);
+                      } finally {
+                        if (mounted) setState(() => _submitting = false);
+                      }
+                    },
+                    child: const Text('导入并验证'),
+                  ),
+                ],
               ),
-              const SizedBox(height: PrismSpacing.md),
-              FilledButton(
-                onPressed: () async {
-                  final String raw = ctrl.text;
-                  Navigator.of(ctx).pop();
-                  setState(() {
-                    _submitting = true;
-                    _error = null;
-                  });
-                  try {
-                    await widget.authEngine.importPasskey(raw);
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('通行密钥导入并验证成功')),
-                    );
-                  } on CampusException catch (e) {
-                    if (!mounted) return;
-                    setState(() => _error = e.message);
-                  } finally {
-                    if (mounted) setState(() => _submitting = false);
-                  }
-                },
-                child: const Text('导入并验证'),
-              ),
-            ],
-          ),
+            );
+          },
         );
       },
-    ).whenComplete(() {
-      WidgetsBinding.instance.addPostFrameCallback((_) => ctrl.dispose());
-    });
+    );
   }
 
   @override

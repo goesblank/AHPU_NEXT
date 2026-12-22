@@ -31,108 +31,125 @@ class _ExamsPageState extends State<ExamsPage> {
   }
 
   void _showAddExamSheet() {
-    final TextEditingController nameCtrl = TextEditingController();
-    final TextEditingController timeCtrl = TextEditingController(
-      text: '09:00-11:00',
-    );
-    final TextEditingController roomCtrl = TextEditingController();
-    final TextEditingController seatCtrl = TextEditingController();
     DateTime pickedDate = DateTime.now().add(const Duration(days: 7));
 
     showPrismSheet<void>(
       context: context,
       title: '手动添加考试日程',
       builder: (BuildContext ctx) {
-        return StatefulBuilder(
-          builder: (BuildContext ctx, StateSetter setSheetState) {
-            return SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  TextField(
-                    controller: nameCtrl,
-                    decoration: const InputDecoration(labelText: '考试科目'),
-                  ),
-                  const SizedBox(height: 10),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('考试日期'),
-                    trailing: Text(
-                      '${pickedDate.year}-${pickedDate.month.toString().padLeft(2, '0')}-${pickedDate.day.toString().padLeft(2, '0')}',
-                    ),
-                    onTap: () async {
-                      final DateTime? d = await showDatePicker(
-                        context: ctx,
-                        initialDate: pickedDate,
-                        firstDate: DateTime(2025),
-                        lastDate: DateTime(2030),
-                      );
-                      if (d != null && ctx.mounted) {
-                        setSheetState(() => pickedDate = d);
-                      }
-                    },
-                  ),
-                  TextField(
-                    controller: timeCtrl,
-                    decoration: const InputDecoration(
-                      labelText: '时间段（如 15:00-17:00）',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
+        return PrismDisposableScope<
+          ({
+            TextEditingController name,
+            TextEditingController time,
+            TextEditingController room,
+            TextEditingController seat,
+          })
+        >(
+          create: () => (
+            name: TextEditingController(),
+            time: TextEditingController(text: '09:00-11:00'),
+            room: TextEditingController(),
+            seat: TextEditingController(),
+          ),
+          onDispose: (ctrls) {
+            ctrls.name.dispose();
+            ctrls.time.dispose();
+            ctrls.room.dispose();
+            ctrls.seat.dispose();
+          },
+          builder: (BuildContext ctx, ctrls) {
+            return StatefulBuilder(
+              builder: (BuildContext ctx, StateSetter setSheetState) {
+                return SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      Expanded(
-                        child: TextField(
-                          controller: roomCtrl,
-                          decoration: const InputDecoration(labelText: '考场'),
+                      TextField(
+                        controller: ctrls.name,
+                        decoration: const InputDecoration(labelText: '考试科目'),
+                      ),
+                      const SizedBox(height: 10),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('考试日期'),
+                        trailing: Text(
+                          '${pickedDate.year}-${pickedDate.month.toString().padLeft(2, '0')}-${pickedDate.day.toString().padLeft(2, '0')}',
+                        ),
+                        onTap: () async {
+                          final DateTime? d = await showDatePicker(
+                            context: ctx,
+                            initialDate: pickedDate,
+                            firstDate: DateTime(2025),
+                            lastDate: DateTime(2030),
+                          );
+                          if (d != null && ctx.mounted) {
+                            setSheetState(() => pickedDate = d);
+                          }
+                        },
+                      ),
+                      TextField(
+                        controller: ctrls.time,
+                        decoration: const InputDecoration(
+                          labelText: '时间段（如 15:00-17:00）',
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: seatCtrl,
-                          decoration: const InputDecoration(labelText: '座号'),
-                        ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: TextField(
+                              controller: ctrls.room,
+                              decoration: const InputDecoration(
+                                labelText: '考场',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: ctrls.seat,
+                              decoration: const InputDecoration(
+                                labelText: '座号',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: PrismSpacing.md),
+                      FilledButton(
+                        onPressed: () {
+                          final String name = ctrls.name.text.trim();
+                          if (name.isEmpty) return;
+                          final String timeRange = ctrls.time.text.trim();
+                          final String room = ctrls.room.text.trim();
+                          final String seat = ctrls.seat.text.trim();
+                          Navigator.of(ctx).pop();
+                          unawaited(
+                            widget.controller.addManualExam(
+                              ExamItem(
+                                id: 'exam_${DateTime.now().millisecondsSinceEpoch}',
+                                courseName: name,
+                                date: pickedDate,
+                                timeRange: timeRange,
+                                room: room,
+                                seat: seat,
+                                batchName: '手动添加',
+                              ),
+                            ),
+                          );
+                        },
+                        child: const Text('保存到考试安排'),
                       ),
                     ],
                   ),
-                  const SizedBox(height: PrismSpacing.md),
-                  FilledButton(
-                    onPressed: () {
-                      final String name = nameCtrl.text.trim();
-                      if (name.isEmpty) return;
-                      Navigator.of(ctx).pop();
-                      unawaited(
-                        widget.controller.addManualExam(
-                          ExamItem(
-                            id: 'exam_${DateTime.now().millisecondsSinceEpoch}',
-                            courseName: name,
-                            date: pickedDate,
-                            timeRange: timeCtrl.text.trim(),
-                            room: roomCtrl.text.trim(),
-                            seat: seatCtrl.text.trim(),
-                            batchName: '手动添加',
-                          ),
-                        ),
-                      );
-                    },
-                    child: const Text('保存到考试安排'),
-                  ),
-                ],
-              ),
+                );
+              },
             );
           },
         );
       },
-    ).whenComplete(() {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        nameCtrl.dispose();
-        timeCtrl.dispose();
-        roomCtrl.dispose();
-        seatCtrl.dispose();
-      });
-    });
+    );
   }
 
   void _openExamDetail(ExamItem exam) {

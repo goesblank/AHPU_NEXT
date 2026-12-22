@@ -28,73 +28,76 @@ class TimetableSettingsPage extends StatelessWidget {
     required int current,
     required ValueChanged<int> onSaved,
   }) async {
-    final TextEditingController customCtrl = TextEditingController(
-      text: '$current',
-    );
     await showPrismSheet<void>(
       context: context,
       title: title,
       builder: (BuildContext ctx) {
-        final PrismPalette p = PrismPalette.of(ctx);
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: <int>[1, 2, 3, 4, 6].map((int n) {
-                  final bool sel = n == current;
-                  return PrismStatusChip(
-                    label: '$n 条',
-                    backgroundColor: sel ? p.accent : p.surfaceBlock,
-                    foregroundColor: sel ? p.onAccent : p.textPrimary,
-                    onTap: () {
-                      Navigator.of(ctx).pop();
-                      onSaved(n);
-                    },
-                  );
-                }).toList(growable: false),
-              ),
-              const SizedBox(height: 14),
-              Row(
+        return PrismDisposableScope<TextEditingController>(
+          create: () => TextEditingController(text: '$current'),
+          onDispose: (TextEditingController c) => c.dispose(),
+          builder: (BuildContext ctx, TextEditingController customCtrl) {
+            final PrismPalette p = PrismPalette.of(ctx);
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  Expanded(
-                    child: TextField(
-                      controller: customCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: InputDecoration(
-                        labelText: '自定义数量（1–99）',
-                        filled: true,
-                        fillColor: p.surfaceBlock,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(PrismRadius.md),
-                          borderSide: BorderSide.none,
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: <int>[1, 2, 3, 4, 6].map((int n) {
+                      final bool sel = n == current;
+                      return PrismStatusChip(
+                        label: '$n 条',
+                        backgroundColor: sel ? p.accent : p.surfaceBlock,
+                        foregroundColor: sel ? p.onAccent : p.textPrimary,
+                        onTap: () {
+                          Navigator.of(ctx).pop();
+                          onSaved(n);
+                        },
+                      );
+                    }).toList(growable: false),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: TextField(
+                          controller: customCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: InputDecoration(
+                            labelText: '自定义数量（1–99）',
+                            filled: true,
+                            fillColor: p.surfaceBlock,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(
+                                PrismRadius.md,
+                              ),
+                              borderSide: BorderSide.none,
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  FilledButton(
-                    onPressed: () {
-                      final int? v = int.tryParse(customCtrl.text.trim());
-                      if (v == null || v < 1 || v > 99) return;
-                      Navigator.of(ctx).pop();
-                      onSaved(v);
-                    },
-                    child: const Text('确定'),
+                      const SizedBox(width: 10),
+                      FilledButton(
+                        onPressed: () {
+                          final int? v = int.tryParse(customCtrl.text.trim());
+                          if (v == null || v < 1 || v > 99) return;
+                          Navigator.of(ctx).pop();
+                          onSaved(v);
+                        },
+                        child: const Text('确定'),
+                      ),
+                    ],
                   ),
                 ],
               ),
-            ],
-          ),
+            );
+          },
         );
       },
-    ).whenComplete(() {
-      WidgetsBinding.instance.addPostFrameCallback((_) => customCtrl.dispose());
-    });
+    );
   }
 
   Future<void> _pickLeadMinutes(BuildContext context, TimetableSettings s) {
@@ -724,7 +727,6 @@ class TimetableManagementPage extends StatelessWidget {
   Future<void> _showDaySwapSheet(BuildContext context) async {
     DateTime fromDate = DateTime.now();
     DateTime toDate = DateTime.now().add(const Duration(days: 1));
-    final TextEditingController noteCtrl = TextEditingController();
 
     String fmt(DateTime d) =>
         '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -732,78 +734,82 @@ class TimetableManagementPage extends StatelessWidget {
     await showPrismSheet<void>(
       context: context,
       title: '新增整天调课',
-      builder: (BuildContext ctx) => StatefulBuilder(
-        builder: (BuildContext ctx, StateSetter setSheetState) {
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                PrismListGroup(
-                  children: <Widget>[
-                    PrismListTile(
-                      title: '将这一天的课（原日期）',
-                      trailing: Text(fmt(fromDate)),
-                      onTap: () async {
-                        final DateTime? picked = await showDatePicker(
-                          context: ctx,
-                          initialDate: fromDate,
-                          firstDate: DateTime(2024),
-                          lastDate: DateTime(2032),
-                        );
-                        if (picked != null && ctx.mounted) {
-                          setSheetState(() => fromDate = picked);
-                        }
-                      },
-                    ),
-                    PrismListTile(
-                      title: '调整到这一天（补课日）',
-                      trailing: Text(fmt(toDate)),
-                      onTap: () async {
-                        final DateTime? picked = await showDatePicker(
-                          context: ctx,
-                          initialDate: toDate,
-                          firstDate: DateTime(2024),
-                          lastDate: DateTime(2032),
-                        );
-                        if (picked != null && ctx.mounted) {
-                          setSheetState(() => toDate = picked);
-                        }
-                      },
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: noteCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '备注（如：国庆调休补周四课）',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                FilledButton(
-                  onPressed: () {
-                    Navigator.of(ctx).pop();
-                    unawaited(
-                      controller.addDaySwap(
-                        fromDate: fromDate,
-                        toDate: toDate,
-                        note: noteCtrl.text,
+      builder: (BuildContext ctx) => PrismDisposableScope<TextEditingController>(
+        create: TextEditingController.new,
+        onDispose: (TextEditingController c) => c.dispose(),
+        builder: (BuildContext ctx, TextEditingController noteCtrl) =>
+            StatefulBuilder(
+              builder: (BuildContext ctx, StateSetter setSheetState) {
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      PrismListGroup(
+                        children: <Widget>[
+                          PrismListTile(
+                            title: '将这一天的课（原日期）',
+                            trailing: Text(fmt(fromDate)),
+                            onTap: () async {
+                              final DateTime? picked = await showDatePicker(
+                                context: ctx,
+                                initialDate: fromDate,
+                                firstDate: DateTime(2024),
+                                lastDate: DateTime(2032),
+                              );
+                              if (picked != null && ctx.mounted) {
+                                setSheetState(() => fromDate = picked);
+                              }
+                            },
+                          ),
+                          PrismListTile(
+                            title: '调整到这一天（补课日）',
+                            trailing: Text(fmt(toDate)),
+                            onTap: () async {
+                              final DateTime? picked = await showDatePicker(
+                                context: ctx,
+                                initialDate: toDate,
+                                firstDate: DateTime(2024),
+                                lastDate: DateTime(2032),
+                              );
+                              if (picked != null && ctx.mounted) {
+                                setSheetState(() => toDate = picked);
+                              }
+                            },
+                          ),
+                        ],
                       ),
-                    );
-                  },
-                  child: const Text('确认调课'),
-                ),
-              ],
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: noteCtrl,
+                        decoration: const InputDecoration(
+                          labelText: '备注（如：国庆调休补周四课）',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      FilledButton(
+                        onPressed: () {
+                          final String note = noteCtrl.text;
+                          Navigator.of(ctx).pop();
+                          unawaited(
+                            controller.addDaySwap(
+                              fromDate: fromDate,
+                              toDate: toDate,
+                              note: note,
+                            ),
+                          );
+                        },
+                        child: const Text('确认调课'),
+                      ),
+                    ],
+                  ),
+                );
+              },
             ),
-          );
-        },
       ),
-    ).whenComplete(() {
-      WidgetsBinding.instance.addPostFrameCallback((_) => noteCtrl.dispose());
-    });
+    );
   }
 
   Future<void> _exportIcs(BuildContext context) async {
@@ -846,53 +852,54 @@ class TimetableManagementPage extends StatelessWidget {
   }
 
   Future<void> _importJson(BuildContext context) async {
-    final TextEditingController ctrl = TextEditingController();
     await showPrismSheet<void>(
       context: context,
       title: '导入 JSON 课表',
-      builder: (BuildContext ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            TextField(
-              controller: ctrl,
-              maxLines: 5,
-              decoration: const InputDecoration(
-                hintText: '粘贴由 AHPU Next 导出的课表 JSON',
-                border: OutlineInputBorder(),
+      builder: (BuildContext ctx) => PrismDisposableScope<TextEditingController>(
+        create: TextEditingController.new,
+        onDispose: (TextEditingController c) => c.dispose(),
+        builder: (BuildContext ctx, TextEditingController ctrl) => Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              TextField(
+                controller: ctrl,
+                maxLines: 5,
+                decoration: const InputDecoration(
+                  hintText: '粘贴由 AHPU Next 导出的课表 JSON',
+                  border: OutlineInputBorder(),
+                ),
               ),
-            ),
-            const SizedBox(height: 12),
-            FilledButton(
-              onPressed: () async {
-                try {
-                  final int count = await controller.importJsonString(
-                    ctrl.text,
-                  );
-                  if (ctx.mounted) Navigator.of(ctx).pop();
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('已成功导入 $count 门课程')),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: () async {
+                  try {
+                    final int count = await controller.importJsonString(
+                      ctrl.text,
                     );
+                    if (ctx.mounted) Navigator.of(ctx).pop();
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('已成功导入 $count 门课程')),
+                      );
+                    }
+                  } catch (_) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('导入失败：JSON 格式无效')),
+                      );
+                    }
                   }
-                } catch (_) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('导入失败：JSON 格式无效')),
-                    );
-                  }
-                }
-              },
-              child: const Text('确认导入'),
-            ),
-          ],
+                },
+                child: const Text('确认导入'),
+              ),
+            ],
+          ),
         ),
       ),
-    ).whenComplete(() {
-      WidgetsBinding.instance.addPostFrameCallback((_) => ctrl.dispose());
-    });
+    );
   }
 
   Future<void> _confirmRestore(BuildContext context) async {

@@ -297,258 +297,273 @@ class _SecondClassPageState extends State<SecondClassPage>
 
   void _showWarningConfigSheet() {
     final SecondClassWarningConfig cur = widget.controller.warningConfig;
-    final TextEditingController totalCtrl = TextEditingController(
-      text: formatSecondClassHours(cur.totalTarget),
-    );
-    final TextEditingController termCtrl = TextEditingController(
-      text: formatSecondClassHours(cur.termTarget),
-    );
-    final Map<FiveEduCategory, TextEditingController> catCtrls =
-        <FiveEduCategory, TextEditingController>{
-          for (final FiveEduCategory c in FiveEduCategory.values)
-            c: TextEditingController(
-              text: formatSecondClassHours(cur.categoryTargets[c] ?? 0),
-            ),
-        };
 
     showPrismSheet<void>(
       context: context,
       title: '自定义预警标准',
       builder: (BuildContext ctx) {
-        final PrismPalette p = PrismPalette.of(ctx);
-        return StatefulBuilder(
-          builder: (BuildContext ctx, StateSetter setSheetState) {
-            final double totalVal =
-                double.tryParse(totalCtrl.text.trim()) ?? cur.totalTarget;
-            double catSum = 0;
-            for (final FiveEduCategory c in FiveEduCategory.values) {
-              catSum +=
-                  double.tryParse(catCtrls[c]!.text.trim()) ??
-                  (cur.categoryTargets[c] ?? 0);
+        return PrismDisposableScope<
+          ({
+            TextEditingController total,
+            TextEditingController term,
+            Map<FiveEduCategory, TextEditingController> cats,
+          })
+        >(
+          create: () => (
+            total: TextEditingController(
+              text: formatSecondClassHours(cur.totalTarget),
+            ),
+            term: TextEditingController(
+              text: formatSecondClassHours(cur.termTarget),
+            ),
+            cats: <FiveEduCategory, TextEditingController>{
+              for (final FiveEduCategory c in FiveEduCategory.values)
+                c: TextEditingController(
+                  text: formatSecondClassHours(cur.categoryTargets[c] ?? 0),
+                ),
+            },
+          ),
+          onDispose: (ctrls) {
+            ctrls.total.dispose();
+            ctrls.term.dispose();
+            for (final TextEditingController c in ctrls.cats.values) {
+              c.dispose();
             }
-            final bool aligned = (catSum - totalVal).abs() < 0.01;
+          },
+          builder: (BuildContext ctx, ctrls) {
+            final PrismPalette p = PrismPalette.of(ctx);
+            return StatefulBuilder(
+              builder: (BuildContext ctx, StateSetter setSheetState) {
+                final double totalVal =
+                    double.tryParse(ctrls.total.text.trim()) ?? cur.totalTarget;
+                double catSum = 0;
+                for (final FiveEduCategory c in FiveEduCategory.values) {
+                  catSum +=
+                      double.tryParse(ctrls.cats[c]!.text.trim()) ??
+                      (cur.categoryTargets[c] ?? 0);
+                }
+                final bool aligned = (catSum - totalVal).abs() < 0.01;
 
-            Widget labeledField({
-              required String label,
-              required TextEditingController controller,
-              Color? dotColor,
-            }) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Row(
+                Widget labeledField({
+                  required String label,
+                  required TextEditingController controller,
+                  Color? dotColor,
+                }) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      if (dotColor != null) ...<Widget>[
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: dotColor,
-                            shape: BoxShape.circle,
+                      Row(
+                        children: <Widget>[
+                          if (dotColor != null) ...<Widget>[
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                color: dotColor,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          Flexible(
+                            child: Text(
+                              label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: PrismTypography.caption1.copyWith(
+                                color: p.textSecondary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                           ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      TextField(
+                        controller: controller,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
                         ),
-                        const SizedBox(width: 6),
-                      ],
-                      Flexible(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: PrismTypography.caption1.copyWith(
-                            color: p.textSecondary,
-                            fontWeight: FontWeight.w600,
+                        onChanged: (_) => setSheetState(() {}),
+                        style: PrismTypography.metric(
+                          15,
+                          fontWeight: FontWeight.w700,
+                          color: p.textPrimary,
+                        ),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 11,
+                          ),
+                          suffixText: '学时',
+                          suffixStyle: PrismTypography.caption1.copyWith(
+                            color: p.textTertiary,
                           ),
                         ),
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 6),
-                  TextField(
-                    controller: controller,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    onChanged: (_) => setSheetState(() {}),
-                    style: PrismTypography.metric(
-                      15,
-                      fontWeight: FontWeight.w700,
-                      color: p.textPrimary,
-                    ),
-                    decoration: InputDecoration(
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 11,
-                      ),
-                      suffixText: '学时',
-                      suffixStyle: PrismTypography.caption1.copyWith(
-                        color: p.textTertiary,
-                      ),
-                    ),
-                  ),
-                ],
-              );
-            }
+                  );
+                }
 
-            return SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                0,
-                20,
-                24 + MediaQuery.viewInsetsOf(ctx).bottom,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  PrismBlock(
-                    color: aligned ? p.accentContainer : p.warningContainer,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 9,
-                    ),
-                    radius: PrismRadius.sm,
-                    child: Row(
-                      children: <Widget>[
-                        Icon(
-                          aligned
-                              ? Icons.check_circle_outline_rounded
-                              : Icons.info_outline_rounded,
-                          size: 16,
-                          color: aligned
-                              ? p.onAccentContainer
-                              : p.onWarningContainer,
+                return SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      PrismBlock(
+                        color: aligned ? p.accentContainer : p.warningContainer,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 9,
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            aligned
-                                ? '五育分项合计 ${formatSecondClassHours(catSum)} 学时，与毕业总目标一致'
-                                : '五育分项合计 ${formatSecondClassHours(catSum)} 学时（毕业总目标 ${formatSecondClassHours(totalVal)} 学时）',
-                            style: PrismTypography.caption1.copyWith(
+                        radius: PrismRadius.sm,
+                        child: Row(
+                          children: <Widget>[
+                            Icon(
+                              aligned
+                                  ? Icons.check_circle_outline_rounded
+                                  : Icons.info_outline_rounded,
+                              size: 16,
                               color: aligned
                                   ? p.onAccentContainer
                                   : p.onWarningContainer,
-                              fontWeight: FontWeight.w600,
                             ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    '毕业与学年目标',
-                    style: PrismTypography.subheadline.copyWith(
-                      color: p.textPrimary,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: labeledField(
-                          label: '毕业总学时标准',
-                          controller: totalCtrl,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: labeledField(
-                          label: '每学年学时标准',
-                          controller: termCtrl,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    '五育分项最低标准',
-                    style: PrismTypography.subheadline.copyWith(
-                      color: p.textPrimary,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  LayoutBuilder(
-                    builder: (BuildContext context, BoxConstraints cons) {
-                      final double itemWidth = (cons.maxWidth - 12) / 2;
-                      return Wrap(
-                        spacing: 12,
-                        runSpacing: 12,
-                        children: FiveEduCategory.values.map((
-                          FiveEduCategory c,
-                        ) {
-                          return SizedBox(
-                            width: itemWidth,
-                            child: labeledField(
-                              label: c.label,
-                              controller: catCtrls[c]!,
-                              dotColor: c.color,
-                            ),
-                          );
-                        }).toList(growable: false),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 20),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: () {
-                            Navigator.of(ctx).pop();
-                            unawaited(
-                              widget.controller.updateWarningConfig(
-                                const SecondClassWarningConfig(),
-                              ),
-                            );
-                          },
-                          child: const Text(
-                            '恢复学校默认',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: FilledButton(
-                          onPressed: () {
-                              double parseNonNeg(String raw, double fallback) {
-                                final double? v = double.tryParse(raw.trim());
-                                if (v == null || !v.isFinite || v < 0) {
-                                  return fallback;
-                                }
-                                return v;
-                              }
-                              final double total = parseNonNeg(
-                                totalCtrl.text,
-                                cur.totalTarget,
-                              );
-                              final double term = parseNonNeg(
-                                termCtrl.text,
-                                cur.termTarget,
-                              );
-                              final Map<FiveEduCategory, double> cats =
-                                  <FiveEduCategory, double>{
-                                    for (final FiveEduCategory c
-                                        in FiveEduCategory.values)
-                                      c: parseNonNeg(
-                                        catCtrls[c]!.text,
-                                        cur.categoryTargets[c] ?? 0,
-                                      ),
-                                  };
-                              Navigator.of(ctx).pop();
-                              unawaited(
-                                widget.controller.updateWarningConfig(
-                                  SecondClassWarningConfig(
-                                    totalTarget: total,
-                                    termTarget: term,
-                                    categoryTargets: cats,
-                                  ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                aligned
+                                    ? '五育分项合计 ${formatSecondClassHours(catSum)} 学时，与毕业总目标一致'
+                                    : '五育分项合计 ${formatSecondClassHours(catSum)} 学时（毕业总目标 ${formatSecondClassHours(totalVal)} 学时）',
+                                style: PrismTypography.caption1.copyWith(
+                                  color: aligned
+                                      ? p.onAccentContainer
+                                      : p.onWarningContainer,
+                                  fontWeight: FontWeight.w600,
                                 ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        '毕业与学年目标',
+                        style: PrismTypography.subheadline.copyWith(
+                          color: p.textPrimary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: labeledField(
+                              label: '毕业总学时标准',
+                              controller: ctrls.total,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: labeledField(
+                              label: '每学年学时标准',
+                              controller: ctrls.term,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        '五育分项最低标准',
+                        style: PrismTypography.subheadline.copyWith(
+                          color: p.textPrimary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      LayoutBuilder(
+                        builder: (BuildContext context, BoxConstraints cons) {
+                          final double itemWidth = (cons.maxWidth - 12) / 2;
+                          return Wrap(
+                            spacing: 12,
+                            runSpacing: 12,
+                            children: FiveEduCategory.values.map((
+                              FiveEduCategory c,
+                            ) {
+                              return SizedBox(
+                                width: itemWidth,
+                                child: labeledField(
+                                  label: c.label,
+                                  controller: ctrls.cats[c]!,
+                                  dotColor: c.color,
+                                ),
+                              );
+                            }).toList(growable: false),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 20),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () {
+                                Navigator.of(ctx).pop();
+                                unawaited(
+                                  widget.controller.updateWarningConfig(
+                                    const SecondClassWarningConfig(),
+                                  ),
+                                );
+                              },
+                              child: const Text(
+                                '恢复学校默认',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: FilledButton(
+                              onPressed: () {
+                                double parseNonNeg(
+                                  String raw,
+                                  double fallback,
+                                ) {
+                                  final double? v = double.tryParse(raw.trim());
+                                  if (v == null || !v.isFinite || v < 0) {
+                                    return fallback;
+                                  }
+                                  return v;
+                                }
+
+                                final double total = parseNonNeg(
+                                  ctrls.total.text,
+                                  cur.totalTarget,
+                                );
+                                final double term = parseNonNeg(
+                                  ctrls.term.text,
+                                  cur.termTarget,
+                                );
+                                final Map<FiveEduCategory, double> cats =
+                                    <FiveEduCategory, double>{
+                                      for (final FiveEduCategory c
+                                          in FiveEduCategory.values)
+                                        c: parseNonNeg(
+                                          ctrls.cats[c]!.text,
+                                          cur.categoryTargets[c] ?? 0,
+                                        ),
+                                    };
+                                Navigator.of(ctx).pop();
+                                unawaited(
+                                  widget.controller.updateWarningConfig(
+                                    SecondClassWarningConfig(
+                                      totalTarget: total,
+                                      termTarget: term,
+                                      categoryTargets: cats,
+                                    ),
+                                  ),
                                 );
                               },
                               child: const Text(
@@ -560,21 +575,15 @@ class _SecondClassPageState extends State<SecondClassPage>
                           ),
                         ],
                       ),
-                ],
-              ),
+                    ],
+                  ),
+                );
+              },
             );
           },
         );
       },
-    ).whenComplete(() {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        totalCtrl.dispose();
-        termCtrl.dispose();
-        for (final TextEditingController c in catCtrls.values) {
-          c.dispose();
-        }
-      });
-    });
+    );
   }
 
   void _openNoticeDetail(SecondClassNotice notice) {
@@ -1557,37 +1566,33 @@ class _SecondClassApprovalPageState extends State<_SecondClassApprovalPage> {
 
   Future<void> _handleReview(SecondClassApproval item, int status) async {
     if (_submitting) return;
-    final TextEditingController ctrl = TextEditingController(
-      text: status == 1 ? '同意' : '',
-    );
-    final bool? ok;
-    final String advice;
-    try {
-      ok = await showDialog<bool>(
-        context: context,
-        builder: (BuildContext ctx) => AlertDialog(
-          title: Text(status == 1 ? '同意审批' : '退回审批'),
-          content: TextField(
-            controller: ctrl,
-            decoration: const InputDecoration(labelText: '审批意见'),
+    final String? advice = await showDialog<String>(
+      context: context,
+      builder: (BuildContext ctx) =>
+          PrismDisposableScope<TextEditingController>(
+            create: () => TextEditingController(text: status == 1 ? '同意' : ''),
+            onDispose: (TextEditingController c) => c.dispose(),
+            builder: (BuildContext ctx, TextEditingController ctrl) =>
+                AlertDialog(
+                  title: Text(status == 1 ? '同意审批' : '退回审批'),
+                  content: TextField(
+                    controller: ctrl,
+                    decoration: const InputDecoration(labelText: '审批意见'),
+                  ),
+                  actions: <Widget>[
+                    TextButton(
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      child: const Text('取消'),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.of(ctx).pop(ctrl.text),
+                      child: const Text('确认提交'),
+                    ),
+                  ],
+                ),
           ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('确认提交'),
-            ),
-          ],
-        ),
-      );
-      advice = ctrl.text;
-    } finally {
-      WidgetsBinding.instance.addPostFrameCallback((_) => ctrl.dispose());
-    }
-    if (ok != true || !mounted) return;
+    );
+    if (advice == null || !mounted) return;
     setState(() => _submitting = true);
     try {
       final String msg = await widget.controller.submitApproval(

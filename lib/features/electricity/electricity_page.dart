@@ -43,93 +43,101 @@ class _ElectricityPageState extends State<ElectricityPage> {
   }
 
   void _openRoomPicker() {
-    ElecOption selectedBuilding =
-        widget.controller.room?.building ?? AhpuDormCatalog.buildings.first;
-    final TextEditingController roomCtrl = TextEditingController(
-      text: widget.controller.room?.roomNo ?? '',
+    final ElecOption? saved = widget.controller.room?.building;
+    ElecOption selectedBuilding = AhpuDormCatalog.buildings.firstWhere(
+      (ElecOption b) => b == saved,
+      orElse: () => AhpuDormCatalog.buildings.firstWhere(
+        (ElecOption b) => saved != null && b.value == saved.value,
+        orElse: () => AhpuDormCatalog.buildings.first,
+      ),
     );
+    final String initialRoomNo = widget.controller.room?.roomNo ?? '';
 
     showPrismSheet<void>(
       context: context,
       title: '绑定宿舍房间',
       builder: (BuildContext ctx) {
-        return StatefulBuilder(
-          builder: (BuildContext ctx, StateSetter setSheetState) {
-            final PrismPalette p = PrismPalette.of(ctx);
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Text(
-                    '选择宿舍楼栋',
-                    style: PrismTypography.caption1.copyWith(
-                      color: p.textSecondary,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  DropdownButtonFormField<ElecOption>(
-                    initialValue: selectedBuilding,
-                    isExpanded: true,
-                    decoration: const InputDecoration(hintText: '选择楼栋'),
-                    items: AhpuDormCatalog.buildings
-                        .map(
-                          (ElecOption b) => DropdownMenuItem<ElecOption>(
-                            value: b,
-                            child: Text(
-                              b.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        )
-                        .toList(growable: false),
-                    onChanged: (ElecOption? v) {
-                      if (v != null) {
-                        setSheetState(() => selectedBuilding = v);
-                      }
-                    },
-                  ),
-                  const SizedBox(height: PrismSpacing.sm),
-                  Text(
-                    '房间号',
-                    style: PrismTypography.caption1.copyWith(
-                      color: p.textSecondary,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  TextField(
-                    controller: roomCtrl,
-                    decoration: const InputDecoration(hintText: '如 605'),
-                  ),
-                  const SizedBox(height: PrismSpacing.md),
-                  FilledButton(
-                    onPressed: () {
-                      final String no = roomCtrl.text.trim();
-                      if (no.isEmpty) return;
-                      Navigator.of(ctx).pop();
-                      widget.controller.setRoom(
-                        ElecRoom(
-                          campus: AhpuDormCatalog.defaultCampus,
-                          building: selectedBuilding,
-                          roomNo: no,
+        return PrismDisposableScope<TextEditingController>(
+          create: () => TextEditingController(text: initialRoomNo),
+          onDispose: (TextEditingController c) => c.dispose(),
+          builder: (BuildContext ctx, TextEditingController roomCtrl) {
+            return StatefulBuilder(
+              builder: (BuildContext ctx, StateSetter setSheetState) {
+                final PrismPalette p = PrismPalette.of(ctx);
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Text(
+                        '选择宿舍楼栋',
+                        style: PrismTypography.caption1.copyWith(
+                          color: p.textSecondary,
+                          fontWeight: FontWeight.w600,
                         ),
-                      );
-                    },
-                    child: const Text('保存并查询电费'),
+                      ),
+                      const SizedBox(height: 6),
+                      DropdownButtonFormField<ElecOption>(
+                        initialValue: selectedBuilding,
+                        isExpanded: true,
+                        decoration: const InputDecoration(hintText: '选择楼栋'),
+                        items: AhpuDormCatalog.buildings
+                            .map(
+                              (ElecOption b) => DropdownMenuItem<ElecOption>(
+                                value: b,
+                                child: Text(
+                                  b.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            )
+                            .toList(growable: false),
+                        onChanged: (ElecOption? v) {
+                          if (v != null) {
+                            setSheetState(() => selectedBuilding = v);
+                          }
+                        },
+                      ),
+                      const SizedBox(height: PrismSpacing.sm),
+                      Text(
+                        '房间号',
+                        style: PrismTypography.caption1.copyWith(
+                          color: p.textSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      TextField(
+                        controller: roomCtrl,
+                        decoration: const InputDecoration(hintText: '如 605'),
+                      ),
+                      const SizedBox(height: PrismSpacing.md),
+                      FilledButton(
+                        onPressed: () {
+                          final String no = roomCtrl.text.trim();
+                          if (no.isEmpty) return;
+                          Navigator.of(ctx).pop();
+                          widget.controller.setRoom(
+                            ElecRoom(
+                              campus: AhpuDormCatalog.defaultCampus,
+                              building: selectedBuilding,
+                              roomNo: no,
+                            ),
+                          );
+                        },
+                        child: const Text('保存并查询电费'),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                );
+              },
             );
           },
         );
       },
-    ).whenComplete(() {
-      WidgetsBinding.instance.addPostFrameCallback((_) => roomCtrl.dispose());
-    });
+    );
   }
 
   Future<void> _openAuthWebView() async {

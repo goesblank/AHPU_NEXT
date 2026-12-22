@@ -440,5 +440,221 @@ void main() {
       expect(find.text('桌面应用图标（原地切换）'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'PrismDisposableScope in showPrismSheet keeps TextEditingController alive during exit animation',
+      (WidgetTester tester) async {
+        bool disposed = false;
+        TextEditingController? captured;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: PrismTheme.build(brightness: Brightness.light),
+            home: Builder(
+              builder: (BuildContext context) => Scaffold(
+                body: Center(
+                  child: FilledButton(
+                    onPressed: () {
+                      showPrismSheet<void>(
+                        context: context,
+                        title: '测试弹层',
+                        builder: (BuildContext ctx) =>
+                            PrismDisposableScope<TextEditingController>(
+                              create: () {
+                                captured = TextEditingController(text: '605');
+                                return captured!;
+                              },
+                              onDispose: (TextEditingController c) {
+                                disposed = true;
+                                c.dispose();
+                              },
+                              builder: (
+                                BuildContext ctx,
+                                TextEditingController ctrl,
+                              ) => Padding(
+                                padding: const EdgeInsets.all(20),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    TextField(controller: ctrl),
+                                    FilledButton(
+                                      onPressed: () => Navigator.of(ctx).pop(),
+                                      child: const Text('关闭弹层'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                      );
+                    },
+                    child: const Text('打开弹层'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('打开弹层'));
+        await tester.pumpAndSettle();
+        expect(find.text('测试弹层'), findsOneWidget);
+        expect(captured, isNotNull);
+        expect(disposed, isFalse);
+
+        await tester.enterText(find.byType(TextField), '708');
+        await tester.tap(find.text('关闭弹层'));
+        // 退出动画进行中：控制器不得提前 dispose，且无异常抛出
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(tester.takeException(), isNull);
+        expect(disposed, isFalse);
+
+        // 退出动画结束后：自动安全释放
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(disposed, isTrue);
+      },
+    );
+
+    testWidgets(
+      'PrismThemeCrossFade + AppearancePage custom seed switch causes zero tree assertions',
+      (WidgetTester tester) async {
+        final PrismThemeController ctrl = PrismThemeController();
+        addTearDown(ctrl.dispose);
+
+        await tester.pumpWidget(
+          ListenableBuilder(
+            listenable: ctrl,
+            builder: (BuildContext context, _) {
+              final PrismThemeConfig cfg = ctrl.config;
+              final Color? customSeed = cfg.customSeedArgb != null
+                  ? Color(cfg.customSeedArgb!)
+                  : null;
+              final PrismThemeSkin skin = PrismSkinRegistry.resolveSkin(cfg);
+              return MaterialApp(
+                themeMode: cfg.themeMode,
+                theme: PrismTheme.build(
+                  brightness: Brightness.light,
+                  seedPreset: cfg.seedPreset,
+                  colorStyle: cfg.colorStyle,
+                  pureBlackDark: cfg.pureBlackDark,
+                  surfaceStyle: cfg.surfaceStyle,
+                  customSeedColor: customSeed,
+                  skin: skin,
+                ),
+                darkTheme: PrismTheme.build(
+                  brightness: Brightness.dark,
+                  seedPreset: cfg.seedPreset,
+                  colorStyle: cfg.colorStyle,
+                  pureBlackDark: cfg.pureBlackDark,
+                  surfaceStyle: cfg.surfaceStyle,
+                  customSeedColor: customSeed,
+                  skin: skin,
+                ),
+                builder: (BuildContext context, Widget? child) {
+                  final Brightness resolved = Theme.of(context).brightness;
+                  return PrismThemeCrossFade(
+                    themeKey: '${cfg.visualKey}:${resolved.name}',
+                    child: child ?? const SizedBox.shrink(),
+                  );
+                },
+                home: AppearancePage(themeController: ctrl),
+              );
+            },
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 连续切换主题包与明暗模式
+        await tester.tap(find.text('纯黑 OLED'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.text('徽州素笺'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        // 打开自定义种子色弹层，修改色值并在关闭瞬间触发换肤
+        await tester.scrollUntilVisible(
+          find.byIcon(Icons.colorize_rounded),
+          120,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(find.byIcon(Icons.colorize_rounded));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), '7C3AED');
+        await tester.tap(find.text('应用自定义主题色'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(tester.takeException(), isNull);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(ctrl.config.customSeedArgb, const Color(0xFF7C3AED).toARGB32());
+      },
+    );
+
+    testWidgets(
+      'PrismSkinBackgroundLayer keeps child State mounted across bg toggles',
+      (WidgetTester tester) async {
+        int initCount = 0;
+        final ValueNotifier<bool> hasBg = ValueNotifier<bool>(false);
+        addTearDown(hasBg.dispose);
+
+        await tester.pumpWidget(
+          ValueListenableBuilder<bool>(
+            valueListenable: hasBg,
+            builder: (BuildContext context, bool showBg, _) {
+              final PrismThemeSkin skin = PrismThemeSkin(
+                pageBackgroundBuilder: showBg
+                    ? (BuildContext ctx, PrismSkinPage page) =>
+                        const ColoredBox(color: Color(0x11000000))
+                    : null,
+              );
+              return MaterialApp(
+                theme: PrismTheme.build(
+                  brightness: Brightness.light,
+                  skin: skin,
+                ),
+                home: PrismSkinBackgroundLayer(
+                  page: PrismSkinPage.home,
+                  child: _InitCounterProbe(onInit: () => initCount++),
+                ),
+              );
+            },
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(initCount, 1);
+
+        hasBg.value = true;
+        await tester.pumpAndSettle();
+        expect(initCount, 1);
+
+        hasBg.value = false;
+        await tester.pumpAndSettle();
+        expect(initCount, 1);
+      },
+    );
   });
+}
+
+class _InitCounterProbe extends StatefulWidget {
+  const _InitCounterProbe({required this.onInit});
+
+  final VoidCallback onInit;
+
+  @override
+  State<_InitCounterProbe> createState() => _InitCounterProbeState();
+}
+
+class _InitCounterProbeState extends State<_InitCounterProbe> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onInit();
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }

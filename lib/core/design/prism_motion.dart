@@ -114,14 +114,16 @@ class _PrismThemeCrossFadeState extends State<PrismThemeCrossFade>
     }
   }
 
-  void _disposeSnapshot() {
+  void _disposeSnapshot({bool rebuild = true}) {
     final ui.Image? old = _snapshot;
     if (old == null) return;
     _snapshot = null;
-    old.dispose();
-    if (mounted) {
+    if (rebuild && mounted) {
       setState(() {});
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      old.dispose();
+    });
   }
 
   @override
@@ -137,7 +139,7 @@ class _PrismThemeCrossFadeState extends State<PrismThemeCrossFade>
 
   void _captureAndFade() {
     if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
-      _disposeSnapshot();
+      _disposeSnapshot(rebuild: false);
       return;
     }
     final RenderObject? renderObj =
@@ -153,12 +155,17 @@ class _PrismThemeCrossFadeState extends State<PrismThemeCrossFade>
       final ui.Image captured = renderObj.toImageSync(
         pixelRatio: math.max(1.0, dpr),
       );
-      _snapshot?.dispose();
+      final ui.Image? prev = _snapshot;
       _snapshot = captured;
+      if (prev != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          prev.dispose();
+        });
+      }
       _controller.forward(from: 0.0);
     } catch (_) {
       // 测试环境或光栅化未就绪时静默退回即时切换
-      _disposeSnapshot();
+      _disposeSnapshot(rebuild: false);
     }
   }
 
@@ -166,43 +173,44 @@ class _PrismThemeCrossFadeState extends State<PrismThemeCrossFade>
   void dispose() {
     _controller.removeStatusListener(_handleStatus);
     _controller.dispose();
-    _snapshot?.dispose();
+    final ui.Image? old = _snapshot;
     _snapshot = null;
+    old?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final Widget content = RepaintBoundary(
-      key: _boundaryKey,
-      child: widget.child,
-    );
     final ui.Image? snap = _snapshot;
-    if (snap == null) return content;
-
+    // 始终保持固定 Stack 拓扑，确保 RepaintBoundary(key: _boundaryKey) 恒定处于 slot 0，
+    // 彻底避免换肤首尾帧因 GlobalKey 重挂整棵 Navigator/GoRouter 子树导致 `_dependents.isEmpty` 红屏。
     return Stack(
       fit: StackFit.passthrough,
       children: <Widget>[
-        content,
-        Positioned.fill(
-          child: IgnorePointer(
-            child: AnimatedBuilder(
-              animation: _controller,
-              builder: (BuildContext context, Widget? _) {
-                final double opacity =
-                    1.0 - Curves.easeOutCubic.transform(_controller.value);
-                if (opacity <= 0.001) return const SizedBox.shrink();
-                return Opacity(
-                  opacity: opacity,
-                  child: RawImage(
-                    image: snap,
-                    fit: BoxFit.fill,
-                  ),
-                );
-              },
+        RepaintBoundary(
+          key: _boundaryKey,
+          child: widget.child,
+        ),
+        if (snap != null)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: AnimatedBuilder(
+                animation: _controller,
+                builder: (BuildContext context, Widget? _) {
+                  final double opacity =
+                      1.0 - Curves.easeOutCubic.transform(_controller.value);
+                  if (opacity <= 0.001) return const SizedBox.shrink();
+                  return Opacity(
+                    opacity: opacity,
+                    child: RawImage(
+                      image: snap,
+                      fit: BoxFit.fill,
+                    ),
+                  );
+                },
+              ),
             ),
           ),
-        ),
       ],
     );
   }

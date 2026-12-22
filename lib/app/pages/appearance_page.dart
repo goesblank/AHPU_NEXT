@@ -63,9 +63,7 @@ class _AppearancePageState extends State<AppearancePage> {
   }
 
   void _openCustomSeedSheet(PrismThemeConfig cfg) {
-    final TextEditingController ctrl = TextEditingController(
-      text: _toHex6(cfg.effectiveSeedColor).substring(1),
-    );
+    final String initialHex = _toHex6(cfg.effectiveSeedColor).substring(1);
     Color? preview = cfg.effectiveSeedColor;
     String? error;
     const List<Color> quickSwatches = <Color>[
@@ -83,125 +81,131 @@ class _AppearancePageState extends State<AppearancePage> {
       context: context,
       title: '自定义主题种子色',
       builder: (BuildContext ctx) {
-        return StatefulBuilder(
-          builder: (BuildContext ctx, StateSetter setSheetState) {
-            final PrismPalette p = PrismPalette.of(ctx);
-            return SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: quickSwatches.map((Color c) {
-                      final bool active =
-                          preview != null &&
-                          preview!.toARGB32() == c.toARGB32();
-                      return GestureDetector(
-                        onTap: () {
-                          final String hex = _toHex6(c).substring(1);
-                          ctrl.text = hex;
-                          setSheetState(() {
-                            preview = c;
-                            error = null;
-                          });
-                        },
-                        child: Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            color: c,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: active ? p.textPrimary : Colors.transparent,
-                              width: 2.2,
+        return PrismDisposableScope<TextEditingController>(
+          create: () => TextEditingController(text: initialHex),
+          onDispose: (TextEditingController c) => c.dispose(),
+          builder: (BuildContext ctx, TextEditingController ctrl) {
+            return StatefulBuilder(
+              builder: (BuildContext ctx, StateSetter setSheetState) {
+                final PrismPalette p = PrismPalette.of(ctx);
+                return SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: quickSwatches.map((Color c) {
+                          final bool active =
+                              preview != null &&
+                              preview!.toARGB32() == c.toARGB32();
+                          return GestureDetector(
+                            onTap: () {
+                              final String hex = _toHex6(c).substring(1);
+                              ctrl.text = hex;
+                              setSheetState(() {
+                                preview = c;
+                                error = null;
+                              });
+                            },
+                            child: Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: c,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: active
+                                      ? p.textPrimary
+                                      : Colors.transparent,
+                                  width: 2.2,
+                                ),
+                              ),
+                              child: active
+                                  ? Icon(
+                                      Icons.check_rounded,
+                                      size: 18,
+                                      color:
+                                          PrismPalette.contrastRatio(
+                                                Colors.white,
+                                                c,
+                                              ) >=
+                                              4.5
+                                          ? Colors.white
+                                          : const Color(0xFF0B0E14),
+                                    )
+                                  : null,
+                            ),
+                          );
+                        }).toList(growable: false),
+                      ),
+                      const SizedBox(height: PrismSpacing.md),
+                      Row(
+                        children: <Widget>[
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: preview ?? p.accent,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: p.divider),
                             ),
                           ),
-                          child: active
-                              ? Icon(
-                                  Icons.check_rounded,
-                                  size: 18,
-                                  color:
-                                      PrismPalette.contrastRatio(
-                                            Colors.white,
-                                            c,
-                                          ) >=
-                                          4.5
-                                      ? Colors.white
-                                      : const Color(0xFF0B0E14),
-                                )
-                              : null,
-                        ),
-                      );
-                    }).toList(growable: false),
-                  ),
-                  const SizedBox(height: PrismSpacing.md),
-                  Row(
-                    children: <Widget>[
-                      Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: preview ?? p.accent,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: p.divider),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextField(
+                              controller: ctrl,
+                              maxLength: 7,
+                              decoration: InputDecoration(
+                                prefixText: '#',
+                                labelText: '十六进制色值（如 5B7C99）',
+                                counterText: '',
+                                errorText: error,
+                              ),
+                              onChanged: (String value) {
+                                final Color? parsed = _parseHexColor(value);
+                                setSheetState(() {
+                                  preview = parsed;
+                                  error = value.trim().isEmpty || parsed != null
+                                      ? null
+                                      : '请输入 6 位有效十六进制色值';
+                                });
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '所有衍生文本、按钮与状态色将自动按 WCAG AA ≥ 4.5:1 进行对比度校准。',
+                        style: PrismTypography.caption2.copyWith(
+                          color: p.textSecondary,
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TextField(
-                          controller: ctrl,
-                          maxLength: 7,
-                          decoration: InputDecoration(
-                            prefixText: '#',
-                            labelText: '十六进制色值（如 5B7C99）',
-                            counterText: '',
-                            errorText: error,
-                          ),
-                          onChanged: (String value) {
-                            final Color? parsed = _parseHexColor(value);
-                            setSheetState(() {
-                              preview = parsed;
-                              error = value.trim().isEmpty || parsed != null
-                                  ? null
-                                  : '请输入 6 位有效十六进制色值';
-                            });
-                          },
-                        ),
+                      const SizedBox(height: PrismSpacing.md),
+                      FilledButton(
+                        onPressed: () {
+                          final Color? parsed = _parseHexColor(ctrl.text);
+                          if (parsed == null) {
+                            setSheetState(() => error = '请输入 6 位有效十六进制色值');
+                            return;
+                          }
+                          Navigator.of(ctx).pop();
+                          widget.themeController.setCustomSeedColor(parsed);
+                        },
+                        child: const Text('应用自定义主题色'),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '所有衍生文本、按钮与状态色将自动按 WCAG AA ≥ 4.5:1 进行对比度校准。',
-                    style: PrismTypography.caption2.copyWith(
-                      color: p.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: PrismSpacing.md),
-                  FilledButton(
-                    onPressed: () {
-                      final Color? parsed = _parseHexColor(ctrl.text);
-                      if (parsed == null) {
-                        setSheetState(() => error = '请输入 6 位有效十六进制色值');
-                        return;
-                      }
-                      Navigator.of(ctx).pop();
-                      widget.themeController.setCustomSeedColor(parsed);
-                    },
-                    child: const Text('应用自定义主题色'),
-                  ),
-                ],
-              ),
+                );
+              },
             );
           },
         );
       },
-    ).whenComplete(() {
-      WidgetsBinding.instance.addPostFrameCallback((_) => ctrl.dispose());
-    });
+    );
   }
 
   @override

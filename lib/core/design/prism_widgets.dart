@@ -982,6 +982,40 @@ class PrismPageHeader extends StatelessWidget {
   }
 }
 
+/// 在底部弹层或对话框子树生命周期内安全托管临时资源（如 `TextEditingController`）。
+///
+/// 仅在路由退出动画彻底完成且子 `TextField` 卸载后才触发 [onDispose]，
+/// 避免在 `showModalBottomSheet`/`showDialog` 返回瞬间提前 `dispose()` 导致红屏。
+class PrismDisposableScope<T> extends StatefulWidget {
+  const PrismDisposableScope({
+    super.key,
+    required this.create,
+    required this.onDispose,
+    required this.builder,
+  });
+
+  final T Function() create;
+  final void Function(T value) onDispose;
+  final Widget Function(BuildContext context, T value) builder;
+
+  @override
+  State<PrismDisposableScope<T>> createState() =>
+      _PrismDisposableScopeState<T>();
+}
+
+class _PrismDisposableScopeState<T> extends State<PrismDisposableScope<T>> {
+  late final T _value = widget.create();
+
+  @override
+  void dispose() {
+    widget.onDispose(_value);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _value);
+}
+
 /// 统一弹出 Prism 超椭圆底部弹层。
 Future<T?> showPrismSheet<T>({
   required BuildContext context,
@@ -996,6 +1030,7 @@ Future<T?> showPrismSheet<T>({
     backgroundColor: p.surfaceCard,
     shape: PrismShape.sheetTop(),
     builder: (BuildContext sheetContext) {
+      final PrismPalette sp = PrismPalette.of(sheetContext);
       return SafeArea(
         top: false,
         child: Padding(
@@ -1012,7 +1047,7 @@ Future<T?> showPrismSheet<T>({
                   height: 4,
                   margin: const EdgeInsets.only(top: 10, bottom: 12),
                   decoration: ShapeDecoration(
-                    color: p.divider,
+                    color: sp.divider,
                     shape: PrismShape.pill(),
                   ),
                 ),
@@ -1023,7 +1058,7 @@ Future<T?> showPrismSheet<T>({
                   child: Text(
                     title,
                     style: PrismTypography.title3.copyWith(
-                      color: p.textPrimary,
+                      color: sp.textPrimary,
                     ),
                   ),
                 ),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -323,23 +324,27 @@ void showTimetableCourseFormSheet(
   final CourseSlot? firstSlot =
       editingSlot ??
       (editing != null && editing.slots.isNotEmpty ? editing.slots.first : null);
-  final TextEditingController nameCtrl = TextEditingController(
-    text: editing?.name ?? '',
-  );
-  final TextEditingController teacherCtrl = TextEditingController(
-    text: firstSlot?.teacher ?? '',
-  );
-  final TextEditingController roomCtrl = TextEditingController(
-    text: firstSlot?.room ?? '',
-  );
-  int day = firstSlot?.dayOfWeek ?? DateTime.now().weekday;
-  int startNode = firstSlot?.startNode ?? 1;
-  int endNode = firstSlot?.endNode ?? 2;
+  final String initialName = editing?.name ?? '';
+  final String initialTeacher = firstSlot?.teacher ?? '';
+  final String initialRoom = firstSlot?.room ?? '';
+  int day = (firstSlot?.dayOfWeek ?? DateTime.now().weekday).clamp(1, 7);
+  int startNode = (firstSlot?.startNode ?? 1).clamp(1, 12);
+  int endNode = (firstSlot?.endNode ?? 2).clamp(startNode, 12);
   final List<int> initialWeeks = firstSlot != null && firstSlot.weeks.isNotEmpty
       ? List<int>.unmodifiable(firstSlot.weeks)
       : const <int>[];
-  int startWeek = initialWeeks.isNotEmpty ? initialWeeks.first : 1;
-  int endWeek = initialWeeks.isNotEmpty ? initialWeeks.last : 16;
+  final int maxWeekOption = math.max(
+    20,
+    initialWeeks.isNotEmpty ? initialWeeks.reduce(math.max) : 20,
+  );
+  int startWeek = (initialWeeks.isNotEmpty ? initialWeeks.first : 1).clamp(
+    1,
+    maxWeekOption,
+  );
+  int endWeek = (initialWeeks.isNotEmpty ? initialWeeks.last : 16).clamp(
+    startWeek,
+    maxWeekOption,
+  );
   int weekParity = 0; // 0 全部, 1 单周, 2 双周
   bool weekRangeDirty = false;
   if (initialWeeks.length >= 2) {
@@ -365,252 +370,270 @@ void showTimetableCourseFormSheet(
     context: context,
     title: editing == null ? '手动添加课程' : '编辑课程',
     builder: (BuildContext ctx) {
-      return StatefulBuilder(
-        builder: (BuildContext ctx, StateSetter setSheetState) {
-          return SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: '课程名称'),
-                ),
-                const SizedBox(height: 10),
-                Row(
+      return PrismDisposableScope<
+        ({
+          TextEditingController name,
+          TextEditingController teacher,
+          TextEditingController room,
+        })
+      >(
+        create: () => (
+          name: TextEditingController(text: initialName),
+          teacher: TextEditingController(text: initialTeacher),
+          room: TextEditingController(text: initialRoom),
+        ),
+        onDispose: (ctrls) {
+          ctrls.name.dispose();
+          ctrls.teacher.dispose();
+          ctrls.room.dispose();
+        },
+        builder: (BuildContext ctx, ctrls) {
+          return StatefulBuilder(
+            builder: (BuildContext ctx, StateSetter setSheetState) {
+              return SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    Expanded(
-                      child: TextField(
-                        controller: teacherCtrl,
-                        decoration: const InputDecoration(labelText: '教师'),
-                      ),
+                    TextField(
+                      controller: ctrls.name,
+                      decoration: const InputDecoration(labelText: '课程名称'),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: roomCtrl,
-                        decoration: const InputDecoration(labelText: '教室'),
-                      ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: TextField(
+                            controller: ctrls.teacher,
+                            decoration: const InputDecoration(labelText: '教师'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextField(
+                            controller: ctrls.room,
+                            decoration: const InputDecoration(labelText: '教室'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: DropdownButtonFormField<int>(
+                            initialValue: day,
+                            isExpanded: true,
+                            iconSize: 18,
+                            decoration: compactDropdownDecoration('星期'),
+                            items: List<DropdownMenuItem<int>>.generate(
+                              7,
+                              (int i) => DropdownMenuItem<int>(
+                                value: i + 1,
+                                child: Text(
+                                  '周${_kDayHeaders[i]}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                            onChanged: (int? v) {
+                              if (v != null) setSheetState(() => day = v);
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: DropdownButtonFormField<int>(
+                            initialValue: startNode,
+                            isExpanded: true,
+                            iconSize: 18,
+                            decoration: compactDropdownDecoration('起始节'),
+                            items: List<DropdownMenuItem<int>>.generate(
+                              12,
+                              (int i) => DropdownMenuItem<int>(
+                                value: i + 1,
+                                child: Text(
+                                  '第${i + 1}节',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                            onChanged: (int? v) {
+                              if (v != null) {
+                                setSheetState(() {
+                                  startNode = v;
+                                  if (endNode < startNode) endNode = startNode;
+                                });
+                              }
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: DropdownButtonFormField<int>(
+                            key: ValueKey<int>(endNode),
+                            initialValue: endNode,
+                            isExpanded: true,
+                            iconSize: 18,
+                            decoration: compactDropdownDecoration('结束节'),
+                            items: List<DropdownMenuItem<int>>.generate(
+                              12,
+                              (int i) => DropdownMenuItem<int>(
+                                value: i + 1,
+                                child: Text(
+                                  '第${i + 1}节',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                            onChanged: (int? v) {
+                              if (v != null && v >= startNode) {
+                                setSheetState(() => endNode = v);
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: DropdownButtonFormField<int>(
+                            initialValue: startWeek,
+                            isExpanded: true,
+                            iconSize: 18,
+                            decoration: compactDropdownDecoration('起始周'),
+                            items: List<DropdownMenuItem<int>>.generate(
+                              maxWeekOption,
+                              (int i) => DropdownMenuItem<int>(
+                                value: i + 1,
+                                child: Text(
+                                  '第${i + 1}周',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                            onChanged: (int? v) {
+                              if (v != null) {
+                                setSheetState(() {
+                                  startWeek = v;
+                                  if (endWeek < startWeek) endWeek = startWeek;
+                                  weekRangeDirty = true;
+                                });
+                              }
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: DropdownButtonFormField<int>(
+                            key: ValueKey<int>(endWeek),
+                            initialValue: endWeek,
+                            isExpanded: true,
+                            iconSize: 18,
+                            decoration: compactDropdownDecoration('结束周'),
+                            items: List<DropdownMenuItem<int>>.generate(
+                              maxWeekOption,
+                              (int i) => DropdownMenuItem<int>(
+                                value: i + 1,
+                                child: Text(
+                                  '第${i + 1}周',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                            onChanged: (int? v) {
+                              if (v != null && v >= startWeek) {
+                                setSheetState(() {
+                                  endWeek = v;
+                                  weekRangeDirty = true;
+                                });
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    PrismSegmentedControl<int>(
+                      height: 36,
+                      selected: weekParity,
+                      onChanged: (int v) => setSheetState(() {
+                        weekParity = v;
+                        weekRangeDirty = true;
+                      }),
+                      items: const <PrismSegmentItem<int>>[
+                        PrismSegmentItem<int>(value: 0, label: '全部周'),
+                        PrismSegmentItem<int>(value: 1, label: '仅单周'),
+                        PrismSegmentItem<int>(value: 2, label: '仅双周'),
+                      ],
+                    ),
+                    const SizedBox(height: PrismSpacing.md),
+                    FilledButton(
+                      onPressed: () {
+                        final String title = ctrls.name.text.trim();
+                        if (title.isEmpty) return;
+                        final String teacher = ctrls.teacher.text.trim();
+                        final String room = ctrls.room.text.trim();
+                        final List<int> weeks =
+                            (!weekRangeDirty && initialWeeks.isNotEmpty)
+                            ? List<int>.from(initialWeeks)
+                            : <int>[
+                                for (int w = startWeek; w <= endWeek; w++)
+                                  if (weekParity == 0 ||
+                                      (weekParity == 1 && w.isOdd) ||
+                                      (weekParity == 2 && w.isEven))
+                                    w,
+                              ];
+                        final CourseSlot nextSlot = CourseSlot(
+                          dayOfWeek: day,
+                          startNode: startNode,
+                          endNode: endNode,
+                          weeks: weeks,
+                          teacher: teacher,
+                          room: room,
+                        );
+                        final CourseItem next = CourseItem(
+                          id:
+                              editing?.id ??
+                              'manual_${DateTime.now().millisecondsSinceEpoch}',
+                          name: title,
+                          code: editing?.code ?? '',
+                          credit: editing?.credit,
+                          isManual: editing?.isManual ?? true,
+                          slots: <CourseSlot>[nextSlot],
+                        );
+                        Navigator.of(ctx).pop();
+                        if (editing == null) {
+                          unawaited(controller.addManualCourse(next));
+                        } else {
+                          unawaited(
+                            controller.updateCourse(
+                              next,
+                              slotIndex: editingSlotIndex,
+                              updatedSlot: nextSlot,
+                            ),
+                          );
+                        }
+                      },
+                      child: Text(editing == null ? '保存到课表' : '保存修改'),
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: DropdownButtonFormField<int>(
-                        initialValue: day,
-                        isExpanded: true,
-                        iconSize: 18,
-                        decoration: compactDropdownDecoration('星期'),
-                        items: List<DropdownMenuItem<int>>.generate(
-                          7,
-                          (int i) => DropdownMenuItem<int>(
-                            value: i + 1,
-                            child: Text(
-                              '周${_kDayHeaders[i]}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                        onChanged: (int? v) {
-                          if (v != null) setSheetState(() => day = v);
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: DropdownButtonFormField<int>(
-                        initialValue: startNode,
-                        isExpanded: true,
-                        iconSize: 18,
-                        decoration: compactDropdownDecoration('起始节'),
-                        items: List<DropdownMenuItem<int>>.generate(
-                          12,
-                          (int i) => DropdownMenuItem<int>(
-                            value: i + 1,
-                            child: Text(
-                              '第${i + 1}节',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                        onChanged: (int? v) {
-                          if (v != null) {
-                            setSheetState(() {
-                              startNode = v;
-                              if (endNode < startNode) endNode = startNode;
-                            });
-                          }
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: DropdownButtonFormField<int>(
-                        initialValue: endNode,
-                        isExpanded: true,
-                        iconSize: 18,
-                        decoration: compactDropdownDecoration('结束节'),
-                        items: List<DropdownMenuItem<int>>.generate(
-                          12,
-                          (int i) => DropdownMenuItem<int>(
-                            value: i + 1,
-                            child: Text(
-                              '第${i + 1}节',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                        onChanged: (int? v) {
-                          if (v != null && v >= startNode) {
-                            setSheetState(() => endNode = v);
-                          }
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: DropdownButtonFormField<int>(
-                        initialValue: startWeek,
-                        isExpanded: true,
-                        iconSize: 18,
-                        decoration: compactDropdownDecoration('起始周'),
-                        items: List<DropdownMenuItem<int>>.generate(
-                          20,
-                          (int i) => DropdownMenuItem<int>(
-                            value: i + 1,
-                            child: Text(
-                              '第${i + 1}周',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                        onChanged: (int? v) {
-                          if (v != null) {
-                            setSheetState(() {
-                              startWeek = v;
-                              if (endWeek < startWeek) endWeek = startWeek;
-                              weekRangeDirty = true;
-                            });
-                          }
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: DropdownButtonFormField<int>(
-                        initialValue: endWeek,
-                        isExpanded: true,
-                        iconSize: 18,
-                        decoration: compactDropdownDecoration('结束周'),
-                        items: List<DropdownMenuItem<int>>.generate(
-                          20,
-                          (int i) => DropdownMenuItem<int>(
-                            value: i + 1,
-                            child: Text(
-                              '第${i + 1}周',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                        onChanged: (int? v) {
-                          if (v != null && v >= startWeek) {
-                            setSheetState(() {
-                              endWeek = v;
-                              weekRangeDirty = true;
-                            });
-                          }
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                PrismSegmentedControl<int>(
-                  height: 36,
-                  selected: weekParity,
-                  onChanged: (int v) => setSheetState(() {
-                    weekParity = v;
-                    weekRangeDirty = true;
-                  }),
-                  items: const <PrismSegmentItem<int>>[
-                    PrismSegmentItem<int>(value: 0, label: '全部周'),
-                    PrismSegmentItem<int>(value: 1, label: '仅单周'),
-                    PrismSegmentItem<int>(value: 2, label: '仅双周'),
-                  ],
-                ),
-                const SizedBox(height: PrismSpacing.md),
-                FilledButton(
-                  onPressed: () {
-                    final String title = nameCtrl.text.trim();
-                    if (title.isEmpty) return;
-                    final List<int> weeks =
-                        (!weekRangeDirty && initialWeeks.isNotEmpty)
-                        ? List<int>.from(initialWeeks)
-                        : <int>[
-                            for (int w = startWeek; w <= endWeek; w++)
-                              if (weekParity == 0 ||
-                                  (weekParity == 1 && w.isOdd) ||
-                                  (weekParity == 2 && w.isEven))
-                                w,
-                          ];
-                    final CourseSlot nextSlot = CourseSlot(
-                      dayOfWeek: day,
-                      startNode: startNode,
-                      endNode: endNode,
-                      weeks: weeks,
-                      teacher: teacherCtrl.text.trim(),
-                      room: roomCtrl.text.trim(),
-                    );
-                    final CourseItem next = CourseItem(
-                      id:
-                          editing?.id ??
-                          'manual_${DateTime.now().millisecondsSinceEpoch}',
-                      name: title,
-                      code: editing?.code ?? '',
-                      credit: editing?.credit,
-                      isManual: editing?.isManual ?? true,
-                      slots: <CourseSlot>[nextSlot],
-                    );
-                    Navigator.of(ctx).pop();
-                    if (editing == null) {
-                      unawaited(controller.addManualCourse(next));
-                    } else {
-                      unawaited(
-                        controller.updateCourse(
-                          next,
-                          slotIndex: editingSlotIndex,
-                          updatedSlot: nextSlot,
-                        ),
-                      );
-                    }
-                  },
-                  child: Text(editing == null ? '保存到课表' : '保存修改'),
-                ),
-              ],
-            ),
+              );
+            },
           );
         },
       );
     },
-  ).whenComplete(() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      nameCtrl.dispose();
-      teacherCtrl.dispose();
-      roomCtrl.dispose();
-    });
-  });
+  );
 }
 
 /// 删除单周或整门课程确认弹窗。

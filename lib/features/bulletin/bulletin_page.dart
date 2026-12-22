@@ -74,85 +74,85 @@ class _BulletinPageState extends State<BulletinPage> {
   }
 
   void _openSubscriptionSheet() {
-    final TextEditingController ctrl = TextEditingController();
     showPrismSheet<void>(
       context: context,
       title: '公告关键词订阅',
       builder: (BuildContext ctx) {
-        return ListenableBuilder(
-          listenable: widget.controller,
-          builder: (BuildContext ctx, _) {
-            final PrismPalette p = PrismPalette.of(ctx);
-            return SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                0,
-                20,
-                24 + MediaQuery.viewInsetsOf(ctx).bottom,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Row(
+        return PrismDisposableScope<TextEditingController>(
+          create: TextEditingController.new,
+          onDispose: (TextEditingController c) => c.dispose(),
+          builder: (BuildContext ctx, TextEditingController ctrl) {
+            return ListenableBuilder(
+              listenable: widget.controller,
+              builder: (BuildContext ctx, _) {
+                final PrismPalette p = PrismPalette.of(ctx);
+                return SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      Expanded(
-                        child: TextField(
-                          controller: ctrl,
-                          decoration: InputDecoration(
-                            hintText: '输入关键词（如 补考 / 奖学金 / 放假）',
-                            filled: true,
-                            fillColor: p.surfaceBlock,
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(PrismRadius.md),
-                              borderSide: BorderSide.none,
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: TextField(
+                              controller: ctrl,
+                              decoration: InputDecoration(
+                                hintText: '输入关键词（如 补考 / 奖学金 / 放假）',
+                                filled: true,
+                                fillColor: p.surfaceBlock,
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(
+                                    PrismRadius.md,
+                                  ),
+                                  borderSide: BorderSide.none,
+                                ),
+                              ),
                             ),
                           ),
+                          const SizedBox(width: 8),
+                          FilledButton(
+                            onPressed: () {
+                              final String kw = ctrl.text.trim();
+                              if (kw.isEmpty) return;
+                              ctrl.clear();
+                              widget.controller.addKeyword(kw);
+                            },
+                            child: const Text('添加'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: PrismSpacing.md),
+                      if (widget.controller.keywords.isEmpty)
+                        Text(
+                          '添加关键词后，匹配的教务与学校公告将优先显示在首页公告卡片中',
+                          style: PrismTypography.footnote.copyWith(
+                            color: p.textSecondary,
+                          ),
+                        )
+                      else
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: widget.controller.keywords
+                              .map(
+                                (String k) => InputChip(
+                                  label: Text(k),
+                                  onDeleted: () =>
+                                      widget.controller.removeKeyword(k),
+                                ),
+                              )
+                              .toList(growable: false),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: () {
-                          final String kw = ctrl.text.trim();
-                          if (kw.isEmpty) return;
-                          ctrl.clear();
-                          widget.controller.addKeyword(kw);
-                        },
-                        child: const Text('添加'),
-                      ),
                     ],
                   ),
-                  const SizedBox(height: PrismSpacing.md),
-                  if (widget.controller.keywords.isEmpty)
-                    Text(
-                      '添加关键词后，匹配的教务与学校公告将优先显示在首页公告卡片中',
-                      style: PrismTypography.footnote.copyWith(
-                        color: p.textSecondary,
-                      ),
-                    )
-                  else
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: widget.controller.keywords
-                          .map(
-                            (String k) => InputChip(
-                              label: Text(k),
-                              onDeleted: () =>
-                                  widget.controller.removeKeyword(k),
-                            ),
-                          )
-                          .toList(growable: false),
-                    ),
-                ],
-              ),
+                );
+              },
             );
           },
         );
       },
-    ).whenComplete(() {
-      WidgetsBinding.instance.addPostFrameCallback((_) => ctrl.dispose());
-    });
+    );
   }
 
   void _openArticle(BulletinItem item) {

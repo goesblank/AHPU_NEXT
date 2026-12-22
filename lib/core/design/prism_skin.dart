@@ -584,7 +584,7 @@ abstract final class PrismSkinRegistry {
   }
 }
 
-/// 页面背景皮肤插槽容器：无皮肤背景时零层叠直接透传 `child`。
+/// 页面背景皮肤插槽容器：始终保持固定 Stack 槽位，切换有/无背景皮肤时不卸载页面子树。
 class PrismSkinBackgroundLayer extends StatelessWidget {
   const PrismSkinBackgroundLayer({
     super.key,
@@ -601,11 +601,12 @@ class PrismSkinBackgroundLayer extends StatelessWidget {
       context,
       page,
     );
-    if (bg == null) return child;
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[
-        Positioned.fill(child: IgnorePointer(child: bg)),
+        Positioned.fill(
+          child: bg == null ? const SizedBox.shrink() : IgnorePointer(child: bg),
+        ),
         child,
       ],
     );
