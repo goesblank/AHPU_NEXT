@@ -273,7 +273,7 @@ class _CalendarPageState extends State<CalendarPage>
                     ),
                   ),
                   Text(
-                    '${sem.vacationStart.month.toString().padLeft(2, '0')}-${sem.vacationStart.day.toString().padLeft(2, '0')} ${sem.term == 1 ? '寒假开始' : '暑假开始'}',
+                    '${sem.vacationStart.month.toString().padLeft(2, '0')}-${sem.vacationStart.day.toString().padLeft(2, '0')} ${sem.term == '1' ? '寒假开始' : '暑假开始'}',
                     style: PrismTypography.caption1.copyWith(
                       color: p.textTertiary,
                     ),
