@@ -581,6 +581,8 @@ void main() {
           120,
           scrollable: find.byType(Scrollable).first,
         );
+        await tester.ensureVisible(find.byIcon(Icons.colorize_rounded));
+        await tester.pumpAndSettle();
         await tester.tap(find.byIcon(Icons.colorize_rounded));
         await tester.pumpAndSettle();
         await tester.enterText(find.byType(TextField), '7C3AED');
