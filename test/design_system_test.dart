@@ -352,9 +352,9 @@ void main() {
             surfaceStyle: PrismSurfaceStyle.outlined,
             skin: customSkin,
           ),
-          home: const AppShell(
+          home: AppShell(
             useFloatingDock: true,
-            destinations: <ShellTabDestination>[
+            destinations: const <ShellTabDestination>[
               ShellTabDestination(
                 id: 'home',
                 label: '首页',
@@ -368,7 +368,7 @@ void main() {
                 activeIcon: Icons.person_rounded,
               ),
             ],
-            pages: <Widget>[
+            pages: const <Widget>[
               Center(child: PrismCard(child: Text('卡片插槽'))),
               Center(child: Text('我的页')),
             ],
