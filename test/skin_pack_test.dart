@@ -438,7 +438,11 @@ void main() {
         expect(find.text('深色预览'), findsOneWidget);
 
         // 向下滚动确认「从背景取色」按钮可见
-        await tester.scrollUntilVisible(find.text('从背景取色'), 300);
+        await tester.scrollUntilVisible(
+          find.text('从背景取色'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
         expect(find.text('从背景取色'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
