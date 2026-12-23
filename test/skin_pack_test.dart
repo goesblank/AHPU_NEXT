@@ -431,21 +431,32 @@ void main() {
         expect(find.text('基于模板 DIY 皮肤'), findsOneWidget);
         expect(find.text('实时效果预览'), findsOneWidget);
         expect(find.text('浅色预览'), findsOneWidget);
-        expect(find.text('从背景取色'), findsOneWidget);
 
         // 切换深色预览无异常
         await tester.tap(find.text('浅色预览'));
         await tester.pumpAndSettle();
         expect(find.text('深色预览'), findsOneWidget);
+
+        // 向下滚动确认「从背景取色」按钮可见
+        await tester.scrollUntilVisible(find.text('从背景取色'), 300);
+        expect(find.text('从背景取色'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
 
-    test('extractAccentFromImageBytes handles valid PNG safely without crashing', () async {
+    test('extractAccentFromImageBytes extracts blue accent from opaque PNG and skips transparent PNG', () async {
+      final Uint8List opaqueBluePng = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAFklEQVR4nGOMXvH9PwMewIRPcvgoAAARsQMJoEwXzwAAAABJRU5ErkJggg==',
+      );
       final Color? extracted = await SkinDiyPage.extractAccentFromImageBytes(
-        _kTinyPng,
+        opaqueBluePng,
       );
       expect(extracted, isNotNull);
+      expect(extracted!.b, greaterThan(extracted.r));
+      expect(
+        await SkinDiyPage.extractAccentFromImageBytes(_kTinyPng),
+        isNull,
+      );
     });
   });
 }
