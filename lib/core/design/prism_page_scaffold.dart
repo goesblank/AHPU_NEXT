@@ -9,7 +9,7 @@ import 'prism_skin.dart';
 /// - 自动挂载 [PrismSkinBackgroundLayer]，确保全屏皮肤壁纸与柔化蒙层完整透出；
 /// - 当当前皮肤启用了页面背景时，自动将底层 `Scaffold.backgroundColor` 与 `AppBar` 设为透明，
 ///   杜绝新功能硬编码不透明底色把主题皮肤盖死；
-/// - 未启用背景皮肤时自动回落至 `PrismPalette.of(context).bg`，保持原生极简观感。
+/// - 未启用背景皮肤时自动回落至 `PrismPalette.of(context).surfacePage`，保持原生极简观感。
 class PrismPageScaffold extends StatelessWidget {
   const PrismPageScaffold({
     super.key,
@@ -52,7 +52,9 @@ class PrismPageScaffold extends StatelessWidget {
     final ThemeData baseTheme = Theme.of(context);
 
     Widget scaffold = Scaffold(
-      backgroundColor: hasBg ? Colors.transparent : (backgroundColor ?? p.bg),
+      backgroundColor: hasBg
+          ? Colors.transparent
+          : (backgroundColor ?? p.surfacePage),
       appBar: appBar,
       body: body,
       floatingActionButton: floatingActionButton,
@@ -80,7 +82,7 @@ class PrismPageScaffold extends StatelessWidget {
     }
 
     return ColoredBox(
-      color: backgroundColor ?? p.bg,
+      color: backgroundColor ?? p.surfacePage,
       child: PrismSkinBackgroundLayer(
         page: skinPage,
         child: scaffold,

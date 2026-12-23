@@ -10,7 +10,7 @@
 
 1. **二级/独立页面必须使用 `PrismPageScaffold`**
    - 严禁在功能页直接写 `Scaffold(backgroundColor: Colors.white)`、`Scaffold(backgroundColor: Color(0xFF...))` 或不透明 `Scaffold`；
-   - 统一使用 `PrismPageScaffold(skinPage: PrismSkinPage.<module>, appBar: ..., body: ...)`。它会自动挂载 `PrismSkinBackgroundLayer`，并在启用皮肤壁纸时自动将脚手架与 `AppBar` 透明化，无皮肤时回落至 `PrismPalette.of(context).bg`。
+   - 统一使用 `PrismPageScaffold(skinPage: PrismSkinPage.<module>, appBar: ..., body: ...)`。它会自动挂载 `PrismSkinBackgroundLayer`，并在启用皮肤壁纸时自动将脚手架与 `AppBar` 透明化，无皮肤时回落至 `PrismPalette.of(context).surfacePage`。
 2. **全部颜色必须走 `PrismPalette.of(context)` 语义 Token**
    - 禁止在业务页硬编码 `Colors.white`、`Colors.black` 或魔数 `Color(0xFF...)`（除非是数据可视化图例或明文标注对比度校验的品牌预览）；
    - 卡片表面使用 `PrismCard` / `PrismBlock`（自动继承当前皮肤的 `cardOpacity` 毛玻璃透明度与浮雕/描边样式）。

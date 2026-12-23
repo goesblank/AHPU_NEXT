@@ -5,7 +5,6 @@ import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/design/prism.dart';
@@ -538,18 +537,8 @@ class _SkinDiyPageState extends State<SkinDiyPage> {
     try {
       final PlatformFile? picked = await FilePicker.pickFile(
         type: FileType.image,
-        withData: true,
       );
-      if (picked == null || !mounted) return;
-      String? path = picked.path;
-      if ((path == null || path.isEmpty) && picked.bytes != null) {
-        final Directory tmp = await getTemporaryDirectory();
-        final File out = File(
-          '${tmp.path}${Platform.pathSeparator}diy_${slotKey}_${DateTime.now().millisecondsSinceEpoch}.png',
-        );
-        await out.writeAsBytes(picked.bytes!, flush: true);
-        path = out.path;
-      }
+      final String? path = picked?.path;
       if (path == null || path.isEmpty || !mounted) return;
       setState(() => _slotFiles[slotKey] = path);
     } catch (_) {

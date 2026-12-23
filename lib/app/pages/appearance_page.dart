@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/design/prism.dart';
@@ -106,18 +105,8 @@ class _AppearancePageState extends State<AppearancePage> {
     try {
       final PlatformFile? picked = await FilePicker.pickFile(
         type: FileType.any,
-        withData: true,
       );
-      if (picked == null || !mounted) return;
-      String? path = picked.path;
-      if ((path == null || path.isEmpty) && picked.bytes != null) {
-        final Directory tmp = await getTemporaryDirectory();
-        final File out = File(
-          '${tmp.path}${Platform.pathSeparator}picked_skin_${DateTime.now().millisecondsSinceEpoch}.ahputheme',
-        );
-        await out.writeAsBytes(picked.bytes!, flush: true);
-        path = out.path;
-      }
+      final String? path = picked?.path;
       if (path == null || path.isEmpty || !mounted) return;
       await _openImportPreview(path);
     } catch (e) {
