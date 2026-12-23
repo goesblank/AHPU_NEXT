@@ -1,6 +1,6 @@
 # AHPU Next · AI 一键制皮与开发提示词手册
 
-本文件专为**直接复制发给 AI**（ChatGPT / Gemini / Claude / DeepSeek / 豆包 / Kimi / Cursor 等）或**直接复制发 QQ 群公告**设计。所有指令均内置兜底规范，即使 AI 无法联网访问 GitHub 也能一次生成 100% 兼容 AHPU Next 的皮肤包配置与代码。
+本文件专为**直接复制发给 AI**（ChatGPT / Gemini / Claude / DeepSeek / 豆包 / Kimi / Cursor 等）设计。所有指令均内置兜底规范，即使 AI 无法联网访问 GitHub 也能一次生成 100% 兼容 AHPU Next 的皮肤包配置与代码。
 
 - 仓库主页：<https://github.com/goesblank/AHPU_NEXT>
 - 主题与皮肤开发规范：[THEME_DESIGN_SPEC.md](THEME_DESIGN_SPEC.md)
@@ -63,39 +63,4 @@
 4. 若新增皮肤枚举必须同步 docs/skin-manifest.schema.json，且字段全部可空降级；
 5. 不得跨 lib/features/<module>/ 互引、不得裸用 print/debugPrint、不得写入明文校内域名或真实学号；
 6. 完成后确认可通过 `python3 tools/check_theme_guards.py`、`flutter analyze` 与 `flutter test`。
-```
-
----
-
-## 三、QQ 群公告直接复制模板
-
-```text
-🎨【AHPU Next v0.1.13 皮肤包导入 & AI 零基础制皮教程】
-
-📦 开源仓库主页：
-https://github.com/goesblank/AHPU_NEXT
-
-一、如何安装群文件里的 .ahputheme 皮肤包（2 种方式任选）
-1️⃣ QQ 内直接打开（最快）：
-   下载群文件里的 xxx.ahputheme → 点击「用其他应用打开」（或「转发/分享给其他应用」）→ 选「AHPU Next」→ 确认预览一键启用！
-2️⃣ 软件内导入（零存储权限）：
-   打开 AHPU Next →「我的」→「外观与皮肤中心」→ 点右上角「导入皮肤包」直接选文件即可。
-
-✨ 启用皮肤后，首页、周课表、第二课堂、学业概览、成绩查询、桌面小组件与 Android 16 课表实况通知都会同步换装！在皮肤中心还能随时调卡片透明度和单独开关 6 项装扮。
-
-二、零基础用手机 / AI 自制专属皮肤分享给群友
-1️⃣ 找图或用 AI（豆包 / 即梦 / Gemini 等）生图：
-   • 壁纸提示词：生成 9:16 竖屏浅色柔和插画壁纸，主题是【你的喜好】，中央留白浅色方便放卡片，不要文字。
-   • 贴纸提示词：生成纯白背景可爱角色贴纸，粗深色描边，无文字（再用手机自带抠图导出透明 PNG）。
-2️⃣ 打开软件「外观与皮肤中心 → DIY 自制主题皮肤」：
-   选入壁纸和贴纸 → 点「从背景取色」自动配主题色 → 顶部实时预览浅/深色效果 → 点「保存并导出」，把生成的 .ahputheme 发到群里就能分享给大家啦！
-
-三、电脑高阶 AI 制皮 / 开源开发
-• 一键喂 AI 提示词手册（直接复制发给豆包/DeepSeek/ChatGPT/Gemini）：
-  https://github.com/goesblank/AHPU_NEXT/blob/main/docs/AI_SKIN_PROMPT.md
-• 主题规范与 JSON Schema：
-  https://github.com/goesblank/AHPU_NEXT/blob/main/docs/THEME_DESIGN_SPEC.md
-  https://github.com/goesblank/AHPU_NEXT/blob/main/docs/skin-manifest.schema.json
-
-⚠️ 说明：群友分享的同人/角色皮肤包仅限个人学习美化与非商用交流，请勿用于商业用途。
 ```
