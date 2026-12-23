@@ -108,7 +108,7 @@ python tools/pack_skin.py ./my_skin ./my_custom_skin.ahputheme
 
 ## 四、借助 AI 一键创作皮肤包（零基础教程）
 
-不会写 JSON 也没关系，直接把本仓库的 [THEME_DESIGN_SPEC.md](THEME_DESIGN_SPEC.md) 和 [skin-manifest.schema.json](skin-manifest.schema.json) 丢给任意 AI（ChatGPT / Gemini / Claude / 豆包等），复制下面提示词即可：
+不会写 JSON 也没关系，可直接打开开箱即用的 **[AI 一键制皮与开发提示词手册（AI_SKIN_PROMPT.md）](AI_SKIN_PROMPT.md)** 复制整段指令发给豆包 / DeepSeek / ChatGPT / Gemini / Claude（联网、断网均兼容），或把 [THEME_DESIGN_SPEC.md](THEME_DESIGN_SPEC.md) 和 [skin-manifest.schema.json](skin-manifest.schema.json) 丢给 AI：
 
 ```text
 我附上了 AHPU Next 的皮肤包规范（THEME_DESIGN_SPEC.md）和 JSON Schema（skin-manifest.schema.json）。
