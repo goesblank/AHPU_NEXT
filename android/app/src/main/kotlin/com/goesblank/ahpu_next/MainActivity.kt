@@ -73,6 +73,7 @@ class MainActivity : FlutterActivity() {
 
     private var nativeChannel: MethodChannel? = null
     private var pendingTargetRoute: String? = null
+    private var pendingIncomingSkinPath: String? = null
     private var pendingNotifPermissionResult: MethodChannel.Result? = null
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -102,12 +103,32 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         captureRouteFromIntent(intent, dispatchIfReady = false)
+        captureIncomingSkinFromIntent(intent, dispatchIfReady = false)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         captureRouteFromIntent(intent, dispatchIfReady = true)
+        captureIncomingSkinFromIntent(intent, dispatchIfReady = true)
+    }
+
+    private fun captureIncomingSkinFromIntent(intent: Intent?, dispatchIfReady: Boolean) {
+        val raw = intent?.getStringExtra(SkinImportActivity.EXTRA_INCOMING_SKIN_PATH)?.trim().orEmpty()
+        if (raw.isEmpty()) return
+        intent?.removeExtra(SkinImportActivity.EXTRA_INCOMING_SKIN_PATH)
+        val file = runCatching { File(raw).canonicalFile }.getOrNull() ?: return
+        val cacheRoot = runCatching { cacheDir.canonicalFile }.getOrNull() ?: return
+        if (!file.exists() || !file.path.startsWith(cacheRoot.path + File.separator)) return
+        val ch = nativeChannel
+        if (dispatchIfReady && ch != null) {
+            pendingIncomingSkinPath = null
+            runOnUiThread {
+                runCatching { ch.invokeMethod("onIncomingSkinFile", file.path) }
+            }
+        } else {
+            pendingIncomingSkinPath = file.path
+        }
     }
 
     private fun captureRouteFromIntent(intent: Intent?, dispatchIfReady: Boolean) {
@@ -409,6 +430,11 @@ class MainActivity : FlutterActivity() {
                         val route = pendingTargetRoute
                         pendingTargetRoute = null
                         result.success(route)
+                    }
+                    "consumePendingSkinPath" -> {
+                        val skinPath = pendingIncomingSkinPath
+                        pendingIncomingSkinPath = null
+                        result.success(skinPath)
                     }
                     else -> result.notImplemented()
                 }

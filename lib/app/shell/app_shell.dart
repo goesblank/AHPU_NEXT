@@ -259,7 +259,11 @@ class _PrismFloatingDockState extends State<_PrismFloatingDock>
                   child: LayoutBuilder(
                     builder: (BuildContext context, BoxConstraints constraints) {
                       final double itemW = constraints.maxWidth / count;
+                      final PrismDockEarStyle earStyle = PrismThemeSkin.of(
+                        context,
+                      ).dockEarStyle;
                       return Stack(
+                        clipBehavior: Clip.none,
                         children: <Widget>[
                           AnimatedBuilder(
                             animation: _pos,
@@ -273,11 +277,39 @@ class _PrismFloatingDockState extends State<_PrismFloatingDock>
                                 top: 0,
                                 bottom: 0,
                                 width: itemW,
-                                child: DecoratedBox(
-                                  decoration: ShapeDecoration(
-                                    color: p.dockIndicator,
-                                    shape: PrismShape.pill(),
-                                  ),
+                                child: Stack(
+                                  clipBehavior: Clip.none,
+                                  children: <Widget>[
+                                    Positioned.fill(
+                                      child: DecoratedBox(
+                                        decoration: ShapeDecoration(
+                                          color: p.dockIndicator,
+                                          shape: PrismShape.pill(),
+                                        ),
+                                      ),
+                                    ),
+                                    if (earStyle != PrismDockEarStyle.none)
+                                      Positioned(
+                                        top: earStyle == PrismDockEarStyle.bunny
+                                            ? -18
+                                            : -11,
+                                        left: 0,
+                                        right: 0,
+                                        height:
+                                            earStyle == PrismDockEarStyle.bunny
+                                            ? 22
+                                            : 15,
+                                        child: IgnorePointer(
+                                          child: CustomPaint(
+                                            painter: _DockEarAccentPainter(
+                                              style: earStyle,
+                                              fillColor: p.dockIndicator,
+                                              accentColor: p.accent,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
                                 ),
                               );
                             },
@@ -523,5 +555,92 @@ class _WideNavigationRail extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// 悬浮导航坞选中胶囊顶边角色耳廓轮廓绘制器（猫耳 / 圆耳 / 长兔耳）。
+class _DockEarAccentPainter extends CustomPainter {
+  const _DockEarAccentPainter({
+    required this.style,
+    required this.fillColor,
+    required this.accentColor,
+  });
+
+  final PrismDockEarStyle style;
+  final Color fillColor;
+  final Color accentColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double cx = size.width / 2;
+    final Paint fill = Paint()
+      ..color = fillColor
+      ..style = PaintingStyle.fill;
+    final Paint inner = Paint()
+      ..color = accentColor.withValues(alpha: 0.45)
+      ..style = PaintingStyle.fill;
+
+    switch (style) {
+      case PrismDockEarStyle.none:
+        return;
+      case PrismDockEarStyle.cat:
+        for (final int sign in const <int>[-1, 1]) {
+          final double base = cx + sign * 22;
+          final Path ear = Path()
+            ..moveTo(base - sign * 11, size.height)
+            ..quadraticBezierTo(
+              base + sign * 2,
+              1,
+              base + sign * 10,
+              size.height,
+            )
+            ..close();
+          canvas.drawPath(ear, fill);
+          final Path innerEar = Path()
+            ..moveTo(base - sign * 6, size.height)
+            ..quadraticBezierTo(
+              base + sign * 1,
+              5,
+              base + sign * 5,
+              size.height,
+            )
+            ..close();
+          canvas.drawPath(innerEar, inner);
+        }
+      case PrismDockEarStyle.round:
+        for (final int sign in const <int>[-1, 1]) {
+          final Offset center = Offset(cx + sign * 22, size.height - 4);
+          canvas.drawCircle(center, 9.5, fill);
+          canvas.drawCircle(center, 5.0, inner);
+        }
+      case PrismDockEarStyle.bunny:
+        for (final int sign in const <int>[-1, 1]) {
+          final Rect outer = Rect.fromCenter(
+            center: Offset(cx + sign * 16, size.height * 0.56),
+            width: 11.5,
+            height: size.height * 0.96,
+          );
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(outer, const Radius.circular(6)),
+            fill,
+          );
+          final Rect earIn = Rect.fromCenter(
+            center: Offset(cx + sign * 16, size.height * 0.62),
+            width: 5.5,
+            height: size.height * 0.58,
+          );
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(earIn, const Radius.circular(3)),
+            inner,
+          );
+        }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DockEarAccentPainter oldDelegate) {
+    return oldDelegate.style != style ||
+        oldDelegate.fillColor != fillColor ||
+        oldDelegate.accentColor != accentColor;
   }
 }

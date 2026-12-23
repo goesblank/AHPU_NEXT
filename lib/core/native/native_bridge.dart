@@ -110,19 +110,38 @@ class NativeBridge {
   static final ScopedLogger _log = AppLog.logger('core.native.bridge');
 
   void Function(String route)? _routeHandler;
+  void Function(String filePath)? _skinImportHandler;
+  bool _channelHandlerBound = false;
 
-  /// 注册由 Android 通知点击触发的路由跳转回调（用于热启动直达课表/考试/电费详情）。
-  void setRouteHandler(void Function(String route)? handler) {
-    _routeHandler = handler;
+  void _ensureChannelHandler() {
+    if (_channelHandlerBound) return;
+    _channelHandlerBound = true;
     _channel.setMethodCallHandler((MethodCall call) async {
       if (call.method == 'onNavigateRoute') {
         final String route = '${call.arguments ?? ''}'.trim();
         if (route.isNotEmpty) {
           _routeHandler?.call(route);
         }
+      } else if (call.method == 'onIncomingSkinFile') {
+        final String path = '${call.arguments ?? ''}'.trim();
+        if (path.isNotEmpty) {
+          _skinImportHandler?.call(path);
+        }
       }
       return null;
     });
+  }
+
+  /// 注册由 Android 通知点击触发的路由跳转回调（用于热启动直达课表/考试/电费详情）。
+  void setRouteHandler(void Function(String route)? handler) {
+    _routeHandler = handler;
+    _ensureChannelHandler();
+  }
+
+  /// 注册由外部点击 `.ahputheme` 文件触发的皮肤包导入回调。
+  void setSkinImportHandler(void Function(String filePath)? handler) {
+    _skinImportHandler = handler;
+    _ensureChannelHandler();
   }
 
   /// 消费冷启动时由原生通知 Intent 携带的目标路由（消费后自动清空）。
@@ -133,6 +152,21 @@ class NativeBridge {
       );
       if (route == null || route.trim().isEmpty) return null;
       return route.trim();
+    } on MissingPluginException {
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 消费冷启动时由外部 `.ahputheme` 文件 Intent 携带的缓存路径（消费后自动清空）。
+  Future<String?> consumePendingSkinPath() async {
+    try {
+      final String? path = await _channel.invokeMethod<String>(
+        'consumePendingSkinPath',
+      );
+      if (path == null || path.trim().isEmpty) return null;
+      return path.trim();
     } on MissingPluginException {
       return null;
     } catch (_) {

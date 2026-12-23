@@ -138,17 +138,47 @@ class _AhpuNextAppState extends State<AhpuNextApp>
     );
 
     NativeBridge.instance.setRouteHandler(_handleNativeRoute);
+    NativeBridge.instance.setSkinImportHandler(_handleIncomingSkinFile);
 
     if (widget.autoRefreshWeather) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         unawaited(_weatherController.refresh());
         _scheduleWidgetSync();
+        unawaited(_loadInstalledSkinsAndPendingImport());
         unawaited(_consumeInitialNativeRoute());
         if (_authEngine.credential.value != null) {
           _triggerStaggeredInitialSync(forceAcademic: false);
         }
       });
     }
+  }
+
+  Future<void> _loadInstalledSkinsAndPendingImport() async {
+    try {
+      await PrismSkinStore.instance.loadInstalledSkins();
+      if (mounted) {
+        _themeController.notifySkinAssetsReloaded();
+      }
+    } catch (_) {}
+    final String? pendingSkin =
+        await NativeBridge.instance.consumePendingSkinPath();
+    if (pendingSkin != null && mounted) {
+      _handleIncomingSkinFile(pendingSkin);
+    }
+  }
+
+  void _handleIncomingSkinFile(String filePath) {
+    final String trimmed = filePath.trim();
+    if (!mounted || trimmed.isEmpty) return;
+    _router.go('/');
+    unawaited(
+      _router.push(
+        Uri(
+          path: '/settings/appearance',
+          queryParameters: <String, String>{'import': trimmed},
+        ).toString(),
+      ),
+    );
   }
 
   Future<void> _consumeInitialNativeRoute() async {
@@ -253,6 +283,7 @@ class _AhpuNextAppState extends State<AhpuNextApp>
     _widgetSyncTimer?.cancel();
     _initialSyncGen++;
     NativeBridge.instance.setRouteHandler(null);
+    NativeBridge.instance.setSkinImportHandler(null);
     _authEngine.credential.removeListener(_onCredentialChanged);
     _electricityController.removeListener(_scheduleWidgetSync);
     _timetableController.removeListener(_scheduleWidgetSync);

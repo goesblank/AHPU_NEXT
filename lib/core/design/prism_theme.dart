@@ -19,6 +19,9 @@ class PrismThemeConfig {
     this.customSeedArgb,
     this.activeSkinId,
     this.syncWidgetTheme = true,
+    this.skinSlotToggles = const PrismSkinSlotToggles(),
+    this.cardOpacityOverride,
+    this.backgroundScrimOverride,
   });
 
   final ThemeMode themeMode;
@@ -30,6 +33,9 @@ class PrismThemeConfig {
   final int? customSeedArgb;
   final String? activeSkinId;
   final bool syncWidgetTheme;
+  final PrismSkinSlotToggles skinSlotToggles;
+  final double? cardOpacityOverride;
+  final double? backgroundScrimOverride;
 
   /// 当前有效种子色（自定义色优先于预设）。
   Color get effectiveSeedColor =>
@@ -39,7 +45,10 @@ class PrismThemeConfig {
   String get visualKey =>
       '${themeMode.name}:${seedPreset.name}:${colorStyle.name}:'
       '${pureBlackDark ? 'oled' : 'std'}:${surfaceStyle.name}:'
-      '${customSeedArgb ?? 'preset'}:${activeSkinId ?? 'none'}';
+      '${customSeedArgb ?? 'preset'}:${activeSkinId ?? 'none'}:'
+      '${skinSlotToggles.keySignature}:'
+      '${cardOpacityOverride?.toStringAsFixed(2) ?? 'def'}:'
+      '${backgroundScrimOverride?.toStringAsFixed(2) ?? 'def'}';
 
   PrismThemeConfig copyWith({
     ThemeMode? themeMode,
@@ -53,6 +62,11 @@ class PrismThemeConfig {
     String? activeSkinId,
     bool clearActiveSkin = false,
     bool? syncWidgetTheme,
+    PrismSkinSlotToggles? skinSlotToggles,
+    double? cardOpacityOverride,
+    bool clearCardOpacityOverride = false,
+    double? backgroundScrimOverride,
+    bool clearBackgroundScrimOverride = false,
   }) {
     return PrismThemeConfig(
       themeMode: themeMode ?? this.themeMode,
@@ -68,6 +82,13 @@ class PrismThemeConfig {
           ? null
           : (activeSkinId ?? this.activeSkinId),
       syncWidgetTheme: syncWidgetTheme ?? this.syncWidgetTheme,
+      skinSlotToggles: skinSlotToggles ?? this.skinSlotToggles,
+      cardOpacityOverride: clearCardOpacityOverride
+          ? null
+          : (cardOpacityOverride ?? this.cardOpacityOverride),
+      backgroundScrimOverride: clearBackgroundScrimOverride
+          ? null
+          : (backgroundScrimOverride ?? this.backgroundScrimOverride),
     );
   }
 
@@ -82,6 +103,11 @@ class PrismThemeConfig {
       if (customSeedArgb != null) 'customSeedArgb': customSeedArgb,
       if (activeSkinId != null) 'activeSkinId': activeSkinId,
       'syncWidgetTheme': syncWidgetTheme,
+      'skinSlotToggles': skinSlotToggles.toJson(),
+      if (cardOpacityOverride != null)
+        'cardOpacityOverride': cardOpacityOverride,
+      if (backgroundScrimOverride != null)
+        'backgroundScrimOverride': backgroundScrimOverride,
     };
   }
 
@@ -91,6 +117,8 @@ class PrismThemeConfig {
       (ThemeMode m) => m.name == json['themeMode'],
       orElse: () => ThemeMode.system,
     );
+    final num? rawCardOp = json['cardOpacityOverride'] as num?;
+    final num? rawScrim = json['backgroundScrimOverride'] as num?;
     return PrismThemeConfig(
       themeMode: mode,
       seedPreset: PrismSeedPreset.fromName(json['seedPreset'] as String?),
@@ -101,6 +129,13 @@ class PrismThemeConfig {
       customSeedArgb: (json['customSeedArgb'] as num?)?.toInt(),
       activeSkinId: json['activeSkinId'] as String?,
       syncWidgetTheme: json['syncWidgetTheme'] as bool? ?? true,
+      skinSlotToggles: PrismSkinSlotToggles.fromJson(
+        json['skinSlotToggles'] is Map
+            ? Map<String, dynamic>.from(json['skinSlotToggles'] as Map)
+            : null,
+      ),
+      cardOpacityOverride: rawCardOp?.toDouble().clamp(0.55, 1.0),
+      backgroundScrimOverride: rawScrim?.toDouble().clamp(0.0, 0.75),
     );
   }
 
@@ -115,7 +150,10 @@ class PrismThemeConfig {
         other.surfaceStyle == surfaceStyle &&
         other.customSeedArgb == customSeedArgb &&
         other.activeSkinId == activeSkinId &&
-        other.syncWidgetTheme == syncWidgetTheme;
+        other.syncWidgetTheme == syncWidgetTheme &&
+        other.skinSlotToggles == skinSlotToggles &&
+        other.cardOpacityOverride == cardOpacityOverride &&
+        other.backgroundScrimOverride == backgroundScrimOverride;
   }
 
   @override
@@ -129,6 +167,9 @@ class PrismThemeConfig {
     customSeedArgb,
     activeSkinId,
     syncWidgetTheme,
+    skinSlotToggles,
+    cardOpacityOverride,
+    backgroundScrimOverride,
   );
 }
 
@@ -180,6 +221,21 @@ class PrismThemeController extends ChangeNotifier {
   void setSyncWidgetTheme(bool value) =>
       update(_config.copyWith(syncWidgetTheme: value));
 
+  void setSkinSlotToggles(PrismSkinSlotToggles toggles) =>
+      update(_config.copyWith(skinSlotToggles: toggles));
+
+  void setCardOpacityOverride(double? opacity) => update(
+    opacity == null
+        ? _config.copyWith(clearCardOpacityOverride: true)
+        : _config.copyWith(cardOpacityOverride: opacity.clamp(0.55, 1.0)),
+  );
+
+  void setBackgroundScrimOverride(double? scrim) => update(
+    scrim == null
+        ? _config.copyWith(clearBackgroundScrimOverride: true)
+        : _config.copyWith(backgroundScrimOverride: scrim.clamp(0.0, 0.75)),
+  );
+
   /// 一键套用内置或外部注册的主题皮肤包清单。
   void applySkinPack(PrismSkinManifest manifest) => update(
     _config.copyWith(
@@ -191,8 +247,21 @@ class PrismThemeController extends ChangeNotifier {
       pureBlackDark: manifest.pureBlackDark,
       surfaceStyle: manifest.surfaceStyle,
       activeSkinId: manifest.id,
+      clearCardOpacityOverride: true,
+      clearBackgroundScrimOverride: true,
     ),
   );
+
+  /// 外部皮肤包被卸载且当前正处于启用态时，安全回退到默认海韵主题。
+  void clearActiveSkinIf(String skinId) {
+    if (_config.activeSkinId != skinId) return;
+    applySkinPack(PrismSkinRegistry.builtInManifests.first);
+  }
+
+  /// 本地皮肤包集合发生变更时通知依赖界面刷新运行时插槽。
+  void notifySkinAssetsReloaded() {
+    notifyListeners();
+  }
 }
 
 /// Prism `ThemeData` 构建器。

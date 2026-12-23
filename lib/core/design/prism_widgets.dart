@@ -24,6 +24,8 @@ class PrismCard extends StatelessWidget {
     this.borderSide,
     this.elevated = true,
     this.isolateRepaint = false,
+    this.topMascot,
+    this.cornerSticker,
     this.onTap,
     this.onLongPress,
     this.semanticLabel,
@@ -37,6 +39,12 @@ class PrismCard extends StatelessWidget {
   final BorderSide? borderSide;
   final bool elevated;
   final bool isolateRepaint;
+
+  /// 可选趴在卡片顶边的角色挂件（由皮肤包 `heroCardMascot` 提供）。
+  final Widget? topMascot;
+
+  /// 可选卡片右下角角色小贴纸（由皮肤包 `cardStickers` 提供）。
+  final Widget? cornerSticker;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final String? semanticLabel;
@@ -59,6 +67,20 @@ class PrismCard extends StatelessWidget {
         borderSide ??
         (isOutlined ? BorderSide(color: p.divider, width: 1.0) : BorderSide.none);
 
+    Widget content = Padding(padding: padding, child: child);
+    if (cornerSticker != null) {
+      content = Stack(
+        children: <Widget>[
+          content,
+          Positioned(
+            right: 8,
+            bottom: 6,
+            child: IgnorePointer(child: cornerSticker!),
+          ),
+        ],
+      );
+    }
+
     Widget surface = DecoratedBox(
       decoration: ShapeDecoration(
         color: bg,
@@ -66,10 +88,7 @@ class PrismCard extends StatelessWidget {
       ),
       child: ClipPath(
         clipper: ShapeBorderClipper(shape: PrismShape.rounded(radius)),
-        child: Material(
-          type: MaterialType.transparency,
-          child: Padding(padding: padding, child: child),
-        ),
+        child: Material(type: MaterialType.transparency, child: content),
       ),
     );
 
@@ -88,6 +107,24 @@ class PrismCard extends StatelessWidget {
         onLongPress: onLongPress,
         semanticLabel: semanticLabel,
         child: surface,
+      );
+    }
+
+    if (topMascot != null) {
+      surface = Padding(
+        padding: const EdgeInsets.only(top: 34),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: <Widget>[
+            surface,
+            Positioned(
+              top: -42,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(child: Center(child: topMascot!)),
+            ),
+          ],
+        ),
       );
     }
 
@@ -445,8 +482,11 @@ class PrismWavyProgress extends StatelessWidget {
           builder: (BuildContext context, BoxConstraints box) {
             final double pad = strokeWidth / 2;
             final double x =
-                (pad + math.max(0.0, box.maxWidth - strokeWidth) * animatedValue - 8)
-                    .clamp(0.0, math.max(0.0, box.maxWidth - 16));
+                (pad +
+                        math.max(0.0, box.maxWidth - strokeWidth) *
+                            animatedValue -
+                        11)
+                    .clamp(0.0, math.max(0.0, box.maxWidth - 22));
             return Stack(
               clipBehavior: Clip.none,
               alignment: Alignment.centerLeft,
@@ -923,9 +963,16 @@ class PrismPageHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
+    final PrismThemeSkin skin = PrismThemeSkin.of(context);
     final Widget? deco = skinPage == null
         ? null
-        : PrismThemeSkin.of(context).buildHeaderDecoration(context, skinPage!);
+        : skin.buildHeaderDecoration(context, skinPage!);
+    final String? greeting =
+        skinPage == PrismSkinPage.home &&
+            skin.headerGreeting != null &&
+            skin.headerGreeting!.trim().isNotEmpty
+        ? skin.headerGreeting!.trim()
+        : null;
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         PrismSpacing.pageHorizontal,
@@ -933,49 +980,84 @@ class PrismPageHeader extends StatelessWidget {
         PrismSpacing.pageHorizontal,
         PrismSpacing.sm,
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: PrismTypography.pageTitle.copyWith(
-                    color: p.textPrimary,
-                  ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: PrismTypography.pageTitle.copyWith(
+                        color: p.textPrimary,
+                      ),
+                    ),
+                    if (subtitle != null && subtitle!.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: PrismTypography.footnote.copyWith(
+                          color: p.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-                if (subtitle != null && subtitle!.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: PrismTypography.footnote.copyWith(
-                      color: p.textSecondary,
+              ),
+              if (deco != null) ...<Widget>[
+                deco,
+                const SizedBox(width: 8),
+              ],
+              if (actions.isNotEmpty)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    for (int i = 0; i < actions.length; i++) ...<Widget>[
+                      if (i > 0) const SizedBox(width: 8),
+                      actions[i],
+                    ],
+                  ],
+                ),
+            ],
+          ),
+          if (greeting != null) ...<Widget>[
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 4,
+                ),
+                decoration: ShapeDecoration(
+                  color: p.surfaceCard.withValues(alpha: 0.9),
+                  shape: PrismShape.pill(
+                    side: BorderSide(
+                      color: p.accent.withValues(alpha: 0.35),
+                      width: 1.0,
                     ),
                   ),
-                ],
-              ],
+                ),
+                child: Text(
+                  greeting,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: PrismTypography.caption1.copyWith(
+                    color: p.textPrimary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
             ),
-          ),
-          if (deco != null) ...<Widget>[
-            deco,
-            const SizedBox(width: 8),
           ],
-          if (actions.isNotEmpty)
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                for (int i = 0; i < actions.length; i++) ...<Widget>[
-                  if (i > 0) const SizedBox(width: 8),
-                  actions[i],
-                ],
-              ],
-            ),
         ],
       ),
     );

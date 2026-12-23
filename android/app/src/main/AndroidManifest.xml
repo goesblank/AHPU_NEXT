@@ -260,6 +260,29 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- 支持从 QQ / 微信 / 文件管理器直接点击 .ahputheme 皮肤包一键导入 -->
+        <activity
+            android:name=".SkinImportActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" android:mimeType="*/*" android:pathPattern=".*\\.ahputheme" />
+                <data android:scheme="file" android:mimeType="*/*" android:pathPattern=".*\\.ahputheme" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" android:host="*" android:pathPattern=".*\\.ahputheme" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.ahputheme" />
+            </intent-filter>
+        </activity>
+
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />

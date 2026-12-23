@@ -245,6 +245,7 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                 child: PrismPageHeader(
                   title: kAppName,
                   subtitle: '${now.month}月${now.day}日 $weekday · $weekStatus',
+                  skinPage: PrismSkinPage.home,
                   actions: <Widget>[
                     ListenableBuilder(
                       listenable: Listenable.merge(<Listenable>[
@@ -448,6 +449,11 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                                 return PrismCard(
                                   isolateRepaint: true,
                                   padding: const EdgeInsets.all(15),
+                                  cornerSticker: PrismThemeSkin.of(context)
+                                      .buildCardSticker(
+                                        context,
+                                        PrismCardStickerSlot.electricity,
+                                      ),
                                   onTap: () =>
                                       context.push('/apps/electricity'),
                                   child: Column(
@@ -559,6 +565,11 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                                           : null);
                                 return PrismCard(
                                   padding: const EdgeInsets.all(15),
+                                  cornerSticker: PrismThemeSkin.of(context)
+                                      .buildCardSticker(
+                                        context,
+                                        PrismCardStickerSlot.bulletin,
+                                      ),
                                   onTap: () => context.push('/apps/bulletin'),
                                   child: Column(
                                     crossAxisAlignment:
@@ -698,6 +709,9 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
 
                         return PrismCard(
                           isolateRepaint: true,
+                          topMascot: PrismThemeSkin.of(
+                            context,
+                          ).buildHeroCardMascot(context),
                           onTap: () => context.push('/apps/timetable'),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -873,6 +887,11 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                             top: PrismSpacing.cardGap,
                           ),
                           child: PrismCard(
+                            cornerSticker: PrismThemeSkin.of(context)
+                                .buildCardSticker(
+                                  context,
+                                  PrismCardStickerSlot.exam,
+                                ),
                             onTap: () => context.push('/apps/exams'),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1379,23 +1398,54 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
       detail = '近期暂无排课，享受自由时光';
     }
 
+    final PrismThemeSkin skin = PrismThemeSkin.of(context);
+    final Widget? emptyArt = skin.buildEmptyStateArt(
+      context,
+      plan.isTomorrowWeekendNoClass
+          ? PrismEmptyScene.weekendFree
+          : PrismEmptyScene.noClassToday,
+    );
+    final String effectiveHeadline =
+        (!plan.todayFinished.isNotEmpty &&
+            skin.emptyNoClassText != null &&
+            skin.emptyNoClassText!.trim().isNotEmpty)
+        ? skin.emptyNoClassText!.trim()
+        : headline;
+
     return PrismBlock(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(
-            headline,
-            style: PrismTypography.subheadline.copyWith(
-              color: p.textPrimary,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            detail,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: PrismTypography.caption1.copyWith(color: p.textSecondary),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      effectiveHeadline,
+                      style: PrismTypography.subheadline.copyWith(
+                        color: p.textPrimary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      detail,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: PrismTypography.caption1.copyWith(
+                        color: p.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (emptyArt != null) ...<Widget>[
+                const SizedBox(width: 8),
+                emptyArt,
+              ],
+            ],
           ),
           if (plan.todayFinished.isNotEmpty) ...<Widget>[
             Divider(height: 16, color: p.divider),

@@ -117,8 +117,10 @@ GoRouter buildAppRouter({
       ),
       GoRoute(
         path: '/settings/appearance',
-        builder: (BuildContext context, GoRouterState state) =>
-            AppearancePage(themeController: themeController),
+        builder: (BuildContext context, GoRouterState state) => AppearancePage(
+          themeController: themeController,
+          initialImportPath: state.uri.queryParameters['import'],
+        ),
       ),
       GoRoute(
         path: '/settings/diagnostics',
