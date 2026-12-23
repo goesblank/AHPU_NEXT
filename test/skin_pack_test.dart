@@ -244,19 +244,24 @@ void main() {
     testWidgets(
       'AppShell ear dock, PrismCard topMascot/sticker, PrismWavyProgress & AppearancePage render cleanly',
       (WidgetTester tester) async {
-        final Directory tmp = await Directory.systemTemp.createTemp(
+        final Directory tmp = Directory.systemTemp.createTempSync(
           'ahpu_skin_ui_',
         );
-        addTearDown(() => tmp.delete(recursive: true));
+        addTearDown(() {
+          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        });
         final PrismSkinStore store = PrismSkinStore(
           rootDirOverride: Directory('${tmp.path}${Platform.pathSeparator}s'),
         );
         final File zip = _writeTestSkinArchive(tmp);
-        final PrismSkinManifest installed = await store.importArchive(zip.path);
+        final PrismSkinManifest? installed = await tester.runAsync(
+          () => store.importArchive(zip.path),
+        );
+        expect(installed, isNotNull);
 
         final PrismThemeController ctrl = PrismThemeController();
         addTearDown(ctrl.dispose);
-        ctrl.applySkinPack(installed);
+        ctrl.applySkinPack(installed!);
 
         await tester.pumpWidget(
           ListenableBuilder(
