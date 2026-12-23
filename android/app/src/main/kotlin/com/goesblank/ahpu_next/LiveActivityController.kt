@@ -218,7 +218,7 @@ object LiveActivityController {
             clearDismissed(appCtx)
         }
 
-        postNotification(appCtx, state, isPreview = false)
+        postNotification(appCtx, state, isPreview = false, payload = payload)
         scheduleNextTick(appCtx, payload, nowCal)
     }
 
@@ -313,7 +313,7 @@ object LiveActivityController {
             )
         }
 
-        val ok = postNotification(appCtx, previewState, isPreview = true)
+        val ok = postNotification(appCtx, previewState, isPreview = true, payload = payload)
         if (ok) {
             val endAt = nowMs + PREVIEW_DURATION_MS
             appCtx.getSharedPreferences(PREFS_STATE, Context.MODE_PRIVATE)
@@ -547,6 +547,7 @@ object LiveActivityController {
         context: Context,
         state: ResolvedLiveState,
         isPreview: Boolean,
+        payload: WidgetPayload? = null,
     ): Boolean {
         ensureChannel(context)
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
@@ -557,6 +558,7 @@ object LiveActivityController {
 
         val contentPi = buildRoutePendingIntent(context, state.targetRoute)
         val dismissPi = buildDismissPendingIntent(context, state.eventKey, isPreview)
+        val skinAvatar = payload?.let { WidgetStore.loadLiveAvatarCircularBitmap(context, it) }
 
         val hasProgress = state.progressMax != null && state.progressValue != null && state.progressMax > 0
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
@@ -579,6 +581,10 @@ object LiveActivityController {
             .setRequestPromotedOngoing(true)
             .setShortCriticalText(state.shortChipText)
             .addAction(0, "收起本次", dismissPi)
+
+        if (skinAvatar != null) {
+            builder.setLargeIcon(skinAvatar)
+        }
 
         if (contentPi != null) {
             builder.setContentIntent(contentPi)

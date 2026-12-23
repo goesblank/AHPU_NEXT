@@ -1,6 +1,7 @@
 package com.goesblank.ahpu_next
 
 import android.Manifest
+import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
@@ -11,6 +12,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.webkit.CookieManager
 import androidx.core.app.ActivityCompat
@@ -51,7 +53,11 @@ class MainActivity : FlutterActivity() {
         private const val NAMESPACE = "com.goesblank.ahpu_next"
         private const val MAX_NATIVE_HTTP_BYTES = 2 * 1024 * 1024
         private const val MAX_NATIVE_DOWNLOAD_BYTES = 200L * 1024 * 1024
+        private const val MAX_PICKED_SKIN_BYTES = 25L * 1024 * 1024
+        private const val MAX_PICKED_IMAGE_BYTES = 12L * 1024 * 1024
         private const val REQ_POST_NOTIFICATIONS = 10086
+        private const val REQ_PICK_SKIN_FILE = 10087
+        private const val REQ_PICK_IMAGE_FILE = 10088
         private val WIDGET_SYNC_REV_KEY = longPreferencesKey("ahpu_widget_sync_rev")
         private val ALLOWED_ROUTES = setOf(
             LiveActivityController.ROUTE_TIMETABLE,
@@ -75,6 +81,7 @@ class MainActivity : FlutterActivity() {
     private var pendingTargetRoute: String? = null
     private var pendingIncomingSkinPath: String? = null
     private var pendingNotifPermissionResult: MethodChannel.Result? = null
+    private var pendingPickFileResult: MethodChannel.Result? = null
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onDestroy() {
@@ -82,7 +89,108 @@ class MainActivity : FlutterActivity() {
         nativeChannel?.setMethodCallHandler(null)
         nativeChannel = null
         pendingNotifPermissionResult = null
+        pendingPickFileResult = null
         super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQ_PICK_SKIN_FILE || requestCode == REQ_PICK_IMAGE_FILE) {
+            val cb = pendingPickFileResult
+            pendingPickFileResult = null
+            if (cb == null) return
+            val isSkin = requestCode == REQ_PICK_SKIN_FILE
+            if (resultCode != Activity.RESULT_OK || data?.data == null) {
+                cb.success(mapOf("ok" to false, "cancelled" to true))
+                return
+            }
+            val uri = data.data!!
+            ioScope.launch {
+                val payload = copyPickedDocumentToCache(uri, isSkin = isSkin)
+                withContext(Dispatchers.Main) {
+                    if (!isFinishing && !isDestroyed) {
+                        runCatching { cb.success(payload) }
+                    }
+                }
+            }
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    private fun queryDisplayName(uri: Uri): String {
+        return runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0)?.trim().orEmpty() else ""
+            }.orEmpty()
+        }.getOrDefault("")
+    }
+
+    private fun copyPickedDocumentToCache(uri: Uri, isSkin: Boolean): Map<String, Any?> {
+        return try {
+            val displayName = queryDisplayName(uri)
+            val maxBytes = if (isSkin) MAX_PICKED_SKIN_BYTES else MAX_PICKED_IMAGE_BYTES
+            val ext = if (isSkin) {
+                ".ahputheme"
+            } else {
+                val lower = displayName.lowercase(Locale.ROOT)
+                when {
+                    lower.endsWith(".png") -> ".png"
+                    lower.endsWith(".webp") -> ".webp"
+                    lower.endsWith(".jpeg") -> ".jpeg"
+                    lower.endsWith(".jpg") -> ".jpg"
+                    else -> ".png"
+                }
+            }
+            val prefix = if (isSkin) "picked_skin_" else "picked_img_"
+            // 清理历史挑选缓存（皮肤保留最近 3 份，图片保留最近 20 份）
+            runCatching {
+                val limit = if (isSkin) 3 else 20
+                val old = cacheDir.listFiles { f -> f.isFile && f.name.startsWith(prefix) }
+                if (old != null && old.size > limit) {
+                    old.sortedByDescending { it.lastModified() }
+                        .drop(limit)
+                        .forEach { runCatching { it.delete() } }
+                }
+            }
+
+            val outFile = File(cacheDir, "$prefix${System.currentTimeMillis()}$ext")
+            val input = contentResolver.openInputStream(uri)
+                ?: return mapOf("ok" to false, "error" to "无法读取所选文件，请尝试从本地下载目录选取")
+
+            input.use { stream ->
+                FileOutputStream(outFile).use { output ->
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = stream.read(buf)
+                        if (read <= 0) break
+                        total += read
+                        if (total > maxBytes) {
+                            output.close()
+                            outFile.delete()
+                            val limitMb = (maxBytes / (1024 * 1024)).toInt()
+                            return mapOf("ok" to false, "error" to "文件体积超过 ${limitMb} MB 上限")
+                        }
+                        output.write(buf, 0, read)
+                    }
+                    output.flush()
+                    if (total <= 0L) {
+                        outFile.delete()
+                        return mapOf("ok" to false, "error" to "所选文件为空")
+                    }
+                }
+            }
+            mapOf(
+                "ok" to true,
+                "path" to outFile.absolutePath,
+                "displayName" to displayName,
+            )
+        } catch (e: SecurityException) {
+            mapOf("ok" to false, "error" to "系统文件选择器未授予读取权限，请改从「下载」或「内部存储」目录选取")
+        } catch (e: Exception) {
+            mapOf("ok" to false, "error" to "读取文件失败：${e.message ?: "未知错误"}")
+        }
     }
 
     override fun onRequestPermissionsResult(
@@ -435,6 +543,48 @@ class MainActivity : FlutterActivity() {
                         val skinPath = pendingIncomingSkinPath
                         pendingIncomingSkinPath = null
                         result.success(skinPath)
+                    }
+                    "pickSkinFile" -> {
+                        if (pendingPickFileResult != null) {
+                            result.success(mapOf("ok" to false, "error" to "已有正在进行的文件选择任务"))
+                        } else {
+                            pendingPickFileResult = result
+                            val launched = runCatching {
+                                val pickIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                    addCategory(Intent.CATEGORY_OPENABLE)
+                                    type = "*/*"
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                @Suppress("DEPRECATION")
+                                startActivityForResult(pickIntent, REQ_PICK_SKIN_FILE)
+                                true
+                            }.getOrDefault(false)
+                            if (!launched) {
+                                pendingPickFileResult = null
+                                result.success(mapOf("ok" to false, "error" to "无法拉起系统文件选择器"))
+                            }
+                        }
+                    }
+                    "pickImageFile" -> {
+                        if (pendingPickFileResult != null) {
+                            result.success(mapOf("ok" to false, "error" to "已有正在进行的图片选择任务"))
+                        } else {
+                            pendingPickFileResult = result
+                            val launched = runCatching {
+                                val pickIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                    addCategory(Intent.CATEGORY_OPENABLE)
+                                    type = "image/*"
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                @Suppress("DEPRECATION")
+                                startActivityForResult(pickIntent, REQ_PICK_IMAGE_FILE)
+                                true
+                            }.getOrDefault(false)
+                            if (!launched) {
+                                pendingPickFileResult = null
+                                result.success(mapOf("ok" to false, "error" to "无法拉起系统相册/文件选择器"))
+                            }
+                        }
                     }
                     else -> result.notImplemented()
                 }

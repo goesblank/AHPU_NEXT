@@ -148,11 +148,26 @@ jobs:
           SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
           SIZE_BYTES=$(stat -c%s "$APK_PATH")
           PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          PREV_TAG=$(git describe --tags --abbrev=0 "${TAG_NAME}^" 2>/dev/null || true)
-          if [ -n "$PREV_TAG" ]; then
-            NOTES=$(git log --pretty=format:"- %s" "${PREV_TAG}..HEAD" | head -n 30)
+          python3 tools/extract_changelog.py \
+            --tag "$TAG_NAME" \
+            --changelog CHANGELOG.md \
+            --out release_notes_raw.md
+          python3 tools/extract_changelog.py \
+            --tag "$TAG_NAME" \
+            --changelog CHANGELOG.md \
+            --sha256 "$SHA256" \
+            --size-bytes "$SIZE_BYTES" \
+            --out release_body.md
+          if [ -s release_notes_raw.md ]; then
+            NOTES=$(cat release_notes_raw.md)
           else
-            NOTES=$(git log --pretty=format:"- %s" -n 15)
+            PREV_TAG=$(git describe --tags --abbrev=0 "${TAG_NAME}^" 2>/dev/null || true)
+            if [ -n "$PREV_TAG" ]; then
+              NOTES=$(git log --pretty=format:"- %s" "${PREV_TAG}..HEAD" | head -n 30)
+            else
+              NOTES=$(git log --pretty=format:"- %s" -n 15)
+            fi
+            printf '%s\n\nSHA-256: `%s`\n' "$NOTES" "$SHA256" > release_body.md
           fi
           export SHA256 SIZE_BYTES PUBLISHED_AT NOTES
           python3 - <<'PY'
@@ -191,7 +206,9 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          name: AHPU Next ${{ github.ref_name }}
+          body_path: release_body.md
+          generate_release_notes: false
           files: |
             build/app/outputs/flutter-apk/app-release.apk
             latest.json

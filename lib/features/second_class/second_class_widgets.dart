@@ -145,9 +145,15 @@ class SecondClassHeroDashboardCard extends StatelessWidget {
 
     final double gradRatio = ov?.progressFor(config) ?? 0.0;
     final int gradPct = (gradRatio * 100).round();
+    final PrismThemeSkin skin = PrismThemeSkin.of(context);
+    final Widget? scSticker = skin.buildCardSticker(
+      context,
+      PrismCardStickerSlot.secondClass,
+    );
 
     return PrismCard(
       padding: const EdgeInsets.all(16),
+      cornerSticker: scSticker,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[

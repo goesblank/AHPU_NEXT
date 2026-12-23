@@ -383,34 +383,47 @@ class AppUpdateService {
   ];
 
   /// 多源并发元数据清单列表：直连 GitHub Raw（无 CDN 滞后，开 VPN 最快）+ 双国内加速代理 + jsDelivr 双节点。
-  static List<({String label, String url})> get manifestSources =>
-      <({String label, String url})>[
-        (
-          label: 'GitHub Raw',
-          url:
-              'https://raw.githubusercontent.com/$kRepoOwner/$kRepoName/$manifestBranch/latest.json',
-        ),
-        (
-          label: 'GHProxy',
-          url:
-              'https://gh-proxy.com/https://raw.githubusercontent.com/$kRepoOwner/$kRepoName/$manifestBranch/latest.json',
-        ),
-        (
-          label: 'GHProxyNet',
-          url:
-              'https://ghproxy.net/https://raw.githubusercontent.com/$kRepoOwner/$kRepoName/$manifestBranch/latest.json',
-        ),
-        (
-          label: 'jsDelivr',
-          url:
-              'https://cdn.jsdelivr.net/gh/$kRepoOwner/$kRepoName@$manifestBranch/latest.json',
-        ),
-        (
-          label: 'Fastly CDN',
-          url:
-              'https://fastly.jsdelivr.net/gh/$kRepoOwner/$kRepoName@$manifestBranch/latest.json',
-        ),
-      ];
+  static List<({String label, String url})> get manifestSources {
+    final int minuteBucket = DateTime.now().millisecondsSinceEpoch ~/ 60000;
+    return <({String label, String url})>[
+      (
+        label: 'GitHub Raw',
+        url:
+            'https://raw.githubusercontent.com/$kRepoOwner/$kRepoName/$manifestBranch/latest.json?v=$minuteBucket',
+      ),
+      (
+        label: 'GHProxy',
+        url:
+            'https://gh-proxy.com/https://raw.githubusercontent.com/$kRepoOwner/$kRepoName/$manifestBranch/latest.json?v=$minuteBucket',
+      ),
+      (
+        label: 'GHProxyNet',
+        url:
+            'https://ghproxy.net/https://raw.githubusercontent.com/$kRepoOwner/$kRepoName/$manifestBranch/latest.json?v=$minuteBucket',
+      ),
+      (
+        label: 'jsDelivr',
+        url:
+            'https://cdn.jsdelivr.net/gh/$kRepoOwner/$kRepoName@$manifestBranch/latest.json',
+      ),
+      (
+        label: 'Fastly CDN',
+        url:
+            'https://fastly.jsdelivr.net/gh/$kRepoOwner/$kRepoName@$manifestBranch/latest.json',
+      ),
+    ];
+  }
+
+  /// 是否为容易存在数小时分支缓存滞后的公共 CDN 源（不可触发提前截断实时源）。
+  @visibleForTesting
+  static bool isCdnCachedManifestSource(String url) {
+    final Uri? uri = Uri.tryParse(url.trim());
+    if (uri == null) return false;
+    final String host = uri.host.toLowerCase();
+    return host == 'cdn.jsdelivr.net' ||
+        host == 'fastly.jsdelivr.net' ||
+        host == 'gcore.jsdelivr.net';
+  }
 
   @visibleForTesting
   static bool isAuthoritativeManifestSource(String url) {
@@ -924,12 +937,26 @@ class AppUpdateService {
       );
     }
 
-    // 2) 常规网络：并发拉取 Dart 清单并择优取最高 semver（避免旧缓存 CDN 抢跑掩盖新版）
-    final AppReleaseInfo? bestManifest = await _collectBestManifest(
+    // 2) 常规网络：并发拉取 Dart 清单并择优取最高 semver（严禁 CDN 旧缓存提前截断权威源）
+    AppReleaseInfo? bestManifest = await _collectBestManifest(
       sources,
       currentVersion: currentVersion,
     );
     if (bestManifest != null) {
+      // 若仅命中公共 CDN（全部实时源失败/超时），追加一次 GitHub API 校正避免跨版本滞后
+      final bool onlyCdn =
+          bestManifest.sourceLabel.contains('jsDelivr') ||
+          bestManifest.sourceLabel.contains('Fastly');
+      if (onlyCdn) {
+        final UpdateCheckResult ghCheck = await _fallbackGitHubApi(
+          currentVersion,
+        );
+        final AppReleaseInfo? ghRel = ghCheck.release;
+        if (ghRel != null && compareSemver(ghRel.tag, bestManifest.tag) > 0) {
+          final AppReleaseInfo? enriched = await _tryEnrichTagManifest(ghRel);
+          bestManifest = enriched ?? ghRel;
+        }
+      }
       final bool isNewer = compareSemver(bestManifest.tag, currentVersion) > 0;
       _log.info(
         'update.check.manifest_hit',
@@ -1005,12 +1032,17 @@ class AppUpdateService {
 
     void onCandidate(AppReleaseInfo? hit) {
       if (hit != null && !winner.isCompleted) {
-        if (best == null || compareSemver(hit.tag, best!.tag) > 0) {
+        final int cmp = best == null ? 1 : compareSemver(hit.tag, best!.tag);
+        if (cmp > 0 ||
+            (cmp == 0 && hit.hasValidSha256 && !(best?.hasValidSha256 ?? false))) {
           best = hit;
         }
-        if (compareSemver(best!.tag, currentVersion) > 0) {
+        final bool fromCdn =
+            hit.sourceLabel.contains('jsDelivr') ||
+            hit.sourceLabel.contains('Fastly');
+        if (!fromCdn && compareSemver(best!.tag, currentVersion) > 0) {
           settleTimer?.cancel();
-          settleTimer = Timer(const Duration(milliseconds: 250), done);
+          settleTimer = Timer(const Duration(milliseconds: 350), done);
         }
       }
       pending--;
@@ -1307,9 +1339,10 @@ class AppUpdateService {
 
   /// 并发请求多个元数据清单源并按「最高语义化版本」择优返回：
   ///
-  /// - 任一源返回比当前版本更新的发行版时，仅短等 350ms 合并同期响应后立即胜出；
-  /// - 若 CDN 率先返回 `<= currentVersion` 的旧缓存，保留最多 1.8 秒等待直连/非缓存源
-  ///   （如 `raw.githubusercontent.com`、`gh-proxy.com`）纠偏，彻底杜绝旧缓存误报“已是最新”。
+  /// - 仅当权威实时源（`raw.githubusercontent.com` / `api.github.com`）或非 CDN 反代源已返回时，
+  ///   才允许短等收敛（350–500ms）；
+  /// - 若仅有公共 CDN（`jsDelivr` / `Fastly`）率先返回，**即便其版本高于当前版本（如跳版场景）
+  ///   也绝不提前截断**，必须保留最多 2.4 秒等待实时源返回真正的最新版本，杜绝“逐版本更新”。
   Future<AppReleaseInfo?> _collectBestManifest(
     List<({String label, String url})> sources, {
     required String currentVersion,
@@ -1322,6 +1355,7 @@ class AppUpdateService {
     );
     int pending = sources.length;
     AppReleaseInfo? best;
+    bool hasFreshResponse = false;
     Timer? settleTimer;
 
     void cancelAllRemaining() {
@@ -1352,21 +1386,29 @@ class AppUpdateService {
       ({String label, String url}) src,
     ) {
       if (result != null && !winner.isCompleted) {
-        final bool improved =
-            best == null || compareSemver(result.tag, best!.tag) > 0;
-        if (improved) {
+        final int cmp = best == null ? 1 : compareSemver(result.tag, best!.tag);
+        if (cmp > 0 ||
+            (cmp == 0 &&
+                result.hasValidSha256 &&
+                !(best?.hasValidSha256 ?? false))) {
           best = result;
+        }
+        final bool isCdn = isCdnCachedManifestSource(src.url);
+        final bool isAuth = isAuthoritativeManifestSource(src.url);
+        if (!isCdn) {
+          hasFreshResponse = true;
         }
         final bool foundNewer =
             best != null && compareSemver(best!.tag, currentVersion) > 0;
-        if (foundNewer) {
+        if (isAuth) {
           scheduleSettle(const Duration(milliseconds: 350));
-        } else if (isAuthoritativeManifestSource(src.url)) {
-          scheduleSettle(const Duration(milliseconds: 350));
+        } else if (hasFreshResponse && foundNewer) {
+          scheduleSettle(const Duration(milliseconds: 500));
         } else if (settleTimer == null) {
-          final Duration grace = _manifestTimeout < const Duration(milliseconds: 1800)
+          final Duration grace =
+              _manifestTimeout < const Duration(milliseconds: 2400)
               ? _manifestTimeout
-              : const Duration(milliseconds: 1800);
+              : const Duration(milliseconds: 2400);
           scheduleSettle(grace);
         }
       }
@@ -1439,6 +1481,7 @@ class AppUpdateService {
     final Completer<AppReleaseInfo?> winner = Completer<AppReleaseInfo?>();
     int pending = targets.length;
     AppReleaseInfo? best;
+    bool hasFreshResponse = false;
     Timer? settleTimer;
     final List<String> diagnostics = <String>[];
 
@@ -1467,18 +1510,30 @@ class AppUpdateService {
       ({String label, String url, bool isGitHubApi}) target,
     ) {
       if (parsed != null && !winner.isCompleted) {
-        if (best == null || compareSemver(parsed.tag, best!.tag) > 0) {
+        final int cmp = best == null ? 1 : compareSemver(parsed.tag, best!.tag);
+        if (cmp > 0 ||
+            (cmp == 0 &&
+                parsed.hasValidSha256 &&
+                !(best?.hasValidSha256 ?? false))) {
           best = parsed;
+        }
+        final bool isCdn = isCdnCachedManifestSource(target.url);
+        final bool isAuth =
+            target.isGitHubApi || isAuthoritativeManifestSource(target.url);
+        if (!isCdn) {
+          hasFreshResponse = true;
         }
         final bool foundNewer =
             best != null && compareSemver(best!.tag, currentVersion) > 0;
-        if (foundNewer || isAuthoritativeManifestSource(target.url)) {
+        if (isAuth) {
           scheduleSettle(const Duration(milliseconds: 350));
+        } else if (hasFreshResponse && foundNewer) {
+          scheduleSettle(const Duration(milliseconds: 500));
         } else if (settleTimer == null) {
           final Duration grace =
-              _manifestTimeout < const Duration(milliseconds: 1500)
+              _manifestTimeout < const Duration(milliseconds: 2400)
               ? _manifestTimeout
-              : const Duration(milliseconds: 1500);
+              : const Duration(milliseconds: 2400);
           scheduleSettle(grace);
         }
       }
@@ -1612,6 +1667,46 @@ class AppUpdateService {
             : '检查更新失败，请检查网络连接后重试',
       );
     }
+  }
+
+  /// 当 GitHub Releases API 检出比 CDN 更高的新版本时，尝试拉取该 tag 资产中的 `latest.json`
+  /// 以补全 `sha256` 与国内加速镜像前缀，确保跨版本直达的同时依然支持国内高速强校验下载。
+  Future<AppReleaseInfo?> _tryEnrichTagManifest(AppReleaseInfo ghRel) async {
+    final String tag = ghRel.tag.trim();
+    if (tag.isEmpty) return null;
+    final String directUrl =
+        'https://github.com/$kRepoOwner/$kRepoName/releases/download/$tag/latest.json';
+    final List<({String label, String url})> urls =
+        <({String label, String url})>[
+          for (final String p in defaultMirrorPrefixes)
+            (label: 'Release 清单加速', url: '$p$directUrl'),
+          (label: 'GitHub Release 清单', url: directUrl),
+        ];
+    for (final ({String label, String url}) u in urls) {
+      try {
+        final Response<dynamic> res = await _dio
+            .get<dynamic>(
+              u.url,
+              options: Options(
+                sendTimeout: const Duration(seconds: 4),
+                receiveTimeout: const Duration(seconds: 4),
+                responseType: ResponseType.plain,
+                validateStatus: (int? s) => s != null && s < 500,
+              ),
+            )
+            .timeout(const Duration(seconds: 4));
+        if (res.statusCode == 200) {
+          final AppReleaseInfo? parsed = AppReleaseInfo.fromManifestJson(
+            res.data,
+            sourceLabel: u.label,
+          );
+          if (parsed != null && compareSemver(parsed.tag, tag) == 0) {
+            return parsed;
+          }
+        }
+      } catch (_) {}
+    }
+    return null;
   }
 
   static Future<void> _safeDelete(File f) async {

@@ -242,7 +242,8 @@ class _SecondClassDetailPageState extends State<SecondClassDetailPage> {
             ? null
             : (_act.signInLimit == 0 ? '无限制' : '${_act.signInLimit} 次');
 
-        return Scaffold(
+        return PrismPageScaffold(
+          skinPage: PrismSkinPage.secondClass,
           appBar: AppBar(
             title: const Text('活动详情'),
             actions: <Widget>[

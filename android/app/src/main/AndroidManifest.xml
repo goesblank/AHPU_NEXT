@@ -260,26 +260,48 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- 支持从 QQ / 微信 / 文件管理器直接点击 .ahputheme 皮肤包一键导入 -->
+        <!-- 支持从 QQ / 微信 / 文件管理器直接点击或分享 .ahputheme 皮肤包一键导入 -->
         <activity
             android:name=".SkinImportActivity"
             android:exported="true"
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <!-- 1. 精确 .ahputheme 后缀直达（Android 12+ pathSuffix 免疫多点路径，Android 7-11 多点 pathPattern 兜底） -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="content" android:mimeType="*/*" android:pathPattern=".*\\.ahputheme" />
-                <data android:scheme="file" android:mimeType="*/*" android:pathPattern=".*\\.ahputheme" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathSuffix=".ahputheme" />
+                <data android:pathPattern=".*\\.ahputheme" />
+                <data android:pathPattern=".*\\..*\\.ahputheme" />
+                <data android:pathPattern=".*\\..*\\..*\\.ahputheme" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.ahputheme" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.ahputheme" />
             </intent-filter>
+            <!-- 2. QQ / 微信「用其他应用打开」通用二进制与压缩包流兜底（不透明 content:// URI 也能稳定唤起） -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="content" android:host="*" android:pathPattern=".*\\.ahputheme" />
-                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.ahputheme" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+            </intent-filter>
+            <!-- 3. QQ / 微信「转发 / 分享给其他应用」直达导入 -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
 

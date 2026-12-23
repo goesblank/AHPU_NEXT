@@ -1,0 +1,197 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/goesblank/AHPU_NEXT/blob/main/docs/skin-manifest.schema.json",
+  "title": "AHPU Next .ahputheme Skin Pack Manifest (Schema v2)",
+  "description": "Machine-readable specification for AHPU Next PrismSkinEngine v2 custom theme packs (.ahputheme ZIP archives). Forward/backward compatible: unknown top-level keys are safely ignored by the runtime.",
+  "type": "object",
+  "required": ["id", "name"],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2,
+      "default": 2,
+      "description": "Manifest schema version. Always use 2 for full-coverage packs."
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{1,47}$",
+      "description": "Unique lowercase skin identifier (2-48 chars). Built-in IDs are automatically prefixed with ext_ on import."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "description": "Display title shown in the Appearance & Skin Center."
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 160,
+      "description": "Short description displayed on the skin preview card and import sheet."
+    },
+    "author": {
+      "type": "string",
+      "maxLength": 40,
+      "description": "Creator attribution."
+    },
+    "seedPreset": {
+      "type": "string",
+      "enum": ["oceanBlue", "amberOrange", "jadeGreen", "roseRed", "indigoPurple", "slateInk"],
+      "default": "oceanBlue",
+      "description": "Fallback seed preset when customSeedArgb is omitted."
+    },
+    "customSeedArgb": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295,
+      "description": "32-bit ARGB integer for custom theme accent color (e.g., 0xFF5BA8F7 = 4284197111). Automatically WCAG AA calibrated."
+    },
+    "colorStyle": {
+      "type": "string",
+      "enum": ["vibrant", "tinted", "soft"],
+      "default": "tinted",
+      "description": "Palette surface saturation style."
+    },
+    "preferredMode": {
+      "type": ["string", "null"],
+      "enum": ["system", "light", "dark", null],
+      "description": "Optional preferred light/dark mode applied when activating this skin."
+    },
+    "pureBlackDark": {
+      "type": "boolean",
+      "default": false,
+      "description": "Enable true #000000 OLED dark surfaces."
+    },
+    "surfaceStyle": {
+      "type": "string",
+      "enum": ["elevated", "outlined"],
+      "default": "outlined",
+      "description": "Card elevation vs hairline border style."
+    },
+    "cardOpacity": {
+      "type": "number",
+      "minimum": 0.55,
+      "maximum": 1.0,
+      "default": 0.84,
+      "description": "Translucent card surface opacity over full-screen wallpaper."
+    },
+    "dockEarStyle": {
+      "type": "string",
+      "enum": ["none", "cat", "round", "bunny"],
+      "default": "none",
+      "description": "Silhouette ear accent drawn above the active floating bottom dock pill."
+    },
+    "headerGreeting": {
+      "type": ["string", "null"],
+      "maxLength": 48,
+      "description": "Optional speech bubble greeting shown next to home header character art."
+    },
+    "emptyNoClassText": {
+      "type": ["string", "null"],
+      "maxLength": 64,
+      "description": "Optional playful copy shown when there are no classes today / on weekends."
+    },
+    "assets": {
+      "type": "object",
+      "description": "Relative asset file paths inside the .ahputheme ZIP archive (.png/.jpg/.jpeg/.webp only; max 25 MB total, 6 MB per file, 40 files max).",
+      "properties": {
+        "coverImage": {
+          "type": "string",
+          "description": "Skin library & import preview banner (recommended 16:9 or 1:1, >= 600px)."
+        },
+        "globalBackground": {
+          "type": "string",
+          "description": "Full-screen soft wallpaper covering Home, Timetable, Second Class and secondary pages (recommended 1080x2340 portrait)."
+        },
+        "timetableBackground": {
+          "type": "string",
+          "description": "Optional dedicated timetable wallpaper overriding globalBackground on timetable pages."
+        },
+        "backgroundTile": {
+          "type": "boolean",
+          "default": false,
+          "description": "Repeat globalBackground as a seamless pattern instead of BoxFit.cover."
+        },
+        "backgroundScrimAlpha": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 0.75,
+          "default": 0.12,
+          "description": "Soft veil alpha blended over wallpaper for text legibility (auto-boosted in dark mode)."
+        },
+        "homeHeaderArt": {
+          "type": "string",
+          "description": "Transparent PNG character illustration in the home top header (recommended height 160-240px)."
+        },
+        "studyHeaderArt": {
+          "type": "string",
+          "description": "Optional transparent PNG character illustration for the Study tab header."
+        },
+        "profileHeaderArt": {
+          "type": "string",
+          "description": "Optional transparent PNG character illustration for the Profile tab header."
+        },
+        "heroCardMascot": {
+          "type": "string",
+          "description": "Transparent PNG mascot peeking over the top edge of the primary Today Timetable card (recommended 360x180 transparent PNG)."
+        },
+        "dockBackground": {
+          "type": "string",
+          "description": "Optional texture overlaid inside the floating bottom dock."
+        },
+        "progressThumbArt": {
+          "type": "string",
+          "description": "Square avatar PNG used on wavy progress bars AND as the circular avatar (setLargeIcon) on expanded Android 16 Live Update cards (recommended 256x256)."
+        },
+        "cardCornerSticker": {
+          "type": "string",
+          "description": "Fallback corner sticker PNG when a specific cardStickers slot is omitted."
+        },
+        "navIcons": {
+          "type": "object",
+          "description": "Custom bottom navigation dock icons keyed by tab ID.",
+          "properties": {
+            "home": { "$ref": "#/$defs/navIconSlot" },
+            "study": { "$ref": "#/$defs/navIconSlot" },
+            "profile": { "$ref": "#/$defs/navIconSlot" }
+          }
+        },
+        "cardStickers": {
+          "type": "object",
+          "description": "Module-specific corner sticker PNGs (recommended 256x256 transparent PNG; also used as optional desktop widget corner badge).",
+          "properties": {
+            "weather": { "type": "string" },
+            "electricity": { "type": "string" },
+            "exam": { "type": "string" },
+            "bulletin": { "type": "string" },
+            "secondClass": { "type": "string" }
+          }
+        },
+        "emptyStateArts": {
+          "type": "object",
+          "description": "Empty-state character illustrations keyed by PrismEmptyScene.",
+          "properties": {
+            "noClassToday": { "type": "string" },
+            "weekendFree": { "type": "string" },
+            "noExam": { "type": "string" },
+            "noSearchResult": { "type": "string" },
+            "noNotice": { "type": "string" }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "skinPages": {
+      "description": "Canonical PrismSkinPage enum values supported by PrismPageScaffold.",
+      "enum": ["home", "study", "profile", "timetable", "academic", "secondClass", "electricity"]
+    },
+    "navIconSlot": {
+      "type": "object",
+      "properties": {
+        "idleAsset": { "type": "string" },
+        "activeAsset": { "type": "string" }
+      }
+    }
+  }
+}

@@ -348,6 +348,10 @@ class PrismSkinStore extends ChangeNotifier {
       'sticker_electricity',
     );
     final String? examSticker = await copySlot('stickerExam', 'sticker_exam');
+    final String? secondClassSticker = await copySlot(
+      'stickerSecondClass',
+      'sticker_second_class',
+    );
 
     final Map<String, PrismSkinNavIconSlot> navIcons =
         <String, PrismSkinNavIconSlot>{
@@ -377,6 +381,7 @@ class PrismSkinStore extends ChangeNotifier {
       PrismCardStickerSlot.weather.name: ?weatherSticker,
       PrismCardStickerSlot.electricity.name: ?elecSticker,
       PrismCardStickerSlot.exam.name: ?examSticker,
+      PrismCardStickerSlot.secondClass.name: ?secondClassSticker,
     };
 
     final PrismSkinManifest manifest = PrismSkinManifest(

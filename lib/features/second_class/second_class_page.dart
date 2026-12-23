@@ -600,7 +600,8 @@ class _SecondClassPageState extends State<SecondClassPage>
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.secondClass,
       appBar: AppBar(
         title: const Text('第二课堂'),
         actions: <Widget>[

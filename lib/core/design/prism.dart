@@ -2,6 +2,7 @@
 library;
 
 export 'prism_motion.dart';
+export 'prism_page_scaffold.dart';
 export 'prism_palette.dart';
 export 'prism_shadows.dart';
 export 'prism_skin.dart';

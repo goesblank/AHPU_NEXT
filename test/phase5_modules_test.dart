@@ -1322,6 +1322,58 @@ void main() {
       expect(quorumRes.isNewer, isTrue);
       expect(quorumRes.release?.tag, 'v0.1.5');
 
+      // 场景 1b（跨版本跳升防截胡）：当前 v0.1.10，CDN 15ms 返回旧缓存 v0.1.11（> 当前版本），
+      // 权威源 550ms 返回真正最新版 v0.1.12 -> 严禁 CDN 在 350ms 截胡，必须一步直达 v0.1.12
+      final Dio skipVersionDio = Dio();
+      skipVersionDio.httpClientAdapter = _FakeUpdateAdapter((
+        RequestOptions opts,
+      ) async {
+        final String u = opts.uri.toString();
+        if (u.contains('cdn.jsdelivr.net')) {
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+          return ResponseBody.fromString(
+            jsonEncode(<String, Object?>{
+              'tag': 'v0.1.11',
+              'name': 'AHPU Next v0.1.11',
+              'apkUrl':
+                  'https://github.com/goesblank/AHPU_NEXT/releases/download/v0.1.11/app-release.apk',
+            }),
+            200,
+          );
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 550));
+        return ResponseBody.fromString(
+          jsonEncode(<String, Object?>{
+            'tag': 'v0.1.12',
+            'name': 'AHPU Next v0.1.12',
+            'apkUrl':
+                'https://github.com/goesblank/AHPU_NEXT/releases/download/v0.1.12/app-release.apk',
+          }),
+          200,
+        );
+      });
+      final AppUpdateService skipSvc = AppUpdateService(
+        dio: skipVersionDio,
+        cache: HotCache.inMemory(),
+        versionProvider: () async => '0.1.10',
+        manifestTimeout: const Duration(seconds: 4),
+        nativeHttpGet: (_, {headers = const <String, String>{}, timeout = const Duration(seconds: 4)}) async => null,
+      );
+      final UpdateCheckResult skipRes = await skipSvc.checkLatest(
+        overrideManifestSources: const <({String label, String url})>[
+          (
+            label: 'jsDelivr',
+            url: 'https://cdn.jsdelivr.net/gh/test/repo@release-meta/latest.json',
+          ),
+          (
+            label: 'GitHub Raw',
+            url: 'https://raw.githubusercontent.com/test/repo/release-meta/latest.json',
+          ),
+        ],
+      );
+      expect(skipRes.isNewer, isTrue);
+      expect(skipRes.release?.tag, 'v0.1.12');
+
       // 场景 2：开 VPN 导致 Dart 层全部抛出 HandshakeException -> 自动切 Android 原生通道检出新版
       final Dio brokenVpnDio = Dio();
       brokenVpnDio.httpClientAdapter = _FakeUpdateAdapter((

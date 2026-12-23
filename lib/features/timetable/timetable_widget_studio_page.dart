@@ -132,7 +132,8 @@ class _TimetableWidgetSettingsPageState
     final PrismPalette p = PrismPalette.of(context);
     final String sizeDisplay = _selectedSize.replaceAll('x', '×');
 
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.timetable,
       appBar: AppBar(
         title: const Text('桌面小组件'),
         actions: <Widget>[

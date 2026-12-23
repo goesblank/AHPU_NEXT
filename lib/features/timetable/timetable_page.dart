@@ -204,7 +204,8 @@ class _TimetablePageState extends State<TimetablePage> {
     final AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(now);
     final int currentWeek = sem.weekOf(now).clamp(1, sem.maxWeeks);
 
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.timetable,
       appBar: AppBar(
         automaticallyImplyLeading: false,
         titleSpacing: 12,
@@ -390,21 +391,19 @@ class _TimetablePageState extends State<TimetablePage> {
           const SizedBox(width: 12),
         ],
       ),
-      body: PrismSkinBackgroundLayer(
-        page: PrismSkinPage.timetable,
-        child: ListenableBuilder(
-          listenable: widget.controller,
-          builder: (BuildContext context, _) {
-            final TimetableSnapshot? snap = widget.controller.snapshot;
-            final bool showWeekend = widget.controller.showWeekend;
-            final int dayCount = showWeekend ? 7 : 5;
+      body: ListenableBuilder(
+        listenable: widget.controller,
+        builder: (BuildContext context, _) {
+          final TimetableSnapshot? snap = widget.controller.snapshot;
+          final bool showWeekend = widget.controller.showWeekend;
+          final int dayCount = showWeekend ? 7 : 5;
 
-            return Column(
-              children: <Widget>[
-                if (widget.controller.loading)
-                  LinearProgressIndicator(minHeight: 2, color: p.accent),
-                _buildWeekSwitchBar(
-                  p: p,
+          return Column(
+            children: <Widget>[
+              if (widget.controller.loading)
+                LinearProgressIndicator(minHeight: 2, color: p.accent),
+              _buildWeekSwitchBar(
+                p: p,
                 sem: sem,
                 snap: snap,
                 currentWeek: currentWeek,
@@ -467,7 +466,6 @@ class _TimetablePageState extends State<TimetablePage> {
             ],
           );
         },
-        ),
       ),
     );
   }

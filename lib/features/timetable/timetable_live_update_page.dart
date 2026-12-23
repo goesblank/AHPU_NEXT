@@ -143,7 +143,8 @@ class _TimetableLiveUpdateSettingsPageState
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.timetable,
       appBar: AppBar(
         title: const Text('课表实况通知'),
         actions: <Widget>[

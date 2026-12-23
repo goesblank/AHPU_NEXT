@@ -186,7 +186,8 @@ class _ExamsPageState extends State<ExamsPage> {
     final DateTime now = DateTime.now();
     final DateTime todayStart = DateTime(now.year, now.month, now.day);
 
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.timetable,
       appBar: AppBar(
         title: const Text('考试安排'),
         actions: <Widget>[

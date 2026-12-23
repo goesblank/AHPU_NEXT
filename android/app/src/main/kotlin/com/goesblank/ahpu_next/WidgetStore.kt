@@ -1,6 +1,14 @@
 package com.goesblank.ahpu_next
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
+import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -56,6 +64,18 @@ data class WidgetElectricity(
     val roomLabel: String = "",
     val recordedAt: String = "",
 )
+
+data class WidgetSkinVisuals(
+    val skinId: String = "",
+    val backgroundPath: String = "",
+    val stickerPath: String = "",
+    val liveAvatarPath: String = "",
+    val scrimAlpha: Float = 0.14f,
+) {
+    val hasBackground: Boolean get() = backgroundPath.isNotEmpty()
+    val hasSticker: Boolean get() = stickerPath.isNotEmpty()
+    val hasLiveAvatar: Boolean get() = liveAvatarPath.isNotEmpty()
+}
 
 data class WidgetPrefs(
     val layoutMode: String = LAYOUT_FOCUS_TIMELINE,
@@ -121,6 +141,7 @@ data class WidgetPayload(
     val prefs: WidgetPrefs,
     val weather: WidgetWeather,
     val electricity: WidgetElectricity = WidgetElectricity(),
+    val skin: WidgetSkinVisuals = WidgetSkinVisuals(),
     val todayExams: List<WidgetExam>,
     val tomorrowExams: List<WidgetExam>,
     val upcomingExams: List<WidgetExam>,
@@ -234,6 +255,16 @@ object WidgetStore {
             recordedAt = elecObj?.optString("recordedAt", "").orEmpty(),
         )
 
+        val skinObj = root.optJSONObject("skin")
+        val rawScrim = skinObj?.optDouble("scrimAlpha", 0.14) ?: 0.14
+        val skin = WidgetSkinVisuals(
+            skinId = skinObj?.optString("skinId", "").orEmpty().trim(),
+            backgroundPath = skinObj?.optString("backgroundPath", "").orEmpty().trim(),
+            stickerPath = skinObj?.optString("stickerPath", "").orEmpty().trim(),
+            liveAvatarPath = skinObj?.optString("liveAvatarPath", "").orEmpty().trim(),
+            scrimAlpha = (if (rawScrim.isFinite()) rawScrim else 0.14).toFloat().coerceIn(0.0f, 0.75f),
+        )
+
         val todayList = parseCourses(root.optJSONArray("today"))
         val tomorrowList = parseCourses(root.optJSONArray("tomorrow"))
         val todayTitle = root.optString("todayTitle", "今天")
@@ -263,6 +294,7 @@ object WidgetStore {
             prefs = prefs,
             weather = weather,
             electricity = electricity,
+            skin = skin,
             todayExams = parseExams(root.optJSONArray("todayExams")),
             tomorrowExams = parseExams(root.optJSONArray("tomorrowExams")),
             upcomingExams = parseExams(root.optJSONArray("upcomingExams")),
@@ -369,6 +401,80 @@ object WidgetStore {
         val m = parts[1].toIntOrNull() ?: return 0
         if (h !in 0..23 || m !in 0..59) return 0
         return h * 60 + m
+    }
+
+    /** 安全解码并等比压缩桌面小组件皮肤壁纸（最长边 ≤ 480px，防触发 Binder 1MB 限制）。 */
+    fun loadWidgetBackgroundBitmap(context: Context, payload: WidgetPayload): Bitmap? =
+        decodeBoundedBitmap(context, payload.skin.backgroundPath, maxDim = 480)
+
+    /** 安全解码桌面小组件右下角角色小贴纸（最长边 ≤ 120px）。 */
+    fun loadWidgetStickerBitmap(context: Context, payload: WidgetPayload): Bitmap? =
+        decodeBoundedBitmap(context, payload.skin.stickerPath, maxDim = 120)
+
+    /** 安全解码并裁切 96×96 圆形角色头像，供 Android 16 实况通知展开卡 `setLargeIcon` 使用。 */
+    fun loadLiveAvatarCircularBitmap(context: Context, payload: WidgetPayload): Bitmap? {
+        val raw = decodeBoundedBitmap(context, payload.skin.liveAvatarPath, maxDim = 128) ?: return null
+        val size = 96
+        return try {
+            val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val clip = Path().apply {
+                addOval(RectF(0f, 0f, size.toFloat(), size.toFloat()), Path.Direction.CW)
+            }
+            canvas.clipPath(clip)
+            val cropSide = minOf(raw.width, raw.height).coerceAtLeast(1)
+            val left = (raw.width - cropSide) / 2
+            val top = (raw.height - cropSide) / 2
+            val srcRect = Rect(left, top, left + cropSide, top + cropSide)
+            val dstRect = Rect(0, 0, size, size)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(raw, srcRect, dstRect, paint)
+            out
+        } catch (_: Throwable) {
+            null
+        } finally {
+            raw.recycle()
+        }
+    }
+
+    private fun decodeBoundedBitmap(context: Context, rawPath: String, maxDim: Int): Bitmap? {
+        if (rawPath.isBlank()) return null
+        return runCatching {
+            val file = File(rawPath).canonicalFile
+            val appRoot = (context.filesDir.parentFile ?: context.filesDir).canonicalFile
+            if (!file.isFile || !file.path.startsWith(appRoot.path + File.separator)) {
+                return null
+            }
+            val bytes = file.length()
+            if (bytes <= 0L || bytes > 6L * 1024L * 1024L) return null
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.path, bounds)
+            val w = bounds.outWidth
+            val h = bounds.outHeight
+            if (w <= 0 || h <= 0) return null
+
+            var sample = 1
+            while ((w / sample) > maxDim * 2 || (h / sample) > maxDim * 2) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val decoded = BitmapFactory.decodeFile(file.path, opts) ?: return null
+            val maxCur = maxOf(decoded.width, decoded.height)
+            if (maxCur <= maxDim) {
+                decoded
+            } else {
+                val scale = maxDim.toFloat() / maxCur.toFloat()
+                val tw = (decoded.width * scale).toInt().coerceAtLeast(1)
+                val th = (decoded.height * scale).toInt().coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(decoded, tw, th, true)
+                if (scaled !== decoded) decoded.recycle()
+                scaled
+            }
+        }.getOrNull()
     }
 
     private fun emptyPayload(): WidgetPayload = WidgetPayload(

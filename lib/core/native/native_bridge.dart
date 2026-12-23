@@ -82,6 +82,25 @@ class NativeDownloadResult {
   final String? error;
 }
 
+/// Android 原生 SAF 文件/图片选择结果（零存储权限直读流式拷贝至私有缓存）。
+class NativePickedFile {
+  const NativePickedFile({
+    required this.ok,
+    this.path = '',
+    this.displayName = '',
+    this.cancelled = false,
+    this.unsupported = false,
+    this.error,
+  });
+
+  final bool ok;
+  final String path;
+  final String displayName;
+  final bool cancelled;
+  final bool unsupported;
+  final String? error;
+}
+
 /// Android 16 实况通知（Live Updates）系统能力快照。
 class LiveUpdateCapability {
   const LiveUpdateCapability({
@@ -171,6 +190,33 @@ class NativeBridge {
       return null;
     } catch (_) {
       return null;
+    }
+  }
+
+  /// 调用 Android 原生 SAF（`ACTION_OPEN_DOCUMENT` + `*/*`）零权限选择 `.ahputheme` / `.zip` 皮肤包。
+  Future<NativePickedFile> pickSkinFile() => _invokeNativePick('pickSkinFile');
+
+  /// 调用 Android 原生 SAF（`ACTION_OPEN_DOCUMENT` + `image/*`）零权限选择 DIY 皮肤图片素材。
+  Future<NativePickedFile> pickImageFile() => _invokeNativePick('pickImageFile');
+
+  Future<NativePickedFile> _invokeNativePick(String method) async {
+    try {
+      final Map<Object?, Object?>? raw = await _channel
+          .invokeMapMethod<Object?, Object?>(method);
+      if (raw == null) {
+        return const NativePickedFile(ok: false, unsupported: true);
+      }
+      return NativePickedFile(
+        ok: raw['ok'] == true,
+        path: '${raw['path'] ?? ''}'.trim(),
+        displayName: '${raw['displayName'] ?? ''}'.trim(),
+        cancelled: raw['cancelled'] == true,
+        error: raw['error']?.toString(),
+      );
+    } on MissingPluginException {
+      return const NativePickedFile(ok: false, unsupported: true);
+    } catch (e) {
+      return NativePickedFile(ok: false, error: '$e');
     }
   }
 

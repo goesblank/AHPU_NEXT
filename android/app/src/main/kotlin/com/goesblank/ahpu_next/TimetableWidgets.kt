@@ -1,12 +1,15 @@
 package com.goesblank.ahpu_next
 
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
+import androidx.glance.Image
+import androidx.glance.ImageProvider
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -18,6 +21,7 @@ import androidx.glance.color.ColorProvider
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
+import androidx.glance.layout.ContentScale
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxHeight
@@ -33,7 +37,7 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider as GlanceColorProvider
 import java.util.Calendar
 
-/** 动态小组件主题与通透材质色板（实时响应 跟随系统/浅色/深色、不透明度与课表配色同步）。 */
+/** 动态小组件主题与通透材质色板（实时响应 跟随系统/浅色/深色、不透明度、课表配色与皮肤壁纸同步）。 */
 private class WidgetPalette(
     private val themeMode: String,
     opacity: Float,
@@ -41,10 +45,14 @@ private class WidgetPalette(
     paletteArgbs: List<Long>,
     syncPalette: Boolean,
     pureBlackDark: Boolean = false,
+    hasSkinBg: Boolean = false,
+    skinScrimAlpha: Float = 0.14f,
 ) {
     private val op = opacity.coerceIn(0.40f, 1.0f)
-    private val tileOp = (op * 0.94f).coerceIn(0.48f, 1.0f)
-    private val subOp = (op * 0.90f).coerceIn(0.46f, 1.0f)
+    private val surfaceDayOp = if (hasSkinBg) (op * 0.24f).coerceIn(0.10f, 0.36f) else op
+    private val surfaceNightOp = if (hasSkinBg) (op * 0.50f).coerceIn(0.28f, 0.65f) else op
+    private val tileOp = if (hasSkinBg) (op * 0.84f).coerceIn(0.62f, 0.90f) else (op * 0.94f).coerceIn(0.48f, 1.0f)
+    private val subOp = if (hasSkinBg) (op * 0.78f).coerceIn(0.56f, 0.86f) else (op * 0.90f).coerceIn(0.46f, 1.0f)
     private val accentColor = if ((accentArgb and 0xFF000000L) == 0L) {
         Color(0xFF0082EF)
     } else {
@@ -75,8 +83,14 @@ private class WidgetPalette(
     }
 
     val surface: GlanceColorProvider = pair(
-        day = Color(0xFFFFFFFF).copy(alpha = op),
-        night = Color(if (pureBlackDark) 0xFF000000 else 0xFF161B26).copy(alpha = op),
+        day = Color(0xFFFFFFFF).copy(alpha = surfaceDayOp),
+        night = Color(if (pureBlackDark) 0xFF000000 else 0xFF161B26).copy(alpha = surfaceNightOp),
+    )
+    val skinScrim: GlanceColorProvider = pair(
+        day = Color(0xFFFFFFFF).copy(alpha = skinScrimAlpha.coerceIn(0.0f, 0.55f)),
+        night = Color(if (pureBlackDark) 0xFF000000 else 0xFF0E131D).copy(
+            alpha = (skinScrimAlpha + 0.36f).coerceIn(0.32f, 0.78f),
+        ),
     )
     val tile: GlanceColorProvider = pair(
         day = Color(0xFFF2F5FC).copy(alpha = tileOp),
@@ -172,7 +186,10 @@ private data class WidgetRuntimeState(
             (effectiveTomorrow.isNotEmpty() || effectiveTomorrowExams.isNotEmpty())
 }
 
-private fun resolveWidgetRuntimeState(payload: WidgetPayload): WidgetRuntimeState {
+private fun resolveWidgetRuntimeState(
+    payload: WidgetPayload,
+    hasSkinBg: Boolean = false,
+): WidgetRuntimeState {
     val cal = Calendar.getInstance()
     val todayIso = WidgetRefreshScheduler.formatIsoDate(cal)
     val nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
@@ -186,6 +203,8 @@ private fun resolveWidgetRuntimeState(payload: WidgetPayload): WidgetRuntimeStat
         paletteArgbs = payload.paletteArgbs,
         syncPalette = payload.prefs.syncPalette,
         pureBlackDark = payload.prefs.pureBlackDark,
+        hasSkinBg = hasSkinBg,
+        skinScrimAlpha = payload.skin.scrimAlpha,
     )
     val baseWeather = if (payload.prefs.showWeather) {
         payload.weather
@@ -354,12 +373,72 @@ private fun buildExamMeta(exam: WidgetExam): String {
     ).joinToString(" · ")
 }
 
+/** 桌面小组件全覆盖皮肤底图 + 明暗自适应遮罩 + 右下角角色小贴纸统一容器。 */
+@Composable
+private fun WidgetSkinRootFrame(
+    bgBitmap: Bitmap?,
+    stickerBitmap: Bitmap?,
+    pal: WidgetPalette,
+    content: @Composable () -> Unit,
+) {
+    if (bgBitmap == null && stickerBitmap == null) {
+        content()
+        return
+    }
+    Box(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .cornerRadius(22.dp),
+    ) {
+        if (bgBitmap != null) {
+            Image(
+                provider = ImageProvider(bgBitmap),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = GlanceModifier
+                    .fillMaxSize()
+                    .cornerRadius(22.dp),
+            )
+            Box(
+                modifier = GlanceModifier
+                    .fillMaxSize()
+                    .background(pal.skinScrim)
+                    .cornerRadius(22.dp),
+            ) {}
+        }
+        content()
+        if (stickerBitmap != null) {
+            Box(
+                modifier = GlanceModifier
+                    .fillMaxSize()
+                    .padding(end = 6.dp, bottom = 5.dp),
+                contentAlignment = Alignment.BottomEnd,
+            ) {
+                Image(
+                    provider = ImageProvider(stickerBitmap),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = GlanceModifier
+                        .width(38.dp)
+                        .height(38.dp),
+                )
+            }
+        }
+    }
+}
+
 /** 2×2 焦点 / 双课紧凑小组件。 */
 class TimetableWidget2x2 : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val payload = WidgetStore.load(context)
-        val runtime = resolveWidgetRuntimeState(payload)
-        provideContent { Widget2x2Content(runtime) }
+        val bgBitmap = WidgetStore.loadWidgetBackgroundBitmap(context, payload)
+        val stickerBitmap = WidgetStore.loadWidgetStickerBitmap(context, payload)
+        val runtime = resolveWidgetRuntimeState(payload, hasSkinBg = bgBitmap != null)
+        provideContent {
+            WidgetSkinRootFrame(bgBitmap, stickerBitmap, runtime.palette) {
+                Widget2x2Content(runtime)
+            }
+        }
     }
 }
 
@@ -371,8 +450,14 @@ class TimetableWidget2x2Receiver : GlanceAppWidgetReceiver() {
 class TimetableWidget4x2 : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val payload = WidgetStore.load(context)
-        val runtime = resolveWidgetRuntimeState(payload)
-        provideContent { Widget4x2Content(runtime) }
+        val bgBitmap = WidgetStore.loadWidgetBackgroundBitmap(context, payload)
+        val stickerBitmap = WidgetStore.loadWidgetStickerBitmap(context, payload)
+        val runtime = resolveWidgetRuntimeState(payload, hasSkinBg = bgBitmap != null)
+        provideContent {
+            WidgetSkinRootFrame(bgBitmap, stickerBitmap, runtime.palette) {
+                Widget4x2Content(runtime)
+            }
+        }
     }
 }
 
@@ -384,8 +469,14 @@ class TimetableWidget4x2Receiver : GlanceAppWidgetReceiver() {
 class TimetableWidget4x4 : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val payload = WidgetStore.load(context)
-        val runtime = resolveWidgetRuntimeState(payload)
-        provideContent { Widget4x4Content(runtime) }
+        val bgBitmap = WidgetStore.loadWidgetBackgroundBitmap(context, payload)
+        val stickerBitmap = WidgetStore.loadWidgetStickerBitmap(context, payload)
+        val runtime = resolveWidgetRuntimeState(payload, hasSkinBg = bgBitmap != null)
+        provideContent {
+            WidgetSkinRootFrame(bgBitmap, stickerBitmap, runtime.palette) {
+                Widget4x4Content(runtime)
+            }
+        }
     }
 }
 
@@ -397,8 +488,14 @@ class TimetableWidget4x4Receiver : GlanceAppWidgetReceiver() {
 class TimetableWidget4x6 : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val payload = WidgetStore.load(context)
-        val runtime = resolveWidgetRuntimeState(payload)
-        provideContent { Widget4x6Content(runtime) }
+        val bgBitmap = WidgetStore.loadWidgetBackgroundBitmap(context, payload)
+        val stickerBitmap = WidgetStore.loadWidgetStickerBitmap(context, payload)
+        val runtime = resolveWidgetRuntimeState(payload, hasSkinBg = bgBitmap != null)
+        provideContent {
+            WidgetSkinRootFrame(bgBitmap, stickerBitmap, runtime.palette) {
+                Widget4x6Content(runtime)
+            }
+        }
     }
 }
 

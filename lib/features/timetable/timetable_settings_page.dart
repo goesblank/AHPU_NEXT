@@ -216,7 +216,8 @@ class TimetableSettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.timetable,
       appBar: AppBar(title: const Text('设置')),
       body: ListenableBuilder(
         listenable: controller,
@@ -428,7 +429,8 @@ class TimetableAppearancePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.timetable,
       appBar: AppBar(title: const Text('课表外观')),
       body: ListenableBuilder(
         listenable: controller,
@@ -969,7 +971,8 @@ class TimetableManagementPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.timetable,
       appBar: AppBar(title: const Text('课表管理')),
       body: ListenableBuilder(
         listenable: controller,

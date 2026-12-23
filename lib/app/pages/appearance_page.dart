@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/design/prism.dart';
@@ -83,29 +84,47 @@ class _AppearancePageState extends State<AppearancePage> {
   }
 
   Future<void> _pickAndImportArchive() async {
+    // 1) Android 优先使用原生 SAF `ACTION_OPEN_DOCUMENT`（零存储权限，杜绝 .ahputheme 被灰显屏蔽）
+    final NativePickedFile nativeRes = await NativeBridge.instance
+        .pickSkinFile();
+    if (!mounted) return;
+    if (nativeRes.cancelled) return;
+    if (nativeRes.ok && nativeRes.path.isNotEmpty) {
+      await _openImportPreview(nativeRes.path);
+      return;
+    }
+    if (!nativeRes.unsupported &&
+        nativeRes.error != null &&
+        nativeRes.error!.isNotEmpty) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(nativeRes.error!)));
+      return;
+    }
+
+    // 2) 非 Android 平台或测试环境：直接用 FileType.any（禁止对未注册后缀 .ahputheme 使用 FileType.custom）
     try {
       final PlatformFile? picked = await FilePicker.pickFile(
-        type: FileType.custom,
-        allowedExtensions: const <String>['ahputheme', 'zip'],
+        type: FileType.any,
+        withData: true,
       );
-      final String? path = picked?.path;
+      if (picked == null || !mounted) return;
+      String? path = picked.path;
+      if ((path == null || path.isEmpty) && picked.bytes != null) {
+        final Directory tmp = await getTemporaryDirectory();
+        final File out = File(
+          '${tmp.path}${Platform.pathSeparator}picked_skin_${DateTime.now().millisecondsSinceEpoch}.ahputheme',
+        );
+        await out.writeAsBytes(picked.bytes!, flush: true);
+        path = out.path;
+      }
       if (path == null || path.isEmpty || !mounted) return;
       await _openImportPreview(path);
-    } catch (_) {
-      // 部分国产 ROM 对自定义扩展名过滤过严，自动回退 FileType.any
-      try {
-        final PlatformFile? fallback = await FilePicker.pickFile(
-          type: FileType.any,
-        );
-        final String? path = fallback?.path;
-        if (path == null || path.isEmpty || !mounted) return;
-        await _openImportPreview(path);
-      } catch (e) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('打开文件选择器失败：$e')));
-      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('打开文件选择器失败：$e')));
     }
   }
 
@@ -123,12 +142,16 @@ class _AppearancePageState extends State<AppearancePage> {
     }
   }
 
-  Future<void> _openDiyStudio({PrismSkinManifest? editing}) async {
+  Future<void> _openDiyStudio({
+    PrismSkinManifest? editing,
+    PrismSkinManifest? cloneFrom,
+  }) async {
     await Navigator.of(context).push<PrismSkinManifest>(
       MaterialPageRoute<PrismSkinManifest>(
         builder: (_) => SkinDiyPage(
           themeController: widget.themeController,
           editing: editing,
+          cloneFrom: cloneFrom,
           store: _store,
         ),
       ),
@@ -508,6 +531,16 @@ class _AppearancePageState extends State<AppearancePage> {
               },
             ),
             PrismListTile(
+              title: '以此为模板创建新 DIY 皮肤',
+              subtitle: '保留原皮肤，复制配色与素材二次创作',
+              leadingIcon: Icons.copy_all_rounded,
+              minimalIcon: true,
+              onTap: () {
+                Navigator.of(ctx).pop();
+                unawaited(_openDiyStudio(cloneFrom: skin));
+              },
+            ),
+            PrismListTile(
               title: '导出分享 (.ahputheme)',
               subtitle: '打包分享给 QQ 群友一键导入安装',
               leadingIcon: Icons.ios_share_rounded,
@@ -536,7 +569,8 @@ class _AppearancePageState extends State<AppearancePage> {
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
 
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.profile,
       appBar: AppBar(
         title: const Text('外观与皮肤中心'),
         actions: <Widget>[

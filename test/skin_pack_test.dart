@@ -3,8 +3,15 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ahpu_next/app/pages/appearance_page.dart';
+import 'package:ahpu_next/app/pages/skin_diy_page.dart';
 import 'package:ahpu_next/app/shell/app_shell.dart';
+import 'package:ahpu_next/app/widget_sync.dart';
+import 'package:ahpu_next/core/auth/ahpu_auth_engine.dart';
 import 'package:ahpu_next/core/design/prism.dart';
+import 'package:ahpu_next/core/storage/hot_cache.dart';
+import 'package:ahpu_next/core/storage/secure_vault.dart';
+import 'package:ahpu_next/features/timetable/timetable_controller.dart';
+import 'package:ahpu_next/features/weather/weather_controller.dart';
 import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -353,5 +360,92 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'PrismPageScaffold transparently exposes skin background & SkinDiyPage supports clone + live preview',
+      (WidgetTester tester) async {
+        final Directory tmp = Directory.systemTemp.createTempSync(
+          'ahpu_skin_diy_ui_',
+        );
+        addTearDown(() {
+          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        });
+        final PrismSkinStore store = PrismSkinStore(
+          rootDirOverride: Directory('${tmp.path}${Platform.pathSeparator}s'),
+        );
+        final File zip = _writeTestSkinArchive(tmp);
+        final PrismSkinManifest? installed = await tester.runAsync(
+          () => store.importArchive(zip.path),
+        );
+        expect(installed, isNotNull);
+
+        final PrismThemeController ctrl = PrismThemeController();
+        addTearDown(ctrl.dispose);
+        ctrl.applySkinPack(installed!);
+
+        // 验证小组件同步载荷携带皮肤壁纸、贴纸与实况头像路径
+        final HotCache cache = HotCache.inMemory();
+        final AhpuAuthEngine auth = AhpuAuthEngine(
+          vault: SecureVault.inMemory(),
+        );
+        final TimetableController ttCtrl = TimetableController(
+          auth: auth,
+          cache: cache,
+        );
+        final WeatherController weatherCtrl = WeatherController(cache: cache);
+        final Map<String, dynamic> syncPayload = buildWidgetSyncPayload(
+          timetable: ttCtrl,
+          weather: weatherCtrl,
+          themeConfig: ctrl.config,
+        );
+        final Map<String, dynamic> skinMap =
+            syncPayload['skin'] as Map<String, dynamic>;
+        expect(skinMap['skinId'], installed.id);
+        expect((skinMap['backgroundPath'] as String).isNotEmpty, isTrue);
+        expect((skinMap['stickerPath'] as String).isNotEmpty, isTrue);
+        expect((skinMap['liveAvatarPath'] as String).isNotEmpty, isTrue);
+
+        // 验证 PrismPageScaffold 在有皮肤背景时将内层 Scaffold 背景置为透明
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: PrismTheme.build(
+              brightness: Brightness.light,
+              seedPreset: ctrl.config.seedPreset,
+              colorStyle: ctrl.config.colorStyle,
+              surfaceStyle: ctrl.config.surfaceStyle,
+              skin: PrismSkinRegistry.resolveSkin(ctrl.config),
+            ),
+            home: SkinDiyPage(
+              themeController: ctrl,
+              cloneFrom: installed,
+              store: store,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final Scaffold innerScaffold = tester.widget<Scaffold>(
+          find.byType(Scaffold).first,
+        );
+        expect(innerScaffold.backgroundColor, Colors.transparent);
+        expect(find.text('基于模板 DIY 皮肤'), findsOneWidget);
+        expect(find.text('实时效果预览'), findsOneWidget);
+        expect(find.text('浅色预览'), findsOneWidget);
+        expect(find.text('从背景取色'), findsOneWidget);
+
+        // 切换深色预览无异常
+        await tester.tap(find.text('浅色预览'));
+        await tester.pumpAndSettle();
+        expect(find.text('深色预览'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    test('extractAccentFromImageBytes handles valid PNG safely without crashing', () async {
+      final Color? extracted = await SkinDiyPage.extractAccentFromImageBytes(
+        _kTinyPng,
+      );
+      expect(extracted, isNotNull);
+    });
   });
 }

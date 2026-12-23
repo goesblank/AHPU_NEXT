@@ -49,6 +49,7 @@ enum PrismCardStickerSlot {
   electricity,
   exam,
   bulletin,
+  secondClass,
 }
 
 /// 用户可在「外观与皮肤中心」独立开关的 6 项全覆盖视觉槽位。
@@ -733,6 +734,10 @@ class PrismThemeSkin extends ThemeExtension<PrismThemeSkin> {
 
   Widget? buildPageBackground(BuildContext context, PrismSkinPage page) =>
       pageBackgroundBuilder?.call(context, page);
+
+  /// 当前页面是否处于皮肤背景全覆盖激活态（供 `PrismPageScaffold` 自动透明化脚手架底色）。
+  bool hasActiveBackground(BuildContext context, PrismSkinPage page) =>
+      pageBackgroundBuilder != null;
 
   Widget? buildHeaderDecoration(BuildContext context, PrismSkinPage page) =>
       headerDecorationBuilder?.call(context, page);

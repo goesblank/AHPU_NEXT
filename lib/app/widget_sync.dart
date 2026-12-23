@@ -107,6 +107,47 @@ Map<String, dynamic> buildWidgetSyncPayload({
     tomorrow.weekday,
   );
 
+  // 同步当前激活外部皮肤包的轻量视觉路径（Android 原生侧将预压缩至 ≤480px/≤120px 防超 1MB Binder 上限）
+  final PrismSkinManifest? activeSkin = PrismSkinRegistry.byId(
+    themeConfig.activeSkinId,
+  );
+  final bool syncSkinVisuals =
+      themeConfig.syncWidgetTheme &&
+      activeSkin != null &&
+      activeSkin.isExternal;
+  final PrismSkinSlotToggles slotToggles = themeConfig.skinSlotToggles;
+  final String skinBgPath = (syncSkinVisuals && slotToggles.background)
+      ? (activeSkin.resolveAssetFilePath(
+              activeSkin.assets.timetableBackground ??
+                  activeSkin.assets.globalBackground,
+            ) ??
+            '')
+      : '';
+  final String skinStickerPath = (syncSkinVisuals && slotToggles.heroMascot)
+      ? (activeSkin.resolveAssetFilePath(
+              activeSkin.assets.heroCardMascot ??
+                  activeSkin.assets.cardStickers[PrismCardStickerSlot
+                      .exam
+                      .name] ??
+                  activeSkin.assets.homeHeaderArt,
+            ) ??
+            '')
+      : '';
+  final String skinLiveAvatarPath =
+      (syncSkinVisuals && (slotToggles.progressThumb || slotToggles.headerArt))
+      ? (activeSkin.resolveAssetFilePath(
+              activeSkin.assets.progressThumbArt ??
+                  activeSkin.assets.homeHeaderArt ??
+                  activeSkin.assets.heroCardMascot,
+            ) ??
+            '')
+      : '';
+  final double skinScrimAlpha = syncSkinVisuals
+      ? (themeConfig.backgroundScrimOverride ??
+                activeSkin.assets.backgroundScrimAlpha)
+            .clamp(0.0, 0.75)
+      : 0.0;
+
   return <String, dynamic>{
     'generatedAt': clock.toIso8601String(),
     'payloadDate': TimetableScheduleEngine.formatIsoDate(today),
@@ -130,6 +171,13 @@ Map<String, dynamic> buildWidgetSyncPayload({
     'paletteArgbs': <int>[
       for (final c in ttCfg.palette.colors) c.toARGB32(),
     ],
+    'skin': <String, dynamic>{
+      'skinId': syncSkinVisuals ? activeSkin.id : '',
+      'backgroundPath': skinBgPath,
+      'stickerPath': skinStickerPath,
+      'liveAvatarPath': skinLiveAvatarPath,
+      'scrimAlpha': skinScrimAlpha,
+    },
     'prefs': <String, dynamic>{
       'layoutMode': ttCfg.widgetLayoutMode,
       'dualColumn': ttCfg.widgetLayoutMode == TimetableSettings.layoutDualColumn,

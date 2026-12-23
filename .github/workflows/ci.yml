@@ -84,6 +84,9 @@ jobs:
 
           exit "$fail"
 
+      - name: Theme schema & anti-override guards
+        run: python3 tools/check_theme_guards.py
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:

@@ -4,6 +4,7 @@
 
 在开始之前，推荐先花 5 分钟浏览：
 - [开发者架构导览](docs/ARCHITECTURE.md) — 快速定位模块目录与原生桥接协议
+- [统一主题与皮肤开发规范](docs/THEME_DESIGN_SPEC.md) — UI 令牌红线、`PrismPageScaffold` 与 AI 辅助开发/制皮规范（配套 [skin-manifest.schema.json](docs/skin-manifest.schema.json)）
 - [常见问题手册（FAQ）](docs/FAQ.md) — 了解安装、签名与国产 ROM 兼容边界
 - [社区行为准则](CODE_OF_CONDUCT.md) — 友善协作与隐私红线
 

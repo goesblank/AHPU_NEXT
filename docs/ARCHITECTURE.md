@@ -32,7 +32,7 @@ flowchart TB
 | `lib/core/auth/` | `AhpuAuthEngine`（金智统一认证单飞锁）、`wisedu_crypto.dart`（AES 加密）、`wxsmart_hall.dart`（微校园跳转） |
 | `lib/core/config/` | `app_meta.dart`（版本、协议与免定位双校区坐标）、`campus_config.dart`（十六进制编码的校园主机清单） |
 | `lib/core/net/` | `HttpPool`（统一 CookieJar 与 WebVPN 透明路由）、`CampusNetDetector`（校内外网络自动切换） |
-| `lib/core/design/` | `Prism` 设计系统（主题种子色、颜色风格、Bento 卡片、分段控制器、底部弹窗与动效） |
+| `lib/core/design/` | `Prism` 设计系统（主题种子色、颜色风格、`PrismPageScaffold` 防覆盖皮肤容器、Bento 卡片与动效；开发规范见 [THEME_DESIGN_SPEC.md](THEME_DESIGN_SPEC.md)） |
 | `lib/core/logging/` | `AppLog`（默认关闭、支持连点版本号 5 次开启的脱敏本地诊断日志） |
 | `lib/core/native/` | `NativeBridge`（唯一 Flutter ↔ Android `MethodChannel` 门面，对测试/非 Android 环境优雅降级） |
 | `lib/core/storage/` | `HotCache`（轻量 JSON 热缓存）与 `SecureVault`（Android Keystore 加密凭据存储） |
