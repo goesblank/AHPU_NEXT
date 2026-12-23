@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
@@ -42,8 +43,7 @@ class PrismSkinArchivePreview {
 
 /// 本地 `.ahputheme` 全覆盖皮肤包存储、安全校验、导入、DIY 创建与导出管理器。
 class PrismSkinStore extends ChangeNotifier {
-  PrismSkinStore({Directory? rootDirOverride})
-      : _rootDirOverride = rootDirOverride;
+  PrismSkinStore({this.rootDirOverride});
 
   static final PrismSkinStore instance = PrismSkinStore();
 
@@ -60,17 +60,17 @@ class PrismSkinStore extends ChangeNotifier {
     '.webp',
   };
 
-  final Directory? _rootDirOverride;
+  final Directory? rootDirOverride;
   bool _loaded = false;
 
   bool get loaded => _loaded;
 
   Future<Directory> _skinsRootDir() async {
-    if (_rootDirOverride != null) {
-      if (!await _rootDirOverride.exists()) {
-        await _rootDirOverride.create(recursive: true);
+    if (rootDirOverride != null) {
+      if (!await rootDirOverride!.exists()) {
+        await rootDirOverride!.create(recursive: true);
       }
-      return _rootDirOverride;
+      return rootDirOverride!;
     }
     final Directory base = await getApplicationSupportDirectory();
     final Directory dir = Directory('${base.path}${Platform.pathSeparator}skins');
@@ -374,11 +374,9 @@ class PrismSkinStore extends ChangeNotifier {
       },
     };
     final Map<String, String> stickers = <String, String>{
-      if (weatherSticker != null)
-        PrismCardStickerSlot.weather.name: weatherSticker,
-      if (elecSticker != null)
-        PrismCardStickerSlot.electricity.name: elecSticker,
-      if (examSticker != null) PrismCardStickerSlot.exam.name: examSticker,
+      PrismCardStickerSlot.weather.name: ?weatherSticker,
+      PrismCardStickerSlot.electricity.name: ?elecSticker,
+      PrismCardStickerSlot.exam.name: ?examSticker,
     };
 
     final PrismSkinManifest manifest = PrismSkinManifest(

@@ -84,20 +84,20 @@ class _AppearancePageState extends State<AppearancePage> {
 
   Future<void> _pickAndImportArchive() async {
     try {
-      final FilePickerResult? result = await FilePicker.platform.pickFiles(
+      final PlatformFile? picked = await FilePicker.pickFile(
         type: FileType.custom,
         allowedExtensions: const <String>['ahputheme', 'zip'],
       );
-      final String? path = result?.files.single.path;
+      final String? path = picked?.path;
       if (path == null || path.isEmpty || !mounted) return;
       await _openImportPreview(path);
     } catch (_) {
       // 部分国产 ROM 对自定义扩展名过滤过严，自动回退 FileType.any
       try {
-        final FilePickerResult? fallback = await FilePicker.platform.pickFiles(
+        final PlatformFile? fallback = await FilePicker.pickFile(
           type: FileType.any,
         );
-        final String? path = fallback?.files.single.path;
+        final String? path = fallback?.path;
         if (path == null || path.isEmpty || !mounted) return;
         await _openImportPreview(path);
       } catch (e) {

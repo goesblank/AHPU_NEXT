@@ -398,10 +398,10 @@ class _SkinDiyPageState extends State<SkinDiyPage> {
 
   Future<void> _pickImage(String slotKey) async {
     try {
-      final FilePickerResult? res = await FilePicker.platform.pickFiles(
+      final PlatformFile? picked = await FilePicker.pickFile(
         type: FileType.image,
       );
-      final String? path = res?.files.single.path;
+      final String? path = picked?.path;
       if (path == null || path.isEmpty || !mounted) return;
       setState(() => _slotFiles[slotKey] = path);
     } catch (_) {

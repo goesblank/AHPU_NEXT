@@ -1148,11 +1148,10 @@ abstract final class PrismSkinRegistry {
           : null,
       emptyStateArtBuilder: toggles.emptyArt && emptyFiles.isNotEmpty
           ? (BuildContext context, PrismEmptyScene scene) {
-              final File? f =
+              final File f =
                   emptyFiles[scene.name] ??
                   emptyFiles[PrismEmptyScene.noClassToday.name] ??
                   emptyFiles.values.first;
-              if (f == null) return null;
               return Image.file(
                 f,
                 height: 92,
