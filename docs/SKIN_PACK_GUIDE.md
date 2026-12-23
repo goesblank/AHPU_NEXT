@@ -106,7 +106,23 @@ python tools/pack_skin.py ./my_skin ./my_custom_skin.ahputheme
 
 ---
 
-## 四、版权与非商用说明
+## 四、借助 AI 一键创作皮肤包（零基础教程）
+
+不会写 JSON 也没关系，直接把本仓库的 [THEME_DESIGN_SPEC.md](THEME_DESIGN_SPEC.md) 和 [skin-manifest.schema.json](skin-manifest.schema.json) 丢给任意 AI（ChatGPT / Gemini / Claude / 豆包等），复制下面提示词即可：
+
+```text
+我附上了 AHPU Next 的皮肤包规范（THEME_DESIGN_SPEC.md）和 JSON Schema（skin-manifest.schema.json）。
+请帮我设计一套【填写想要的主题风格】的自定义皮肤包：
+1. 严格按 Schema 输出可直接使用的 manifest.json（含 customSeedArgb、cardOpacity、dockEarStyle、headerGreeting、emptyNoClassText 与全部 assets 路径）；
+2. 为我列出 9:16 柔和浅色竖屏壁纸和纯白底粗描边角色贴纸的生图提示词；
+3. 生成后我会用 `python tools/pack_skin.py` 打包为 `.ahputheme` 导入手机。
+```
+
+> 如果只有手机没有电脑：用任意生图 AI 画好壁纸与贴纸（抠成透明 PNG）后，直接在 App 内 **「外观与皮肤中心 → DIY 自制主题皮肤」** 选图、点 **「从背景取色」** 并 **「保存并导出」** 即可一键分享给群友。
+
+---
+
+## 五、版权与非商用说明
 
 - AHPU Next 开源仓库仅提供通用皮肤包加载与创作引擎，**不内置任何第三方受版权保护的动漫/IP 图像素材**；
 - 用户自行导入或制作的角色主题皮肤包仅限个人学习美化与同好非商用交流，素材版权归原作者所有，请勿用于任何商业用途。
