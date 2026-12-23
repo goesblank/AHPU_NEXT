@@ -490,6 +490,10 @@ class _SkinDiyPageState extends State<SkinDiyPage> {
         'stickerSecondClass',
         src.assets.cardStickers[PrismCardStickerSlot.secondClass.name],
       );
+      loadIf(
+        'stickerAcademic',
+        src.assets.cardStickers[PrismCardStickerSlot.academic.name],
+      );
     }
   }
 
@@ -1132,6 +1136,12 @@ class _SkinDiyPageState extends State<SkinDiyPage> {
                 key: 'stickerSecondClass',
                 title: '二课卡贴纸',
                 hint: '第二课堂学分总览卡装饰',
+                spec: '透明 PNG',
+              ),
+              (
+                key: 'stickerAcademic',
+                title: '学业 / 成绩卡贴纸',
+                hint: '学业概览与成绩查询总览卡装饰',
                 spec: '透明 PNG',
               ),
               (

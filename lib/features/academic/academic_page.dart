@@ -69,7 +69,8 @@ class _AcademicPageState extends State<AcademicPage> {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.academic,
       appBar: AppBar(
         title: const Text('学业概览'),
         actions: <Widget>[
@@ -440,7 +441,8 @@ class _ScoresPageState extends State<ScoresPage> {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.academic,
       appBar: AppBar(
         title: const Text('成绩查询'),
         actions: <Widget>[
@@ -606,14 +608,28 @@ class _ScoresPageState extends State<ScoresPage> {
                                   vertical: 22,
                                 ),
                                 child: Center(
-                                  child: Text(
-                                    allTermRecords.isEmpty
-                                        ? (snap.gradeSyncWarning ??
-                                              '该学期暂无已发布成绩')
-                                        : '没有符合当前搜索或筛选条件的课程',
-                                    style: PrismTypography.footnote.copyWith(
-                                      color: p.textSecondary,
-                                    ),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      if (PrismThemeSkin.of(context)
+                                              .buildEmptyStateArt(
+                                                context,
+                                                PrismEmptyScene.noSearchResult,
+                                              )
+                                          case final Widget art) ...<Widget>[
+                                        art,
+                                        const SizedBox(height: 10),
+                                      ],
+                                      Text(
+                                        allTermRecords.isEmpty
+                                            ? (snap.gradeSyncWarning ??
+                                                  '该学期暂无已发布成绩')
+                                            : '没有符合当前搜索或筛选条件的课程',
+                                        textAlign: TextAlign.center,
+                                        style: PrismTypography.footnote
+                                            .copyWith(color: p.textSecondary),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
@@ -870,9 +886,15 @@ class _AcademicHeroCard extends StatelessWidget {
         ? '待同步'
         : '${termStats?.courseCount ?? snap.courseCount} 门';
     final String passRate = termStats?.passRateText ?? snap.passRateText;
+    final PrismThemeSkin skin = PrismThemeSkin.of(context);
 
     return PrismCard(
       radius: PrismRadius.heroCard,
+      topMascot: skin.buildHeroCardMascot(context),
+      cornerSticker: skin.buildCardSticker(
+        context,
+        PrismCardStickerSlot.academic,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -1586,8 +1608,13 @@ class _ScoresTermSummaryCard extends StatelessWidget {
       '通过率 ${termStats.passRateText}',
     ].join(' · ');
 
+    final PrismThemeSkin skin = PrismThemeSkin.of(context);
     return PrismCard(
       radius: PrismRadius.heroCard,
+      cornerSticker: skin.buildCardSticker(
+        context,
+        PrismCardStickerSlot.academic,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -2095,11 +2122,25 @@ class _AcademicEmptyScaffold extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: 28),
                 child: loading
                     ? const CircularProgressIndicator()
-                    : Text(
-                        emptyHint,
-                        style: PrismTypography.footnote.copyWith(
-                          color: p.textSecondary,
-                        ),
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          if (PrismThemeSkin.of(context).buildEmptyStateArt(
+                                context,
+                                PrismEmptyScene.noSearchResult,
+                              )
+                              case final Widget art) ...<Widget>[
+                            art,
+                            const SizedBox(height: 10),
+                          ],
+                          Text(
+                            emptyHint,
+                            textAlign: TextAlign.center,
+                            style: PrismTypography.footnote.copyWith(
+                              color: p.textSecondary,
+                            ),
+                          ),
+                        ],
                       ),
               ),
             ),

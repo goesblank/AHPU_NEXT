@@ -35,7 +35,7 @@
 | 顶栏角色立绘 | `assets.homeHeaderArt` | 首页大标题右侧（支持 `headerGreeting` 对话气泡） | 高度 `160–240px` 透明底 PNG |
 | 底部导航坞图标 | `assets.navIcons.{home,study,profile}` | 底部悬浮胶囊导航栏 3 个 Tab（配合 `dockEarStyle` 耳廓） | `128×128` 透明底 PNG |
 | 进度条 & 灵动岛头像 | `assets.progressThumbArt` | 上课/二课波浪进度条滑块；同时作为 Android 16 实况通知展开卡右侧圆形头像（`setLargeIcon`） | `256×256` 居中角色头像 PNG |
-| 模块角标贴纸 | `assets.cardStickers.{weather,electricity,exam,bulletin,secondClass}` | 对应功能卡片右下角装饰；同步作为桌面小组件右下角可选角标 | `256×256` 透明底 PNG |
+| 模块角标贴纸 | `assets.cardStickers.{weather,electricity,exam,bulletin,secondClass,academic}` | 对应功能卡片右下角装饰；同步作为桌面小组件右下角可选角标 | `256×256` 透明底 PNG |
 | 空状态插画 | `assets.emptyStateArts.{noClassToday,weekendFree,noExam,noSearchResult,noNotice}` | 无课、周末、二课空列表等场景（配合 `emptyNoClassText`） | `360×360` 透明底 PNG |
 
 > **Android 平台红线（桌面小组件与实况通知）**：

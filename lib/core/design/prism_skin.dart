@@ -50,6 +50,7 @@ enum PrismCardStickerSlot {
   exam,
   bulletin,
   secondClass,
+  academic,
 }
 
 /// 用户可在「外观与皮肤中心」独立开关的 6 项全覆盖视觉槽位。

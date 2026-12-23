@@ -164,7 +164,8 @@
             "electricity": { "type": "string" },
             "exam": { "type": "string" },
             "bulletin": { "type": "string" },
-            "secondClass": { "type": "string" }
+            "secondClass": { "type": "string" },
+            "academic": { "type": "string" }
           }
         },
         "emptyStateArts": {
