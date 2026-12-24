@@ -8,11 +8,15 @@ import '../../core/config/app_meta.dart';
 import '../../core/design/prism.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/net/campus_net.dart';
+import '../../features/academic/academic_controller.dart';
+import '../../features/electricity/electricity_controller.dart';
+import '../../features/second_class/second_class_controller.dart';
 import '../../features/timetable/timetable_controller.dart';
 import '../../features/timetable/timetable_models.dart';
 import '../../features/weather/weather_controller.dart';
 import '../../features/weather/weather_models.dart';
 import '../pages/info_pages.dart';
+import '../pages/semester_report_page.dart';
 
 /// 「我的」Tab：统一门户 Hero 卡、外观定制、网络模式、天气与明日预览开关与隐私/关于。
 class ProfileTab extends StatelessWidget {
@@ -23,6 +27,9 @@ class ProfileTab extends StatelessWidget {
     required this.netDetector,
     required this.weatherController,
     this.timetableController,
+    this.academicController,
+    this.secondClassController,
+    this.electricityController,
   });
 
   final PrismThemeController themeController;
@@ -30,6 +37,9 @@ class ProfileTab extends StatelessWidget {
   final CampusNetDetector netDetector;
   final WeatherController weatherController;
   final TimetableController? timetableController;
+  final AcademicController? academicController;
+  final SecondClassController? secondClassController;
+  final ElectricityController? electricityController;
 
   @override
   Widget build(BuildContext context) {
@@ -307,6 +317,28 @@ class ProfileTab extends StatelessWidget {
                                 minimalIcon: true,
                                 onTap: () =>
                                     context.push('/settings/live-updates'),
+                              ),
+                              PrismListTile(
+                                title: '本学期学业与生活报告',
+                                subtitle: '汇总课表早八、绩点五育与校园人格徽章',
+                                leadingIcon: Icons.auto_awesome_outlined,
+                                minimalIcon: true,
+                                onTap: () => Navigator.of(context).push<void>(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => SemesterReportPage(
+                                      timetableController: ttCtrl,
+                                      academicController:
+                                          academicController ??
+                                          AcademicController.instance,
+                                      secondClassController:
+                                          secondClassController ??
+                                          SecondClassController.instance,
+                                      electricityController:
+                                          electricityController ??
+                                          ElectricityController.instance,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ],
                           );

@@ -8,8 +8,11 @@ import '../../core/calendar/ahpu_calendar.dart';
 import '../../core/design/prism.dart';
 import '../../features/academic/academic_controller.dart';
 import '../../features/academic/academic_models.dart';
+import '../../features/electricity/electricity_controller.dart';
 import '../../features/second_class/second_class_controller.dart';
 import '../../features/second_class/second_class_models.dart';
+import '../../features/timetable/timetable_controller.dart';
+import '../pages/semester_report_page.dart';
 
 /// 学习仪表盘 Tab：本学期波浪进度、总/分学期绩点、成绩与第二课堂五育总览。
 class StudyTab extends StatefulWidget {
@@ -19,12 +22,16 @@ class StudyTab extends StatefulWidget {
     required this.secondClassController,
     required this.useFloatingDock,
     this.authEngine,
+    this.timetableController,
+    this.electricityController,
   });
 
   final AcademicController academicController;
   final SecondClassController secondClassController;
   final bool useFloatingDock;
   final AhpuAuthEngine? authEngine;
+  final TimetableController? timetableController;
+  final ElectricityController? electricityController;
 
   @override
   State<StudyTab> createState() => _StudyTabState();
@@ -200,6 +207,72 @@ class _StudyTabState extends State<StudyTab> {
                                 ),
                               ),
                             ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: PrismSpacing.cardGap),
+
+                    // 1.5 本学期学业与生活报告入口横幅
+                    PrismCard(
+                      onTap: () => Navigator.of(context).push<void>(
+                        MaterialPageRoute<void>(
+                          builder: (_) => SemesterReportPage(
+                            timetableController:
+                                widget.timetableController ??
+                                TimetableController.instance,
+                            academicController: widget.academicController,
+                            secondClassController: widget.secondClassController,
+                            electricityController:
+                                widget.electricityController ??
+                                ElectricityController.instance,
+                          ),
+                        ),
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          PrismIconTile(
+                            icon: Icons.auto_awesome_rounded,
+                            tint: p.accent,
+                            size: 42,
+                            iconSize: 22,
+                            radius: PrismRadius.md,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  '本学期学业与生活报告',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: PrismTypography.headline.copyWith(
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '早八战绩 · 教学楼足迹 · 绩点五育画像 · 导出长图',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: PrismTypography.caption1.copyWith(
+                                    color: p.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          PrismStatusChip(
+                            label: '查看',
+                            backgroundColor: p.accentContainer,
+                            foregroundColor: p.onAccentContainer,
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            color: p.textTertiary,
                           ),
                         ],
                       ),
