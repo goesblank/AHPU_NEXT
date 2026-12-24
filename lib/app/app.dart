@@ -195,8 +195,14 @@ class _AhpuNextAppState extends State<AhpuNextApp>
       '/apps/electricity',
     };
     if (!mounted || !allowed.contains(route)) return;
-    _router.go('/');
-    unawaited(_router.push(route));
+    final String currentPath =
+        _router.routerDelegate.currentConfiguration.uri.path;
+    if (currentPath == route) return;
+    if (currentPath == '/') {
+      unawaited(_router.push(route));
+    } else {
+      unawaited(_router.pushReplacement(route));
+    }
   }
 
   void _onCredentialChanged() {

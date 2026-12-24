@@ -435,6 +435,9 @@ class TimetableSettings {
     this.liveUpdatesShowExam = true,
     this.liveElectricityEnabled = true,
     this.liveElectricityThresholdYuan = 20.0,
+    this.liveChipDisplayMode = liveChipSmart,
+    this.liveShowNextClassHint = true,
+    this.liveElectricityQuietNight = true,
   });
 
   static const String layoutFocusTimeline = 'focusTimeline';
@@ -450,6 +453,10 @@ class TimetableSettings {
   static const String themeSystem = 'system';
   static const String themeLight = 'light';
   static const String themeDark = 'dark';
+
+  static const String liveChipSmart = 'smart';
+  static const String liveChipCountdown = 'countdown';
+  static const String liveChipRoomTime = 'roomTime';
 
   static const List<int> leadMinuteOptions = <int>[5, 10, 15, 20, 30];
   static const List<int> liveLeadMinuteOptions = <int>[10, 15, 20, 30];
@@ -509,6 +516,15 @@ class TimetableSettings {
   final bool liveUpdatesShowExam;
   final bool liveElectricityEnabled;
   final double liveElectricityThresholdYuan;
+  final String liveChipDisplayMode;
+  final bool liveShowNextClassHint;
+  final bool liveElectricityQuietNight;
+
+  String get liveChipDisplayModeLabel => switch (liveChipDisplayMode) {
+    liveChipCountdown => '倒计时',
+    liveChipRoomTime => '教室时间',
+    _ => '智能',
+  };
 
   String get liveElectricityThresholdLabel {
     final double rounded = liveElectricityThresholdYuan.roundToDouble();
@@ -576,6 +592,12 @@ class TimetableSettings {
     _ => themeSystem,
   };
 
+  static String _normalizeLiveChipDisplayMode(String? raw) => switch (raw) {
+    liveChipCountdown => liveChipCountdown,
+    liveChipRoomTime => liveChipRoomTime,
+    _ => liveChipSmart,
+  };
+
   TimetablePalettePreset get palette =>
       TimetablePalettePreset.fromIndex(paletteIndex);
 
@@ -627,6 +649,9 @@ class TimetableSettings {
     bool? liveUpdatesShowExam,
     bool? liveElectricityEnabled,
     double? liveElectricityThresholdYuan,
+    String? liveChipDisplayMode,
+    bool? liveShowNextClassHint,
+    bool? liveElectricityQuietNight,
   }) {
     final String resolvedLayout = widgetLayoutMode != null
         ? _normalizeLayoutMode(widgetLayoutMode)
@@ -681,6 +706,13 @@ class TimetableSettings {
       liveElectricityThresholdYuan:
           (liveElectricityThresholdYuan ?? this.liveElectricityThresholdYuan)
               .clamp(1.0, 500.0),
+      liveChipDisplayMode: liveChipDisplayMode != null
+          ? _normalizeLiveChipDisplayMode(liveChipDisplayMode)
+          : this.liveChipDisplayMode,
+      liveShowNextClassHint:
+          liveShowNextClassHint ?? this.liveShowNextClassHint,
+      liveElectricityQuietNight:
+          liveElectricityQuietNight ?? this.liveElectricityQuietNight,
     );
   }
 
@@ -716,6 +748,9 @@ class TimetableSettings {
     'liveUpdatesShowExam': liveUpdatesShowExam,
     'liveElectricityEnabled': liveElectricityEnabled,
     'liveElectricityThresholdYuan': liveElectricityThresholdYuan,
+    'liveChipDisplayMode': liveChipDisplayMode,
+    'liveShowNextClassHint': liveShowNextClassHint,
+    'liveElectricityQuietNight': liveElectricityQuietNight,
   };
 
   factory TimetableSettings.fromJson(Map<String, dynamic> json) {
@@ -767,6 +802,12 @@ class TimetableSettings {
       liveElectricityThresholdYuan:
           ((json['liveElectricityThresholdYuan'] as num?)?.toDouble() ?? 20.0)
               .clamp(1.0, 500.0),
+      liveChipDisplayMode: _normalizeLiveChipDisplayMode(
+        json['liveChipDisplayMode'] as String?,
+      ),
+      liveShowNextClassHint: json['liveShowNextClassHint'] as bool? ?? true,
+      liveElectricityQuietNight:
+          json['liveElectricityQuietNight'] as bool? ?? true,
     );
   }
 }

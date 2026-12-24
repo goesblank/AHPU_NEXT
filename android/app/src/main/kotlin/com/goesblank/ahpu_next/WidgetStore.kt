@@ -45,6 +45,7 @@ data class WidgetDay(
     val isToday: Boolean,
     val courses: List<WidgetCourse>,
     val exams: List<WidgetExam> = emptyList(),
+    val isoDate: String = "",
 )
 
 data class WidgetWeather(
@@ -97,6 +98,9 @@ data class WidgetPrefs(
     val liveUpdatesShowExam: Boolean = true,
     val liveElectricityEnabled: Boolean = true,
     val liveElectricityThresholdYuan: Double = 20.0,
+    val liveChipDisplayMode: String = LIVE_CHIP_SMART,
+    val liveShowNextClassHint: Boolean = true,
+    val liveElectricityQuietNight: Boolean = true,
 ) {
     val effectiveLayoutMode: String
         get() = when (layoutMode) {
@@ -118,6 +122,10 @@ data class WidgetPrefs(
         const val THEME_SYSTEM = "system"
         const val THEME_LIGHT = "light"
         const val THEME_DARK = "dark"
+
+        const val LIVE_CHIP_SMART = "smart"
+        const val LIVE_CHIP_COUNTDOWN = "countdown"
+        const val LIVE_CHIP_ROOM_TIME = "roomTime"
     }
 }
 
@@ -149,8 +157,43 @@ data class WidgetPayload(
     val tomorrow: List<WidgetCourse>,
     val nextDayCourses: List<WidgetCourse>,
     val weekDays: List<WidgetDay>,
+    val upcomingDays: List<WidgetDay> = emptyList(),
     val hasData: Boolean,
-)
+) {
+    /**
+     * 按精确 ISO 日期（`YYYY-MM-DD`）查找当日课程：
+     * 优先命中 7 天离线窗口 `upcomingDays`（含节假日调休），其次 `weekDays`，最后回退 `today`/`tomorrow`。
+     */
+    fun coursesForIsoDate(todayIso: String): List<WidgetCourse> {
+        if (!hasData) return emptyList()
+        if (todayIso.isNotEmpty()) {
+            upcomingDays.firstOrNull { it.isoDate == todayIso }?.let { return it.courses }
+            weekDays.firstOrNull { it.isoDate == todayIso }?.let { return it.courses }
+        }
+        return when {
+            payloadDate.isEmpty() || payloadDate == todayIso -> today
+            tomorrowDate.isNotEmpty() && tomorrowDate == todayIso -> tomorrow
+            else -> emptyList()
+        }
+    }
+
+    /**
+     * 按精确 ISO 日期（`YYYY-MM-DD`）查找当日考试：
+     * 优先命中 7 天离线窗口 `upcomingDays`，其次 `weekDays`，最后回退 `todayExams`/`tomorrowExams`。
+     */
+    fun examsForIsoDate(todayIso: String): List<WidgetExam> {
+        if (!hasData) return emptyList()
+        if (todayIso.isNotEmpty()) {
+            upcomingDays.firstOrNull { it.isoDate == todayIso }?.let { return it.exams }
+            weekDays.firstOrNull { it.isoDate == todayIso }?.let { return it.exams }
+        }
+        return when {
+            payloadDate.isEmpty() || payloadDate == todayIso -> todayExams
+            tomorrowDate.isNotEmpty() && tomorrowDate == todayIso -> tomorrowExams
+            else -> emptyList()
+        }
+    }
+}
 
 /**
  * 桌面小组件本地快照仓库（纯 Android SharedPreferences + org.json，零三方库依赖）。
@@ -243,6 +286,13 @@ object WidgetStore {
             liveElectricityThresholdYuan = (prefsObj?.optDouble("liveElectricityThresholdYuan", 20.0) ?: 20.0)
                 .let { if (it.isFinite()) it else 20.0 }
                 .coerceIn(1.0, 500.0),
+            liveChipDisplayMode = when (prefsObj?.optString("liveChipDisplayMode", WidgetPrefs.LIVE_CHIP_SMART).orEmpty()) {
+                WidgetPrefs.LIVE_CHIP_COUNTDOWN -> WidgetPrefs.LIVE_CHIP_COUNTDOWN
+                WidgetPrefs.LIVE_CHIP_ROOM_TIME -> WidgetPrefs.LIVE_CHIP_ROOM_TIME
+                else -> WidgetPrefs.LIVE_CHIP_SMART
+            },
+            liveShowNextClassHint = prefsObj?.optBoolean("liveShowNextClassHint", true) ?: true,
+            liveElectricityQuietNight = prefsObj?.optBoolean("liveElectricityQuietNight", true) ?: true,
         )
 
         val elecObj = root.optJSONObject("electricity")
@@ -302,6 +352,7 @@ object WidgetStore {
             tomorrow = tomorrowList,
             nextDayCourses = parseCourses(root.optJSONArray("nextDayCourses")),
             weekDays = parseDays(root.optJSONArray("weekDays")),
+            upcomingDays = parseDays(root.optJSONArray("upcomingDays")),
             hasData = true,
         )
     }
@@ -388,6 +439,7 @@ object WidgetStore {
                     isToday = obj.optBoolean("isToday", false),
                     courses = parseCourses(obj.optJSONArray("courses")),
                     exams = parseExams(obj.optJSONArray("exams")),
+                    isoDate = obj.optString("isoDate", "").trim(),
                 ),
             )
         }
@@ -511,6 +563,7 @@ object WidgetStore {
         tomorrow = emptyList(),
         nextDayCourses = emptyList(),
         weekDays = emptyList(),
+        upcomingDays = emptyList(),
         hasData = false,
     )
 }

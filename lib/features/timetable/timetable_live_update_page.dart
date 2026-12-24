@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 
@@ -20,9 +21,10 @@ enum _LivePreviewScenario {
   final String label;
 }
 
-/// 课表实况通知配置与 5 态模拟预览页（依据 Stitch Bento 设计稿实现）。
+/// 课表实况通知控制中心与 5 态模拟预览页（依据 Stitch Bento 设计稿实现）。
 ///
-/// 统一收拢总开关、提前时长、考试联动、宿舍低电费自定义阈值、系统权限引导与 30 秒真机预览。
+/// 统一收拢实时运行态监控与一键恢复、三项标准权限健康检查、真实下节课/5 态真机预览、
+/// 外置皮肤头像联动、胶囊短文案三模式、下节预告与低电费夜间免打扰配置。
 class TimetableLiveUpdateSettingsPage extends StatefulWidget {
   const TimetableLiveUpdateSettingsPage({
     super.key,
@@ -45,13 +47,16 @@ class _TimetableLiveUpdateSettingsPageState
     with WidgetsBindingObserver {
   _LivePreviewScenario _scenario = _LivePreviewScenario.classOngoing;
   LiveUpdateCapability _capability = const LiveUpdateCapability();
+  LiveUpdateStatus _status = const LiveUpdateStatus();
   bool _sendingPreview = false;
+  bool _sendingRealPreview = false;
+  bool _restoring = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(_refreshCapability());
+    unawaited(_refreshRuntimeState());
   }
 
   @override
@@ -63,26 +68,77 @@ class _TimetableLiveUpdateSettingsPageState
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      unawaited(_refreshCapability());
+      unawaited(_refreshRuntimeState());
     }
   }
 
-  Future<void> _refreshCapability() async {
+  Future<void> _refreshRuntimeState() async {
     final LiveUpdateCapability cap =
         await NativeBridge.instance.getLiveUpdateCapability();
+    final LiveUpdateStatus status =
+        await NativeBridge.instance.getLiveUpdateStatus();
     if (!mounted) return;
-    setState(() => _capability = cap);
+    setState(() {
+      _capability = cap;
+      _status = status;
+    });
   }
 
-  Future<void> _sendPreview() async {
-    if (_sendingPreview) return;
-    setState(() => _sendingPreview = true);
+  Future<void> _restoreAndSync() async {
+    if (_restoring) return;
+    setState(() => _restoring = true);
+    try {
+      if (widget.controller.settings.liveUpdatesEnabled) {
+        await NativeBridge.instance.requestNotificationPermission();
+      }
+      widget.controller.requestWidgetSync();
+      final LiveUpdateStatus next =
+          await NativeBridge.instance.restoreLiveUpdate();
+      final LiveUpdateCapability cap =
+          await NativeBridge.instance.getLiveUpdateCapability();
+      if (!mounted) return;
+      setState(() {
+        _status = next;
+        _capability = cap;
+      });
+      final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              widget.controller.settings.liveUpdatesEnabled
+                  ? '已重置收起状态并同步最新实况调度'
+                  : '已刷新状态；请先开启「课表实况通知」总开关',
+            ),
+          ),
+        );
+    } finally {
+      if (mounted) {
+        setState(() => _restoring = false);
+      }
+    }
+  }
+
+  Future<void> _sendPreview({required bool useRealSchedule}) async {
+    if (_sendingPreview || _sendingRealPreview) return;
+    setState(() {
+      if (useRealSchedule) {
+        _sendingRealPreview = true;
+      } else {
+        _sendingPreview = true;
+      }
+    });
     try {
       await NativeBridge.instance.requestNotificationPermission();
+      if (useRealSchedule) {
+        widget.controller.requestWidgetSync();
+      }
       final bool ok = await NativeBridge.instance.previewLiveUpdate(
         scenario: _scenario.key,
+        useRealSchedule: useRealSchedule,
       );
-      await _refreshCapability();
+      await _refreshRuntimeState();
       if (!mounted) return;
       final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
       messenger
@@ -91,14 +147,19 @@ class _TimetableLiveUpdateSettingsPageState
           SnackBar(
             content: Text(
               ok
-                  ? '已发送「${_scenario.label}」30 秒实况预览，可查看状态栏胶囊或锁屏卡片'
+                  ? (useRealSchedule
+                        ? '已用你的真实课表发送 30 秒实况预览，可查看状态栏胶囊或锁屏卡片'
+                        : '已发送「${_scenario.label}」30 秒实况预览，可查看状态栏胶囊或锁屏卡片')
                   : '当前环境暂不支持发送原生通知，请在 Android 真机测试',
             ),
           ),
         );
     } finally {
       if (mounted) {
-        setState(() => _sendingPreview = false);
+        setState(() {
+          _sendingPreview = false;
+          _sendingRealPreview = false;
+        });
       }
     }
   }
@@ -118,6 +179,44 @@ class _TimetableLiveUpdateSettingsPageState
         ),
       );
     }
+  }
+
+  String _runtimeStatusLabel(TimetableSettings s) {
+    if (!s.liveUpdatesEnabled) return '未开启';
+    if (_status.previewActive || _status.status == 'preview') return '预览中';
+    if (_status.dismissed || _status.status == 'dismissed') return '已手动收起';
+    if (_status.status == 'active') return '运行中';
+    return '等待下节课';
+  }
+
+  Color _runtimeStatusDotColor(TimetableSettings s, PrismPalette p) {
+    if (!s.liveUpdatesEnabled) return p.textTertiary;
+    if (_status.dismissed || _status.status == 'dismissed') return p.warning;
+    if (_status.status == 'active' || _status.previewActive) return p.success;
+    return p.accent;
+  }
+
+  String _nextTriggerSummary(TimetableSettings s) {
+    if (!s.liveUpdatesEnabled) {
+      return '开启总开关后，按课表与考试节点自动唤醒';
+    }
+    if (_status.activeTitle.isNotEmpty &&
+        (_status.status == 'active' || _status.status == 'dismissed')) {
+      final String prefix = _status.dismissed ? '已收起：' : '当前：';
+      return '$prefix${_status.activeTitle}';
+    }
+    if (_status.nextTriggerText.isNotEmpty) {
+      return '下次自动触发：${_status.nextTriggerText}';
+    }
+    if (_status.nextTickEpochMs > 0) {
+      final DateTime dt = DateTime.fromMillisecondsSinceEpoch(
+        _status.nextTickEpochMs,
+      );
+      final String hh = dt.hour.toString().padLeft(2, '0');
+      final String mm = dt.minute.toString().padLeft(2, '0');
+      return '下次自动触发：$hh:$mm';
+    }
+    return '下次自动触发：待课表同步后自动计算';
   }
 
   String _capabilityBannerText() {
@@ -173,11 +272,112 @@ class _TimetableLiveUpdateSettingsPageState
               ? '当前余额 ${widget.electricityBalanceYuan!.toStringAsFixed(2)} 元 · 低于 ${s.liveElectricityThresholdLabel} 元时提醒'
               : '低于设定阈值 ${s.liveElectricityThresholdLabel} 元时在空闲时段提醒';
 
+          final bool notifOk = _capability.notificationsEnabled;
+          final bool promotedOk =
+              !_capability.supportsPromoted || _capability.canPostPromoted;
+          final bool exactAlarmOk = _capability.canScheduleExactAlarms;
+
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
             children: <Widget>[
-              // 1. 首屏核心 Bento 卡：真机效果模拟预览 + 30 秒实况预览按钮
+              // 1. 顶部实时运行态控制卡 + 三项标准权限健康胶囊
               PrismCard(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            PrismStatusChip(
+                              label: _runtimeStatusLabel(s),
+                              dotColor: _runtimeStatusDotColor(s, p),
+                              backgroundColor: p.surfaceBlock,
+                              foregroundColor: p.textPrimary,
+                            ),
+                          ],
+                        ),
+                        FilledButton.tonal(
+                          onPressed: _restoring ? null : _restoreAndSync,
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            shape: const StadiumBorder(),
+                          ),
+                          child: Text(
+                            _restoring ? '同步中…' : '恢复实况 / 立即同步',
+                            style: PrismTypography.caption1.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _nextTriggerSummary(s),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: PrismTypography.caption1.copyWith(
+                        color: p.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: <Widget>[
+                        _PermissionHealthPill(
+                          label: '通知权限',
+                          ok: notifOk,
+                          onTap: () async {
+                            final bool granted = await NativeBridge.instance
+                                .requestNotificationPermission();
+                            if (!granted) {
+                              await NativeBridge.instance
+                                  .openNotificationSettings();
+                            }
+                            await _refreshRuntimeState();
+                          },
+                        ),
+                        _PermissionHealthPill(
+                          label: 'Android 16 实况权限',
+                          ok: promotedOk,
+                          onTap: () async {
+                            await NativeBridge.instance
+                                .openLiveUpdateSettings();
+                            await _refreshRuntimeState();
+                          },
+                        ),
+                        _PermissionHealthPill(
+                          label: '准时闹钟权限',
+                          ok: exactAlarmOk,
+                          onTap: () async {
+                            await NativeBridge.instance
+                                .openExactAlarmSettings();
+                            await _refreshRuntimeState();
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // 2. 核心模拟预览 Bento 卡：5 态 + 皮肤头像联动 + 真实下节课试发
+              PrismCard(
+                padding: const EdgeInsets.all(14),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
@@ -201,7 +401,7 @@ class _TimetableLiveUpdateSettingsPageState
                         ),
                       ],
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
                     Wrap(
                       spacing: 6,
                       runSpacing: 6,
@@ -217,7 +417,7 @@ class _TimetableLiveUpdateSettingsPageState
                         );
                       }).toList(growable: false),
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 12),
                     _LivePreviewStage(
                       scenario: _scenario,
                       accentColor: p.accent,
@@ -228,12 +428,16 @@ class _TimetableLiveUpdateSettingsPageState
                           (widget.electricityBuildingName ?? '').isNotEmpty
                           ? widget.electricityBuildingName!
                           : '梦溪7-1栋',
+                      chipDisplayMode: s.liveChipDisplayMode,
+                      showNextClassHint: s.liveShowNextClassHint,
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 12),
                     FilledButton(
-                      onPressed: _sendingPreview ? null : _sendPreview,
+                      onPressed: (_sendingPreview || _sendingRealPreview)
+                          ? null
+                          : () => _sendPreview(useRealSchedule: false),
                       style: FilledButton.styleFrom(
-                        minimumSize: const Size.fromHeight(46),
+                        minimumSize: const Size.fromHeight(44),
                         shape: const StadiumBorder(),
                       ),
                       child: _sendingPreview
@@ -243,6 +447,25 @@ class _TimetableLiveUpdateSettingsPageState
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Text('发送 30 秒实况预览'),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton(
+                      onPressed: (_sendingPreview || _sendingRealPreview)
+                          ? null
+                          : () => _sendPreview(useRealSchedule: true),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(42),
+                        shape: const StadiumBorder(),
+                        side: BorderSide(color: p.divider),
+                        foregroundColor: p.textPrimary,
+                      ),
+                      child: _sendingRealPreview
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Text('用我的真实下节课试发 30 秒'),
                     ),
                     const SizedBox(height: 8),
                     Text(
@@ -257,7 +480,7 @@ class _TimetableLiveUpdateSettingsPageState
               ),
               const SizedBox(height: 14),
 
-              // 2. 总开关与系统能力卡片
+              // 3. 总开关与系统能力卡片
               PrismCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -304,7 +527,7 @@ class _TimetableLiveUpdateSettingsPageState
                                 liveUpdatesEnabled: v,
                               ),
                             );
-                            await _refreshCapability();
+                            await _refreshRuntimeState();
                           },
                         ),
                       ],
@@ -347,6 +570,7 @@ class _TimetableLiveUpdateSettingsPageState
                             onPressed: () async {
                               await NativeBridge.instance
                                   .openLiveUpdateSettings();
+                              await _refreshRuntimeState();
                             },
                             style: TextButton.styleFrom(
                               backgroundColor: p.surfaceCard,
@@ -369,7 +593,7 @@ class _TimetableLiveUpdateSettingsPageState
               ),
               const SizedBox(height: 14),
 
-              // 3. 触发与联动（课前提前时长 + 考试实况联动 + 宿舍低电费自定义阈值）
+              // 4. 触发与联动（提前时长 + 胶囊短文案模式 + 下节预告 + 考试联动 + 低电费与夜间免打扰）
               PrismCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -406,6 +630,79 @@ class _TimetableLiveUpdateSettingsPageState
                           ),
                         );
                       }).toList(growable: false),
+                    ),
+                    Divider(height: 24, color: p.divider),
+                    Text(
+                      '胶囊短文案模式（状态栏严控 ≤5 字防截断）',
+                      style: PrismTypography.footnote.copyWith(
+                        color: p.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children:
+                          const <(String mode, String label)>[
+                            (TimetableSettings.liveChipSmart, '智能'),
+                            (TimetableSettings.liveChipCountdown, '倒计时'),
+                            (TimetableSettings.liveChipRoomTime, '教室时间'),
+                          ].map(((String mode, String label) entry) {
+                            final bool sel =
+                                s.liveChipDisplayMode == entry.$1;
+                            return PrismStatusChip(
+                              label: entry.$2,
+                              backgroundColor: sel ? p.accent : p.surfaceBlock,
+                              foregroundColor: sel ? p.onAccent : p.textPrimary,
+                              onTap: () => unawaited(
+                                widget.controller.updateSettings(
+                                  s.copyWith(liveChipDisplayMode: entry.$1),
+                                ),
+                              ),
+                            );
+                          }).toList(growable: false),
+                    ),
+                    Divider(height: 24, color: p.divider),
+                    Row(
+                      children: <Widget>[
+                        Icon(
+                          Icons.fast_forward_rounded,
+                          size: 20,
+                          color: p.textPrimary,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                '课中显示下节预告',
+                                style: PrismTypography.subheadline.copyWith(
+                                  color: p.textPrimary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '展开卡片附带同日下节课时间教室，或标注今日最后一节',
+                                style: PrismTypography.caption1.copyWith(
+                                  color: p.textSecondary,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Switch.adaptive(
+                          value: s.liveShowNextClassHint,
+                          onChanged: (bool v) => unawaited(
+                            widget.controller.updateSettings(
+                              s.copyWith(liveShowNextClassHint: v),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     Divider(height: 24, color: p.divider),
                     Row(
@@ -541,13 +838,55 @@ class _TimetableLiveUpdateSettingsPageState
                           ),
                         ],
                       ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: <Widget>[
+                          Icon(
+                            Icons.bedtime_outlined,
+                            size: 20,
+                            color: p.textPrimary,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  '低电费夜间免打扰 (22:30–07:30)',
+                                  style: PrismTypography.subheadline.copyWith(
+                                    color: p.textPrimary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '夜间自动静音，次日 07:30 恢复提醒；手动收起后 24 小时免复弹',
+                                  style: PrismTypography.caption1.copyWith(
+                                    color: p.textSecondary,
+                                    height: 1.35,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Switch.adaptive(
+                            value: s.liveElectricityQuietNight,
+                            onChanged: (bool v) => unawaited(
+                              widget.controller.updateSettings(
+                                s.copyWith(liveElectricityQuietNight: v),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ],
                   ],
                 ),
               ),
               const SizedBox(height: 14),
 
-              // 4. 底部标准规范与维护边界声明
+              // 5. 底部标准规范与维护边界声明
               PrismBlock(
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -578,6 +917,30 @@ class _TimetableLiveUpdateSettingsPageState
   }
 }
 
+class _PermissionHealthPill extends StatelessWidget {
+  const _PermissionHealthPill({
+    required this.label,
+    required this.ok,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool ok;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    return PrismStatusChip(
+      label: label,
+      dotColor: ok ? p.success : p.warning,
+      backgroundColor: ok ? p.successContainer : p.warningContainer,
+      foregroundColor: ok ? p.onSuccessContainer : p.onWarningContainer,
+      onTap: onTap,
+    );
+  }
+}
+
 class _LivePreviewStage extends StatelessWidget {
   const _LivePreviewStage({
     required this.scenario,
@@ -586,6 +949,8 @@ class _LivePreviewStage extends StatelessWidget {
     required this.elecColor,
     required this.thresholdLabel,
     required this.buildingName,
+    required this.chipDisplayMode,
+    required this.showNextClassHint,
   });
 
   final _LivePreviewScenario scenario;
@@ -594,10 +959,67 @@ class _LivePreviewStage extends StatelessWidget {
   final Color elecColor;
   final String thresholdLabel;
   final String buildingName;
+  final String chipDisplayMode;
+  final bool showNextClassHint;
+
+  Widget? _resolveSkinAvatar(BuildContext context) {
+    final PrismThemeSkin skin = PrismThemeSkin.of(context);
+    final PrismSkinManifest? manifest = skin.manifest;
+    if (manifest != null && manifest.isExternal) {
+      final String? absPath = manifest.resolveAssetFilePath(
+        manifest.assets.progressThumbArt ??
+            manifest.assets.homeHeaderArt ??
+            manifest.assets.heroCardMascot,
+      );
+      if (absPath != null) {
+        final File file = File(absPath);
+        if (file.existsSync()) {
+          return ClipOval(
+            child: Image.file(
+              file,
+              width: 40,
+              height: 40,
+              fit: BoxFit.cover,
+              cacheWidth: 96,
+              filterQuality: FilterQuality.medium,
+              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+            ),
+          );
+        }
+      }
+    }
+    final Widget? builderWidget =
+        skin.buildProgressThumb(context) ??
+        skin.buildHeaderDecoration(context, PrismSkinPage.home) ??
+        skin.buildHeroCardMascot(context);
+    if (builderWidget == null) return null;
+    return SizedBox(
+      width: 40,
+      height: 40,
+      child: ClipOval(
+        child: FittedBox(fit: BoxFit.cover, child: builderWidget),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
+    final Widget? skinAvatar = _resolveSkinAvatar(context);
+
+    final String ongoingChip =
+        chipDisplayMode == TimetableSettings.liveChipRoomTime
+        ? '2教305'
+        : '剩24分';
+    final String upcomingChip =
+        chipDisplayMode == TimetableSettings.liveChipCountdown
+        ? '课15m'
+        : '2教305';
+    final String examUpcomingChip =
+        chipDisplayMode == TimetableSettings.liveChipCountdown
+        ? '考45m'
+        : '考 45m';
+
     final ({
       String chipText,
       String subText,
@@ -611,41 +1033,43 @@ class _LivePreviewStage extends StatelessWidget {
     })
     spec = switch (scenario) {
       _LivePreviewScenario.classOngoing => (
-        chipText: '剩24分',
-        subText: '课表实况',
+        chipText: ongoingChip,
+        subText: '下课倒计时',
         timerText: '24:00',
         title: '上课中 · 高等数学 A',
-        body: '第 1-2 节 · 08:00-09:40 · 2教305',
+        body: showNextClassHint
+            ? '第 1-2 节 · 08:00-09:40 · 2教305 · 下节 10:00 3教201'
+            : '第 1-2 节 · 08:00-09:40 · 2教305',
         tint: accentColor,
         icon: Icons.calendar_today_outlined,
         progress: 0.65,
         hasMilestone: true,
       ),
       _LivePreviewScenario.classUpcoming => (
-        chipText: '课 15m',
-        subText: '课表实况',
+        chipText: upcomingChip,
+        subText: '距离上课',
         timerText: '15:00',
         title: '下节 · 2教305 · 高等数学 A',
         body: '14:00 开始 · 第 5-6 节 · 阴 18°C',
         tint: accentColor,
         icon: Icons.calendar_today_outlined,
-        progress: null,
+        progress: 0.25,
         hasMilestone: false,
       ),
       _LivePreviewScenario.examUpcoming => (
-        chipText: '考 45m',
-        subText: '考试实况',
+        chipText: examUpcomingChip,
+        subText: '开考倒计时',
         timerText: '45:00',
         title: '考前 · 数据结构与算法',
         body: '考场：2教305 · 座位 18 号 · 09:00 开考',
         tint: examColor,
         icon: Icons.assignment_outlined,
-        progress: null,
+        progress: 0.25,
         hasMilestone: false,
       ),
       _LivePreviewScenario.examOngoing => (
         chipText: '考剩35m',
-        subText: '考试实况',
+        subText: '考试倒计时',
         timerText: '35:00',
         title: '考试中 · 数据结构与算法',
         body: '考场：2教305 · 座位 18 号 · 09:00-11:00',
@@ -707,7 +1131,7 @@ class _LivePreviewStage extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
-                        Icon(spec.icon, size: 12, color: Colors.white),
+                        Icon(spec.icon, size: 12, color: cardTitleColor),
                         const SizedBox(width: 10),
                         Flexible(
                           child: Text(
@@ -715,7 +1139,7 @@ class _LivePreviewStage extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: PrismTypography.caption2.copyWith(
-                              color: Colors.white,
+                              color: cardTitleColor,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
@@ -737,9 +1161,9 @@ class _LivePreviewStage extends StatelessWidget {
               Icon(Icons.battery_full_rounded, size: 12, color: p.textPrimary),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
 
-          // 模拟系统展开实况卡片（对齐真实通知顶栏、连续进度条与全宽操作胶囊）
+          // 模拟系统展开实况卡片（对齐真实通知顶栏、右侧皮肤头像、连续进度条与单操作按钮）
           Container(
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
             decoration: BoxDecoration(
@@ -772,23 +1196,50 @@ class _LivePreviewStage extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 6),
-                Text(
-                  spec.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: PrismTypography.headline.copyWith(
-                    color: cardTitleColor,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  spec.body,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: PrismTypography.caption1.copyWith(
-                    color: cardSubColor,
-                    height: 1.35,
-                  ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            spec.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: PrismTypography.headline.copyWith(
+                              color: cardTitleColor,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            spec.body,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: PrismTypography.caption1.copyWith(
+                              color: cardSubColor,
+                              height: 1.35,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (skinAvatar != null) ...<Widget>[
+                      const SizedBox(width: 10),
+                      Container(
+                        key: const Key('live_preview_skin_avatar'),
+                        padding: const EdgeInsets.all(1.5),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: spec.tint.withValues(alpha: 0.7),
+                            width: 1.4,
+                          ),
+                        ),
+                        child: skinAvatar,
+                      ),
+                    ],
+                  ],
                 ),
                 if (spec.progress != null) ...<Widget>[
                   const SizedBox(height: 12),

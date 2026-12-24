@@ -51,6 +51,7 @@ Map<String, dynamic> buildWidgetSyncPayload({
         )
         .toList(growable: false);
     weekDays.add(<String, dynamic>{
+      'isoDate': TimetableScheduleEngine.formatIsoDate(dateOfDow),
       'dayOfWeek': dow,
       'label': TimetableScheduleEngine.weekdayLabel(dow),
       'dateText': '${dateOfDow.month}.${dateOfDow.day}',
@@ -63,6 +64,47 @@ Map<String, dynamic> buildWidgetSyncPayload({
               course: sc.course,
               slot: sc.slot,
               currentWeek: currentWeek,
+            ),
+          ),
+      ],
+      'exams': <Map<String, dynamic>>[
+        for (final ExamItem ex in dayExams) _encodeRawExam(ex, today: today),
+      ],
+    });
+  }
+
+  // 未来 7 个自然日（含今天）的离线课表与考试快照，同步应用「整天调课/放假调休」规则，
+  // 确保连续数日未打开 App 时桌面小组件与实况通知依然准确推进
+  final List<Map<String, dynamic>> upcomingDays = <Map<String, dynamic>>[];
+  for (int offset = 0; offset < 7; offset++) {
+    final DateTime dayDate = today.add(Duration(days: offset));
+    final AhpuSemesterCalendar daySem = AhpuCalendar.semesterForDate(dayDate);
+    final int dayWeek = daySem.weekOf(dayDate).clamp(1, daySem.maxWeeks);
+    final List<ScheduledClass> dayClasses = snap == null
+        ? const <ScheduledClass>[]
+        : timetable.classesForDate(dayDate);
+    final List<ExamItem> dayExams = allExams
+        .where(
+          (ExamItem ex) =>
+              ex.date.year == dayDate.year &&
+              ex.date.month == dayDate.month &&
+              ex.date.day == dayDate.day,
+        )
+        .toList(growable: false);
+    upcomingDays.add(<String, dynamic>{
+      'isoDate': TimetableScheduleEngine.formatIsoDate(dayDate),
+      'dayOfWeek': dayDate.weekday,
+      'label': TimetableScheduleEngine.weekdayLabel(dayDate.weekday),
+      'dateText': '${dayDate.month}.${dayDate.day}',
+      'isToday': offset == 0,
+      'courses': <Map<String, dynamic>>[
+        for (final ScheduledClass sc in dayClasses)
+          _encodeRawCourse(
+            sc,
+            isEndingCourse: TimetableScheduleEngine.isLastSessionOfCourse(
+              course: sc.course,
+              slot: sc.slot,
+              currentWeek: dayWeek,
             ),
           ),
       ],
@@ -198,6 +240,9 @@ Map<String, dynamic> buildWidgetSyncPayload({
       'liveUpdatesShowExam': ttCfg.liveUpdatesShowExam,
       'liveElectricityEnabled': ttCfg.liveElectricityEnabled,
       'liveElectricityThresholdYuan': ttCfg.liveElectricityThresholdYuan,
+      'liveChipDisplayMode': ttCfg.liveChipDisplayMode,
+      'liveShowNextClassHint': ttCfg.liveShowNextClassHint,
+      'liveElectricityQuietNight': ttCfg.liveElectricityQuietNight,
     },
     'electricity': _encodeElectricity(electricity),
     'weather': <String, dynamic>{
@@ -237,6 +282,7 @@ Map<String, dynamic> buildWidgetSyncPayload({
           _encodeCourseState(st),
     ],
     'weekDays': weekDays,
+    'upcomingDays': upcomingDays,
   };
 }
 

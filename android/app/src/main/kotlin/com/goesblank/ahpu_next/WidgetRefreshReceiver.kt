@@ -84,12 +84,8 @@ object WidgetRefreshScheduler {
 
         val candidates = ArrayList<Long>(16)
 
-        // 当日剩余课程的开始/结束时间点（+1 分钟缓冲确保跨过下课时刻）
-        val todayList = when {
-            payload.payloadDate.isEmpty() || payload.payloadDate == todayIso -> payload.today
-            payload.tomorrowDate == todayIso -> payload.tomorrow
-            else -> emptyList()
-        }
+        // 当日剩余课程的开始/结束时间点（优先读取 7 天离线快照，+1 分钟缓冲确保跨过下课时刻）
+        val todayList = payload.coursesForIsoDate(todayIso)
         for (course in todayList) {
             if (course.startMinutes > 0) {
                 val startMs = minuteOfDayToEpochMs(nowCal, course.startMinutes, extraSeconds = 5)
@@ -100,11 +96,7 @@ object WidgetRefreshScheduler {
                 if (endMs > nowMs + 5_000L) candidates.add(endMs)
             }
         }
-        val todayExamList = when {
-            payload.payloadDate.isEmpty() || payload.payloadDate == todayIso -> payload.todayExams
-            payload.tomorrowDate == todayIso -> payload.tomorrowExams
-            else -> emptyList()
-        }
+        val todayExamList = payload.examsForIsoDate(todayIso)
         for (exam in todayExamList) {
             if (exam.startMinutes > 0) {
                 val startMs = minuteOfDayToEpochMs(nowCal, exam.startMinutes, extraSeconds = 5)

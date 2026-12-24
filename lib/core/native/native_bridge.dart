@@ -108,12 +108,74 @@ class LiveUpdateCapability {
     this.supportsPromoted = false,
     this.canPostPromoted = false,
     this.notificationsEnabled = true,
+    this.canScheduleExactAlarms = true,
   });
 
   final int sdkInt;
   final bool supportsPromoted;
   final bool canPostPromoted;
   final bool notificationsEnabled;
+  final bool canScheduleExactAlarms;
+}
+
+/// 课表实况通知实时运行状态快照（含系统权限健康度、当前活动事件与下次自动触发时刻）。
+class LiveUpdateStatus {
+  const LiveUpdateStatus({
+    this.status = 'idle',
+    this.enabled = false,
+    this.activeKind = '',
+    this.activeTitle = '',
+    this.activeChip = '',
+    this.dismissed = false,
+    this.previewActive = false,
+    this.nextTickEpochMs = 0,
+    this.nextTriggerText = '',
+    this.hasPayload = false,
+    this.sdkInt = 0,
+    this.notificationsEnabled = true,
+    this.supportsPromoted = false,
+    this.canPostPromoted = false,
+    this.canScheduleExactAlarms = true,
+  });
+
+  /// 运行态标识：`disabled` | `idle` | `active` | `dismissed` | `preview`。
+  final String status;
+  final bool enabled;
+  final String activeKind;
+  final String activeTitle;
+  final String activeChip;
+  final bool dismissed;
+  final bool previewActive;
+  final int nextTickEpochMs;
+  final String nextTriggerText;
+  final bool hasPayload;
+  final int sdkInt;
+  final bool notificationsEnabled;
+  final bool supportsPromoted;
+  final bool canPostPromoted;
+  final bool canScheduleExactAlarms;
+
+  factory LiveUpdateStatus.fromMap(Map<Object?, Object?> raw) {
+    return LiveUpdateStatus(
+      status: '${raw['status'] ?? 'idle'}'.trim(),
+      enabled: raw['enabled'] == true,
+      activeKind: '${raw['activeKind'] ?? ''}'.trim(),
+      activeTitle: '${raw['activeTitle'] ?? ''}'.trim(),
+      activeChip: '${raw['activeChip'] ?? ''}'.trim(),
+      dismissed: raw['dismissed'] == true,
+      previewActive: raw['previewActive'] == true,
+      nextTickEpochMs: (raw['nextTickEpochMs'] is num)
+          ? (raw['nextTickEpochMs'] as num).toInt()
+          : 0,
+      nextTriggerText: '${raw['nextTriggerText'] ?? ''}'.trim(),
+      hasPayload: raw['hasPayload'] == true,
+      sdkInt: (raw['sdkInt'] is num) ? (raw['sdkInt'] as num).toInt() : 0,
+      notificationsEnabled: raw['notificationsEnabled'] != false,
+      supportsPromoted: raw['supportsPromoted'] == true,
+      canPostPromoted: raw['canPostPromoted'] == true,
+      canScheduleExactAlarms: raw['canScheduleExactAlarms'] != false,
+    );
+  }
 }
 
 /// 精简 Android 原生通道桥接。
@@ -231,11 +293,40 @@ class NativeBridge {
         supportsPromoted: raw['supportsPromoted'] == true,
         canPostPromoted: raw['canPostPromoted'] == true,
         notificationsEnabled: raw['notificationsEnabled'] != false,
+        canScheduleExactAlarms: raw['canScheduleExactAlarms'] != false,
       );
     } on MissingPluginException {
       return const LiveUpdateCapability();
     } catch (_) {
       return const LiveUpdateCapability();
+    }
+  }
+
+  /// 查询课表实况通知实时运行态、手动收起状态、下次自动触发时间与三项系统权限健康度。
+  Future<LiveUpdateStatus> getLiveUpdateStatus() async {
+    try {
+      final Map<Object?, Object?>? raw = await _channel
+          .invokeMapMethod<Object?, Object?>('getLiveUpdateStatus');
+      if (raw == null) return const LiveUpdateStatus();
+      return LiveUpdateStatus.fromMap(raw);
+    } on MissingPluginException {
+      return const LiveUpdateStatus();
+    } catch (_) {
+      return const LiveUpdateStatus();
+    }
+  }
+
+  /// 清除当前手动收起/低电费冷却状态并立即重新同步课表实况通知，返回最新运行态。
+  Future<LiveUpdateStatus> restoreLiveUpdate() async {
+    try {
+      final Map<Object?, Object?>? raw = await _channel
+          .invokeMapMethod<Object?, Object?>('restoreLiveUpdate');
+      if (raw == null) return const LiveUpdateStatus();
+      return LiveUpdateStatus.fromMap(raw);
+    } on MissingPluginException {
+      return const LiveUpdateStatus();
+    } catch (_) {
+      return const LiveUpdateStatus();
     }
   }
 
@@ -251,12 +342,30 @@ class NativeBridge {
     }
   }
 
-  /// 发送 30 秒真机实况通知预览（支持 `class_ongoing` / `class_upcoming` / `exam_upcoming` / `exam_ongoing` / `low_electricity`）。
-  Future<bool> previewLiveUpdate({String scenario = 'class_ongoing'}) async {
+  /// 跳转系统「闹钟和提醒（准时闹钟）」授权设置页（Android 12+）。
+  Future<bool> openExactAlarmSettings() async {
+    try {
+      return await _channel.invokeMethod<bool>('openExactAlarmSettings') ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 发送 30 秒真机实况通知预览（支持模拟 5 态或 `useRealSchedule: true` 使用本人真实下节课）。
+  Future<bool> previewLiveUpdate({
+    String scenario = 'class_ongoing',
+    bool useRealSchedule = false,
+  }) async {
     try {
       return await _channel.invokeMethod<bool>(
             'previewLiveUpdate',
-            <String, Object?>{'scenario': scenario},
+            <String, Object?>{
+              'scenario': scenario,
+              'useRealSchedule': useRealSchedule,
+            },
           ) ??
           false;
     } on MissingPluginException {

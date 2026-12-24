@@ -2308,7 +2308,7 @@ void main() {
 
       expect(find.text('课表实况通知'), findsOneWidget);
       expect(find.text('剩24分'), findsOneWidget);
-      expect(find.text('课表实况 · 24:00'), findsOneWidget);
+      expect(find.text('下课倒计时 · 24:00'), findsOneWidget);
       expect(find.text('收起本次'), findsOneWidget);
       expect(find.text('发送 30 秒实况预览'), findsOneWidget);
 

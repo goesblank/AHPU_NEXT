@@ -509,6 +509,12 @@ class MainActivity : FlutterActivity() {
                     "getLiveUpdateCapability" -> {
                         result.success(LiveActivityController.getCapability(applicationContext))
                     }
+                    "getLiveUpdateStatus" -> {
+                        result.success(LiveActivityController.getStatus(applicationContext))
+                    }
+                    "restoreLiveUpdate" -> {
+                        result.success(LiveActivityController.restoreAndSync(applicationContext))
+                    }
                     "openLiveUpdateSettings" -> {
                         val opened = runCatching {
                             startActivity(LiveActivityController.buildPromotionSettingsIntent(this))
@@ -530,9 +536,30 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(opened)
                     }
+                    "openExactAlarmSettings" -> {
+                        val opened = runCatching {
+                            startActivity(LiveActivityController.buildExactAlarmSettingsIntent(this))
+                            true
+                        }.getOrElse {
+                            runCatching {
+                                val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                    data = Uri.parse("package:$packageName")
+                                }
+                                startActivity(fallback)
+                                true
+                            }.getOrDefault(false)
+                        }
+                        result.success(opened)
+                    }
                     "previewLiveUpdate" -> {
                         val scenario = call.argument<String>("scenario") ?: "class_ongoing"
-                        result.success(LiveActivityController.showPreview(applicationContext, scenario))
+                        val useRealSchedule = call.argument<Boolean>("useRealSchedule") ?: false
+                        val ok = if (useRealSchedule) {
+                            LiveActivityController.showRealNextPreview(applicationContext)
+                        } else {
+                            LiveActivityController.showPreview(applicationContext, scenario)
+                        }
+                        result.success(ok)
                     }
                     "consumePendingRoute" -> {
                         val route = pendingTargetRoute
