@@ -7,6 +7,7 @@ import '../core/design/prism.dart';
 import '../core/net/campus_net.dart';
 import '../features/academic/academic_controller.dart';
 import '../features/academic/academic_page.dart';
+import '../features/academic/gpa_simulator_page.dart';
 import '../features/bulletin/bulletin_controller.dart';
 import '../features/bulletin/bulletin_page.dart';
 import '../features/calendar/calendar_page.dart';
@@ -184,6 +185,10 @@ GoRouter buildAppRouter({
       GoRoute(
         path: '/apps/scores',
         builder: (_, _) => ScoresPage(controller: academicController),
+      ),
+      GoRoute(
+        path: '/apps/gpa-simulator',
+        builder: (_, _) => GpaSimulatorPage(controller: academicController),
       ),
       // Phase 5 完整原生页面
       GoRoute(

@@ -41,6 +41,9 @@ class AcademicController extends ChangeNotifier {
     refererPath: _gradeEntryPath,
   );
 
+  static const String _seenScoreKeysKey = 'seen_score_keys';
+  static const String _prevGpaKey = 'prev_gpa';
+
   final AhpuAuthEngine _auth;
   final HotCache _cache;
   final Duration rateLimitRetryDelay;
@@ -48,12 +51,23 @@ class AcademicController extends ChangeNotifier {
   AcademicSnapshot? _snapshot;
   bool _loading = false;
   String? _error;
+  Set<String> _seenScoreKeys = <String>{};
+  bool _seenKeysInitialized = false;
+  double? _prevGpa;
+  Set<String> _newlyPublishedKeys = <String>{};
+  double? _gpaDelta;
 
   AcademicSnapshot? get snapshot => _snapshot;
   bool get loading => _loading;
   String? get error => _error;
+  Set<String> get newlyPublishedKeys =>
+      Set<String>.unmodifiable(_newlyPublishedKeys);
+  double? get gpaDelta => _gpaDelta;
 
-  /// 从热缓存同步预热学业与成绩快照。
+  /// 判断单门成绩是否为本次新发布的未阅成绩。
+  bool isNewScore(ScoreRecord s) => _newlyPublishedKeys.contains(s.stableKey);
+
+  /// 从热缓存同步预热学业与成绩快照，以及已阅成绩基准键集与上一次 GPA。
   void hydrateSync() {
     final Object? raw = _cache.getSync<Object>('academic', 'snapshot');
     if (raw is Map) {
@@ -61,6 +75,50 @@ class AcademicController extends ChangeNotifier {
         _snapshot = AcademicSnapshot.fromJson(Map<String, dynamic>.from(raw));
       } catch (_) {}
     }
+    final Object? rawSeen = _cache.getSync<Object>(
+      'academic',
+      _seenScoreKeysKey,
+    );
+    if (rawSeen is List) {
+      _seenScoreKeys = <String>{
+        for (final Object? item in rawSeen)
+          if (item != null && item.toString().isNotEmpty) item.toString(),
+      };
+      _seenKeysInitialized = _seenScoreKeys.isNotEmpty;
+    }
+    final Object? rawPrevGpa = _cache.getSync<Object>('academic', _prevGpaKey);
+    if (rawPrevGpa is num) {
+      _prevGpa = rawPrevGpa.toDouble();
+    } else if (rawPrevGpa is String) {
+      _prevGpa = double.tryParse(rawPrevGpa);
+    }
+  }
+
+  /// 将当前已同步的全部成绩标记为已阅，刷新基准键集与基准 GPA 并清除 NEW 提示。
+  Future<void> markNewScoresSeen() async {
+    final AcademicSnapshot? snap = _snapshot;
+    if (snap != null && snap.scores.isNotEmpty) {
+      _seenScoreKeys = <String>{
+        ..._seenScoreKeys,
+        for (final ScoreRecord s in snap.scores) s.stableKey,
+      };
+      _seenKeysInitialized = true;
+      final double? currentGpa = _resolveNumericGpa(snap);
+      if (currentGpa != null) {
+        _prevGpa = currentGpa;
+      }
+      await _cache.put(
+        'academic',
+        _seenScoreKeysKey,
+        _seenScoreKeys.toList(growable: false),
+      );
+      if (_prevGpa != null) {
+        await _cache.put('academic', _prevGpaKey, _prevGpa);
+      }
+    }
+    _newlyPublishedKeys = <String>{};
+    _gpaDelta = null;
+    notifyListeners();
   }
 
   /// 同步培养方案学分进度与全学期官方绩点/成绩明细（支持多级接口兜底与缓存保护）。
@@ -256,11 +314,15 @@ class AcademicController extends ChangeNotifier {
 
       _snapshot = finalSnap;
       await _cache.put('academic', 'snapshot', finalSnap.toJson());
+      if (rawParsed.scores.isNotEmpty) {
+        await _reconcileNewScoresDiff(finalSnap);
+      }
       _log.info(
         'academic.refreshed',
         fields: <String, Object?>{
           'terms': finalSnap.termStats.length,
           'scores': finalSnap.scores.length,
+          'newScores': _newlyPublishedKeys.length,
           'hasWarning': finalSnap.isGradeSyncIncomplete,
         },
       );
@@ -287,6 +349,82 @@ class AcademicController extends ChangeNotifier {
       _loading = false;
       notifyListeners();
     }
+  }
+
+  Future<void> _reconcileNewScoresDiff(AcademicSnapshot snap) async {
+    if (!_seenKeysInitialized) {
+      final Object? cachedSeen = await _cache.get<Object>(
+        'academic',
+        _seenScoreKeysKey,
+      );
+      if (cachedSeen is List) {
+        _seenScoreKeys = <String>{
+          for (final Object? item in cachedSeen)
+            if (item != null && item.toString().isNotEmpty) item.toString(),
+        };
+        _seenKeysInitialized = _seenScoreKeys.isNotEmpty;
+      }
+    }
+    if (_prevGpa == null) {
+      final Object? cachedPrevGpa = await _cache.get<Object>(
+        'academic',
+        _prevGpaKey,
+      );
+      if (cachedPrevGpa is num) {
+        _prevGpa = cachedPrevGpa.toDouble();
+      } else if (cachedPrevGpa is String) {
+        _prevGpa = double.tryParse(cachedPrevGpa);
+      }
+    }
+
+    final double? currentGpa = _resolveNumericGpa(snap);
+
+    if (!_seenKeysInitialized) {
+      // 首次同步静默种入历史成绩键集与基准 GPA，避免将全部历史成绩刷屏标为 NEW
+      _seenScoreKeys = <String>{
+        for (final ScoreRecord s in snap.scores) s.stableKey,
+      };
+      _seenKeysInitialized = _seenScoreKeys.isNotEmpty;
+      _prevGpa = currentGpa;
+      _newlyPublishedKeys = <String>{};
+      _gpaDelta = null;
+      await _cache.put(
+        'academic',
+        _seenScoreKeysKey,
+        _seenScoreKeys.toList(growable: false),
+      );
+      if (_prevGpa != null) {
+        await _cache.put('academic', _prevGpaKey, _prevGpa);
+      }
+      return;
+    }
+
+    final Set<String> newKeys = <String>{
+      for (final ScoreRecord s in snap.scores)
+        if (!_seenScoreKeys.contains(s.stableKey)) s.stableKey,
+    };
+    _newlyPublishedKeys = newKeys;
+    if (newKeys.isNotEmpty && currentGpa != null && _prevGpa != null) {
+      _gpaDelta = currentGpa - _prevGpa!;
+    } else {
+      _gpaDelta = null;
+    }
+    if (newKeys.isEmpty && _prevGpa == null && currentGpa != null) {
+      _prevGpa = currentGpa;
+      await _cache.put('academic', _prevGpaKey, _prevGpa);
+    }
+  }
+
+  static double? _resolveNumericGpa(AcademicSnapshot snap) {
+    final double? direct = double.tryParse(snap.overallGpa.trim());
+    if (direct != null) return direct;
+    if (snap.scores.isEmpty) return null;
+    final List<SimulatedCourse> courses = <SimulatedCourse>[
+      for (int i = 0; i < snap.scores.length; i++)
+        SimulatedCourse.fromScoreRecord(snap.scores[i], id: 's_$i'),
+    ];
+    final GpaCalculationResult computed = GpaCalculator.compute(courses);
+    return computed.totalCredits > 0 ? computed.gpa : null;
   }
 
   Future<_GradeFetchAttempt> _fetchGradeHtmlWithRetry({

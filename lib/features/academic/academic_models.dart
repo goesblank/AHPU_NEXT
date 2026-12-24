@@ -31,6 +31,9 @@ class ScoreRecord {
   double get numericCredit => double.tryParse(credit) ?? 0.0;
   double? get numericGpa => double.tryParse(gradePoint);
 
+  /// 用于新成绩增量比对的稳定唯一键。
+  String get stableKey => '$term|$courseCode|$courseName';
+
   Map<String, dynamic> toJson() => <String, dynamic>{
     'term': term,
     'courseName': courseName,
@@ -327,4 +330,287 @@ String normalizeEamsTerm(String raw) {
   ).firstMatch(trimmed);
   if (m != null) return '${m.group(1)}-${m.group(2)}';
   return trimmed;
+}
+
+/// 绩点换算制式。
+enum GpaScale {
+  /// 安徽工程大学官方 5.0 绩点制（默认）。
+  ahpu5('安工程 5.0 制', 5.0),
+
+  /// 出国/通用标准 4.0 分段绩点制。
+  standard4('标准 4.0 制', 4.0);
+
+  const GpaScale(this.label, this.maxGpa);
+
+  final String label;
+  final double maxGpa;
+}
+
+/// GPA 模拟沙盒中的单门课程项（不可变，绝不反向污染官方成绩快照）。
+@immutable
+class SimulatedCourse {
+  const SimulatedCourse({
+    required this.id,
+    required this.courseName,
+    required this.credit,
+    required this.score,
+    this.originalGradePoint,
+    this.included = true,
+    this.isVirtual = false,
+  });
+
+  factory SimulatedCourse.fromScoreRecord(
+    ScoreRecord record, {
+    required String id,
+  }) {
+    final double parsedScore =
+        record.numericScore ?? (record.passed ? 75.0 : 50.0);
+    return SimulatedCourse(
+      id: id,
+      courseName: record.courseName,
+      credit: record.numericCredit,
+      score: parsedScore.clamp(0.0, 100.0),
+      originalGradePoint: record.numericGpa,
+      included: true,
+      isVirtual: false,
+    );
+  }
+
+  final String id;
+  final String courseName;
+  final double credit;
+  final double score;
+  final double? originalGradePoint;
+  final bool included;
+  final bool isVirtual;
+
+  SimulatedCourse copyWith({
+    String? id,
+    String? courseName,
+    double? credit,
+    double? score,
+    double? originalGradePoint,
+    bool clearOriginalGradePoint = false,
+    bool? included,
+    bool? isVirtual,
+  }) {
+    final bool scoreChanged = score != null && score != this.score;
+    final double? resolvedOriginalGp = clearOriginalGradePoint
+        ? null
+        : (originalGradePoint ??
+              (scoreChanged ? null : this.originalGradePoint));
+    return SimulatedCourse(
+      id: id ?? this.id,
+      courseName: courseName ?? this.courseName,
+      credit: credit ?? this.credit,
+      score: score ?? this.score,
+      originalGradePoint: resolvedOriginalGp,
+      included: included ?? this.included,
+      isVirtual: isVirtual ?? this.isVirtual,
+    );
+  }
+}
+
+/// GPA 沙盒聚合计算结果。
+@immutable
+class GpaCalculationResult {
+  const GpaCalculationResult({
+    required this.gpa,
+    required this.weightedAvg,
+    required this.totalCredits,
+    required this.includedCount,
+  });
+
+  const GpaCalculationResult.empty()
+    : gpa = 0.0,
+      weightedAvg = 0.0,
+      totalCredits = 0.0,
+      includedCount = 0;
+
+  final double gpa;
+  final double weightedAvg;
+  final double totalCredits;
+  final int includedCount;
+}
+
+/// 纯 Dart 绩点换算、加权计算与目标绩点反推引擎。
+abstract final class GpaCalculator {
+  /// 将百分制成绩换算为指定制式的单科绩点。
+  ///
+  /// - [GpaScale.ahpu5]：`< 60 -> 0.0`，`>= 60 -> ((score - 50) / 10).clamp(1.0, 5.0)`
+  ///   （五级制映射：优秀 95 -> 4.5、良好 85 -> 3.5、中等 75 -> 2.5、及格 65 -> 1.5、不及格 -> 0.0）；
+  /// - [GpaScale.standard4]：`>=90: 4.0, >=85: 3.7, >=82: 3.3, >=78: 3.0, >=75: 2.7,
+  ///   >=72: 2.3, >=68: 2.0, >=64: 1.5, >=60: 1.0, <60: 0.0`。
+  static double gradePointForScore(
+    double score, {
+    GpaScale scale = GpaScale.ahpu5,
+  }) {
+    final double s = score.clamp(0.0, 100.0);
+    switch (scale) {
+      case GpaScale.ahpu5:
+        if (s < 60.0) return 0.0;
+        return ((s - 50.0) / 10.0).clamp(1.0, 5.0);
+      case GpaScale.standard4:
+        if (s >= 90.0) return 4.0;
+        if (s >= 85.0) return 3.7;
+        if (s >= 82.0) return 3.3;
+        if (s >= 78.0) return 3.0;
+        if (s >= 75.0) return 2.7;
+        if (s >= 72.0) return 2.3;
+        if (s >= 68.0) return 2.0;
+        if (s >= 64.0) return 1.5;
+        if (s >= 60.0) return 1.0;
+        return 0.0;
+    }
+  }
+
+  /// 将百分制或五级制原始文本换算为单科绩点。
+  static double gradePointForScoreText(
+    String rawScore, {
+    GpaScale scale = GpaScale.ahpu5,
+  }) {
+    final String t = rawScore.trim();
+    if (scale == GpaScale.ahpu5) {
+      switch (t) {
+        case '优秀' || '优':
+          return 4.5;
+        case '良好' || '良':
+          return 3.5;
+        case '中等' || '中':
+          return 2.5;
+        case '及格' || '合格' || '通过':
+          return 1.5;
+        case '不及格' || '不合格' || '未通过':
+          return 0.0;
+      }
+    }
+    final double? numeric = parseScoreNumber(t);
+    if (numeric == null) return 0.0;
+    return gradePointForScore(numeric, scale: scale);
+  }
+
+  /// 计算沙盒课程清单的加权平均绩点与加权平均分。
+  static GpaCalculationResult compute(
+    List<SimulatedCourse> courses, {
+    GpaScale scale = GpaScale.ahpu5,
+  }) {
+    double weightedGpSum = 0.0;
+    double weightedScoreSum = 0.0;
+    double totalCredits = 0.0;
+    int includedCount = 0;
+
+    for (final SimulatedCourse c in courses) {
+      if (!c.included || c.credit <= 0) continue;
+      final double clampedScore = c.score.clamp(0.0, 100.0);
+      final double gp =
+          (scale == GpaScale.ahpu5 &&
+              !c.isVirtual &&
+              c.originalGradePoint != null)
+          ? c.originalGradePoint!
+          : gradePointForScore(clampedScore, scale: scale);
+      weightedGpSum += gp * c.credit;
+      weightedScoreSum += clampedScore * c.credit;
+      totalCredits += c.credit;
+      includedCount++;
+    }
+
+    if (totalCredits <= 0) {
+      return const GpaCalculationResult.empty();
+    }
+    return GpaCalculationResult(
+      gpa: weightedGpSum / totalCredits,
+      weightedAvg: weightedScoreSum / totalCredits,
+      totalCredits: totalCredits,
+      includedCount: includedCount,
+    );
+  }
+
+  /// 目标绩点反推：计算剩余待修学分所需达到的平均绩点与对应百分制均分。
+  static ({
+    double requiredGpa,
+    double? requiredScore,
+    bool achievable,
+    bool alreadyMet,
+  })
+  requiredAvgForTargetGpa({
+    required double currentGpa,
+    required double currentCredits,
+    required double targetGpa,
+    required double remainingCredits,
+    GpaScale scale = GpaScale.ahpu5,
+  }) {
+    const double eps = 1e-9;
+    final double maxGpa = scale.maxGpa;
+
+    if (remainingCredits <= 0) {
+      if (currentGpa >= targetGpa - eps) {
+        return (
+          requiredGpa: 0.0,
+          requiredScore: null,
+          achievable: true,
+          alreadyMet: true,
+        );
+      }
+      return (
+        requiredGpa: double.infinity,
+        requiredScore: null,
+        achievable: false,
+        alreadyMet: false,
+      );
+    }
+
+    final double safeCurrentCredits = currentCredits < 0 ? 0.0 : currentCredits;
+    final double totalCredits = safeCurrentCredits + remainingCredits;
+    final double reqGpa =
+        (targetGpa * totalCredits - currentGpa * safeCurrentCredits) /
+        remainingCredits;
+
+    if (reqGpa <= eps) {
+      return (
+        requiredGpa: 0.0,
+        requiredScore: null,
+        achievable: true,
+        alreadyMet: true,
+      );
+    }
+
+    if (reqGpa > maxGpa + eps) {
+      return (
+        requiredGpa: reqGpa,
+        requiredScore: null,
+        achievable: false,
+        alreadyMet: false,
+      );
+    }
+
+    final double clampedGpa = reqGpa.clamp(0.0, maxGpa);
+    final double score = _scoreForRequiredGpa(clampedGpa, scale: scale);
+    return (
+      requiredGpa: clampedGpa,
+      requiredScore: score,
+      achievable: true,
+      alreadyMet: false,
+    );
+  }
+
+  static double _scoreForRequiredGpa(
+    double requiredGpa, {
+    required GpaScale scale,
+  }) {
+    switch (scale) {
+      case GpaScale.ahpu5:
+        if (requiredGpa <= 1.0) return 60.0;
+        return (requiredGpa * 10.0 + 50.0).clamp(60.0, 100.0);
+      case GpaScale.standard4:
+        if (requiredGpa <= 1.0) return 60.0;
+        if (requiredGpa <= 1.5) return 64.0;
+        if (requiredGpa <= 2.0) return 68.0;
+        if (requiredGpa <= 2.3) return 72.0;
+        if (requiredGpa <= 2.7) return 75.0;
+        if (requiredGpa <= 3.0) return 78.0;
+        if (requiredGpa <= 3.3) return 82.0;
+        if (requiredGpa <= 3.7) return 85.0;
+        return 90.0;
+    }
+  }
 }

@@ -3,10 +3,12 @@ import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/design/prism.dart';
 import 'academic_controller.dart';
 import 'academic_models.dart';
+import 'gpa_simulator_page.dart';
 
 /// 学业概览详情页（按 Stitch Bento 设计重塑：实时联动学期条、核心学业汇总、绩点趋势、档位分布与高分亮点）。
 class AcademicPage extends StatefulWidget {
@@ -66,6 +68,10 @@ class _AcademicPageState extends State<AcademicPage> {
     );
   }
 
+  void _openGpaSimulator() {
+    _pushGpaSimulator(context, widget.controller);
+  }
+
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
@@ -87,6 +93,11 @@ class _AcademicPageState extends State<AcademicPage> {
                 ),
               ),
             ),
+          ),
+          IconButton(
+            tooltip: 'GPA 模拟沙盒',
+            onPressed: _openGpaSimulator,
+            icon: const Icon(Icons.calculate_rounded),
           ),
           IconButton(
             tooltip: '刷新学业数据',
@@ -179,6 +190,17 @@ class _AcademicPageState extends State<AcademicPage> {
                           PrismSpacing.xxl,
                         ),
                         children: <Widget>[
+                          if (widget.controller.newlyPublishedKeys.isNotEmpty) ...<Widget>[
+                            _NewScoresAlertBanner(
+                              newCount:
+                                  widget.controller.newlyPublishedKeys.length,
+                              gpaDelta: widget.controller.gpaDelta,
+                              onMarkSeen: () => unawaited(
+                                widget.controller.markNewScoresSeen(),
+                              ),
+                            ),
+                            const SizedBox(height: PrismSpacing.cardGap),
+                          ],
                           if (widget.controller.error != null ||
                               snap.gradeSyncWarning != null) ...<Widget>[
                             _GradeSyncWarningBanner(
@@ -196,6 +218,9 @@ class _AcademicPageState extends State<AcademicPage> {
                             termStats: termStats,
                             deltaBadge: gpaDeltaBadge,
                           ),
+                          const SizedBox(height: PrismSpacing.cardGap),
+                          // 1.5) GPA 模拟沙盒快捷入口卡片
+                          _GpaSimulatorEntryCard(onTap: _openGpaSimulator),
                           const SizedBox(height: PrismSpacing.cardGap),
                           // 2) 各学期绩点趋势卡片（点击柱条直接切对应学期）
                           if (snap.termStats.isNotEmpty) ...<Widget>[
@@ -446,6 +471,18 @@ class _ScoresPageState extends State<ScoresPage> {
       appBar: AppBar(
         title: const Text('成绩查询'),
         actions: <Widget>[
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: Center(
+              child: PrismStatusChip(
+                label: 'GPA 模拟沙盒',
+                icon: Icons.calculate_rounded,
+                backgroundColor: p.accentContainer,
+                foregroundColor: p.onAccentContainer,
+                onTap: () => _pushGpaSimulator(context, widget.controller),
+              ),
+            ),
+          ),
           IconButton(
             tooltip: '刷新成绩',
             onPressed: widget.controller.loading
@@ -533,6 +570,17 @@ class _ScoresPageState extends State<ScoresPage> {
                           PrismSpacing.xxl,
                         ),
                         children: <Widget>[
+                          if (widget.controller.newlyPublishedKeys.isNotEmpty) ...<Widget>[
+                            _NewScoresAlertBanner(
+                              newCount:
+                                  widget.controller.newlyPublishedKeys.length,
+                              gpaDelta: widget.controller.gpaDelta,
+                              onMarkSeen: () => unawaited(
+                                widget.controller.markNewScoresSeen(),
+                              ),
+                            ),
+                            const SizedBox(height: PrismSpacing.cardGap),
+                          ],
                           if (widget.controller.error != null ||
                               snap.gradeSyncWarning != null) ...<Widget>[
                             _GradeSyncWarningBanner(
@@ -639,6 +687,9 @@ class _ScoresPageState extends State<ScoresPage> {
                               if (i > 0) const SizedBox(height: 10),
                               _ScoreCourseCard(
                                 record: filtered[i],
+                                isNew: widget.controller.isNewScore(
+                                  filtered[i],
+                                ),
                                 onTap: () =>
                                     _showCourseDetailSheet(filtered[i]),
                               ),
@@ -1844,10 +1895,15 @@ class _FilterChipPill extends StatelessWidget {
 }
 
 class _ScoreCourseCard extends StatelessWidget {
-  const _ScoreCourseCard({required this.record, required this.onTap});
+  const _ScoreCourseCard({
+    required this.record,
+    required this.onTap,
+    this.isNew = false,
+  });
 
   final ScoreRecord record;
   final VoidCallback onTap;
+  final bool isNew;
 
   @override
   Widget build(BuildContext context) {
@@ -1870,14 +1926,29 @@ class _ScoreCourseCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(
-                  record.courseName,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: PrismTypography.subheadline.copyWith(
-                    color: p.textPrimary,
-                    fontWeight: FontWeight.w600,
-                  ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: <Widget>[
+                    Flexible(
+                      child: Text(
+                        record.courseName,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: PrismTypography.subheadline.copyWith(
+                          color: p.textPrimary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (isNew) ...<Widget>[
+                      const SizedBox(width: 6),
+                      PrismStatusChip(
+                        label: 'NEW',
+                        backgroundColor: p.accent,
+                        foregroundColor: p.onAccent,
+                      ),
+                    ],
+                  ],
                 ),
                 const SizedBox(height: 6),
                 Wrap(
@@ -2287,4 +2358,134 @@ String? _computeTermGpaDelta(List<TermAcademicStats> termStats, String scope) {
   if (diff.abs() < 0.005) return '较上期持平';
   final String sign = diff > 0 ? '+' : '';
   return '较上期 $sign${diff.toStringAsFixed(2)}';
+}
+
+void _pushGpaSimulator(BuildContext context, AcademicController controller) {
+  if (GoRouter.maybeOf(context) != null) {
+    unawaited(context.push('/apps/gpa-simulator'));
+    return;
+  }
+  unawaited(
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => GpaSimulatorPage(controller: controller),
+      ),
+    ),
+  );
+}
+
+class _NewScoresAlertBanner extends StatelessWidget {
+  const _NewScoresAlertBanner({
+    required this.newCount,
+    required this.gpaDelta,
+    required this.onMarkSeen,
+  });
+
+  final int newCount;
+  final double? gpaDelta;
+  final VoidCallback onMarkSeen;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    final bool isDrop = gpaDelta != null && gpaDelta! <= -0.005;
+    final bool isGain = gpaDelta != null && gpaDelta! >= 0.005;
+    final Color bg = isGain
+        ? p.successContainer
+        : (isDrop ? p.warningContainer : p.accentContainer);
+    final Color fg = isGain
+        ? p.onSuccessContainer
+        : (isDrop ? p.onWarningContainer : p.onAccentContainer);
+
+    final String deltaSuffix;
+    if (gpaDelta == null) {
+      deltaSuffix = '';
+    } else if (gpaDelta!.abs() < 0.005) {
+      deltaSuffix = ' · GPA 持平';
+    } else {
+      final String sign = gpaDelta! > 0 ? '+' : '';
+      deltaSuffix = ' · GPA 变化 $sign${gpaDelta!.toStringAsFixed(2)}';
+    }
+
+    return PrismCard(
+      color: bg,
+      elevated: false,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+      child: Row(
+        children: <Widget>[
+          Icon(Icons.auto_awesome_rounded, size: 20, color: fg),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              '本次新出 $newCount 门成绩$deltaSuffix',
+              style: PrismTypography.footnote.copyWith(
+                color: fg,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          PrismStatusChip(
+            label: '全部标为已阅',
+            backgroundColor: p.accent,
+            foregroundColor: p.onAccent,
+            onTap: onMarkSeen,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GpaSimulatorEntryCard extends StatelessWidget {
+  const _GpaSimulatorEntryCard({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    return PrismCard(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+      radius: PrismRadius.listGroup,
+      onTap: onTap,
+      child: Row(
+        children: <Widget>[
+          PrismIconTile(
+            icon: Icons.calculate_rounded,
+            tint: p.accent,
+            size: 38,
+            iconSize: 20,
+            radius: PrismRadius.sm,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  'GPA 模拟沙盒',
+                  style: PrismTypography.subheadline.copyWith(
+                    color: p.textPrimary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '安工程 5.0 / 标准 4.0 制换算 · 虚拟加课与目标绩点反推',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: PrismTypography.caption2.copyWith(
+                    color: p.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Icon(Icons.chevron_right_rounded, size: 20, color: p.textTertiary),
+        ],
+      ),
+    );
+  }
 }
