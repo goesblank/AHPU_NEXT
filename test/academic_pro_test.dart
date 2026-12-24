@@ -561,17 +561,19 @@ void main() {
               ''';
 
         final HotCache cache = HotCache.inMemory();
-        final AcademicController controller =
-            await _buildStubbedAcademicController(
-              cache: cache,
-              planHtmlProvider: planHtml,
-              gradeHtmlProvider: gradeHtml,
-            );
+        final AcademicController? built = await tester.runAsync(() async {
+          final AcademicController ctrl = await _buildStubbedAcademicController(
+            cache: cache,
+            planHtmlProvider: planHtml,
+            gradeHtmlProvider: gradeHtml,
+          );
+          await ctrl.refresh();
+          round = 2;
+          await ctrl.refresh();
+          return ctrl;
+        });
+        final AcademicController controller = built!;
         addTearDown(controller.dispose);
-
-        await controller.refresh();
-        round = 2;
-        await controller.refresh();
 
         // AcademicPage + GoRouter：验证顶部新成绩横幅与点击「GPA 模拟沙盒」跳转 /apps/gpa-simulator
         final GoRouter router = GoRouter(
@@ -600,6 +602,8 @@ void main() {
         expect(find.text('本次新出 1 门成绩 · GPA 变化 +0.12'), findsOneWidget);
         expect(find.text('GPA 模拟沙盒'), findsOneWidget);
 
+        await tester.ensureVisible(find.text('GPA 模拟沙盒'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('GPA 模拟沙盒'));
         await tester.pumpAndSettle();
         expect(find.byType(GpaSimulatorPage), findsOneWidget);
@@ -619,6 +623,8 @@ void main() {
         expect(find.text('NEW'), findsOneWidget);
 
         // 点击「全部标为已阅」后横幅与 NEW 徽章消失
+        await tester.ensureVisible(find.text('全部标为已阅'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('全部标为已阅'));
         await tester.pumpAndSettle();
         expect(find.text('本次新出 1 门成绩 · GPA 变化 +0.12'), findsNothing);
