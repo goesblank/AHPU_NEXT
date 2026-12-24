@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
@@ -16,6 +17,7 @@ class AppearancePage extends StatefulWidget {
     required this.themeController,
     this.initialImportPath,
     this.skinStore,
+    this.catalogService,
   });
 
   final PrismThemeController themeController;
@@ -23,6 +25,7 @@ class AppearancePage extends StatefulWidget {
   /// 由外部（QQ 群/文件管理器）点击 `.ahputheme` 文件带入的待安装路径。
   final String? initialImportPath;
   final PrismSkinStore? skinStore;
+  final PrismSkinCatalogService? catalogService;
 
   @override
   State<AppearancePage> createState() => _AppearancePageState();
@@ -33,12 +36,24 @@ class _AppearancePageState extends State<AppearancePage> {
   bool _switchingIcon = false;
   bool _handledInitialImport = false;
 
+  List<PrismSkinCatalogEntry> _catalogEntries =
+      const <PrismSkinCatalogEntry>[];
+  bool _catalogLoading = true;
+  bool _isCustomCatalogSource = false;
+  String? _catalogError;
+  String? _downloadingSkinId;
+  double? _downloadProgress;
+  CancelToken? _downloadCancelToken;
+
   PrismSkinStore get _store => widget.skinStore ?? PrismSkinStore.instance;
+  PrismSkinCatalogService get _catalog =>
+      widget.catalogService ?? PrismSkinCatalogService.instance;
 
   @override
   void initState() {
     super.initState();
     unawaited(_loadCurrentIcon());
+    unawaited(_loadCatalog());
     if (!_store.loaded) {
       unawaited(
         _store.loadInstalledSkins().then((_) {
@@ -54,6 +69,232 @@ class _AppearancePageState extends State<AppearancePage> {
         unawaited(_openImportPreview(widget.initialImportPath!.trim()));
       });
     }
+  }
+
+  @override
+  void dispose() {
+    _downloadCancelToken?.cancel('page_disposed');
+    super.dispose();
+  }
+
+  Future<void> _loadCatalog({
+    bool showErrorToast = false,
+    bool clearExisting = false,
+  }) async {
+    final String? customUrl = await _catalog.getCustomCatalogUrl();
+    if (!mounted) return;
+    setState(() {
+      _isCustomCatalogSource = customUrl != null && customUrl.isNotEmpty;
+      _catalogLoading = true;
+      _catalogError = null;
+      if (clearExisting) {
+        _catalogEntries = const <PrismSkinCatalogEntry>[];
+      }
+    });
+    try {
+      final PrismSkinCatalogResult res = await _catalog.fetchCatalog();
+      if (!mounted) return;
+      setState(() {
+        _catalogEntries = res.entries;
+        _isCustomCatalogSource = res.isCustomSource;
+        _catalogLoading = false;
+        _catalogError = null;
+      });
+    } on PrismSkinCatalogException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _catalogLoading = false;
+        _catalogError = e.message;
+      });
+      if (showErrorToast) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } catch (_) {
+      const String fallbackMsg = '无法连接在线皮肤广场，请检查网络或稍后重试';
+      if (!mounted) return;
+      setState(() {
+        _catalogLoading = false;
+        _catalogError = fallbackMsg;
+      });
+      if (showErrorToast) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text(fallbackMsg)));
+      }
+    }
+  }
+
+  Future<void> _downloadAndPreviewCatalogSkin(
+    PrismSkinCatalogEntry entry,
+  ) async {
+    if (_downloadingSkinId != null) return;
+    final CancelToken token = CancelToken();
+    _downloadCancelToken = token;
+    setState(() {
+      _downloadingSkinId = entry.id;
+      _downloadProgress = null;
+    });
+
+    try {
+      final String localPath = await _catalog.downloadSkinPack(
+        entry,
+        cancelToken: token,
+        onProgress: (double? progress) {
+          if (!mounted || _downloadCancelToken != token) return;
+          setState(() => _downloadProgress = progress);
+        },
+      );
+      if (!mounted || _downloadCancelToken != token) return;
+      setState(() {
+        _downloadingSkinId = null;
+        _downloadProgress = null;
+        _downloadCancelToken = null;
+      });
+      await _openImportPreview(localPath);
+    } on PrismSkinCatalogException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _downloadingSkinId = null;
+        _downloadProgress = null;
+        _downloadCancelToken = null;
+      });
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _downloadingSkinId = null;
+        _downloadProgress = null;
+        _downloadCancelToken = null;
+      });
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('下载皮肤包失败：$e')));
+    }
+  }
+
+  Future<void> _openCustomCatalogSheet() async {
+    final String initialUrl = await _catalog.getCustomCatalogUrl() ?? '';
+    if (!mounted) return;
+    String? error;
+
+    await showPrismSheet<void>(
+      context: context,
+      title: '自定义皮肤广场源',
+      builder: (BuildContext ctx) {
+        return PrismDisposableScope<TextEditingController>(
+          create: () => TextEditingController(text: initialUrl),
+          onDispose: (TextEditingController c) => c.dispose(),
+          builder: (BuildContext ctx, TextEditingController ctrl) {
+            return StatefulBuilder(
+              builder: (BuildContext ctx, StateSetter setSheetState) {
+                final PrismPalette p = PrismPalette.of(ctx);
+                return SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Text(
+                        '留空或点击「恢复默认源」将使用官方社区皮肤索引；所有下载的皮肤包仍需强制通过 64 位 SHA-256 完整性校验。',
+                        style: PrismTypography.caption1.copyWith(
+                          color: p.textSecondary,
+                          height: 1.45,
+                        ),
+                      ),
+                      const SizedBox(height: PrismSpacing.md),
+                      TextField(
+                        controller: ctrl,
+                        keyboardType: TextInputType.url,
+                        decoration: InputDecoration(
+                          labelText: '自定义 catalog.json 地址（仅限 HTTPS）',
+                          hintText: PrismSkinCatalogService.defaultCatalogUrl,
+                          errorText: error,
+                        ),
+                        onChanged: (String value) {
+                          final String trimmed = value.trim();
+                          final bool ok =
+                              trimmed.isEmpty ||
+                              PrismSkinCatalogService.isValidHttpsUrl(trimmed);
+                          setSheetState(() {
+                            error = ok ? null : '请输入合法的 HTTPS JSON 链接';
+                          });
+                        },
+                      ),
+                      const SizedBox(height: PrismSpacing.md),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () async {
+                                await _catalog.setCustomCatalogUrl(null);
+                                if (!ctx.mounted) return;
+                                Navigator.of(ctx).pop();
+                                unawaited(
+                                  _loadCatalog(
+                                    showErrorToast: true,
+                                    clearExisting: true,
+                                  ),
+                                );
+                              },
+                              child: const Text(
+                                '恢复默认源',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: FilledButton(
+                              onPressed: () async {
+                                final String trimmed = ctrl.text.trim();
+                                if (trimmed.isNotEmpty &&
+                                    !PrismSkinCatalogService.isValidHttpsUrl(
+                                      trimmed,
+                                    )) {
+                                  setSheetState(
+                                    () => error = '请输入合法的 HTTPS JSON 链接',
+                                  );
+                                  return;
+                                }
+                                try {
+                                  await _catalog.setCustomCatalogUrl(
+                                    trimmed.isEmpty ? null : trimmed,
+                                  );
+                                  if (!ctx.mounted) return;
+                                  Navigator.of(ctx).pop();
+                                  unawaited(
+                                    _loadCatalog(
+                                      showErrorToast: true,
+                                      clearExisting: true,
+                                    ),
+                                  );
+                                } on PrismSkinCatalogException catch (e) {
+                                  setSheetState(() => error = e.message);
+                                }
+                              },
+                              child: const Text(
+                                '保存并刷新',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              },
+            );
+          },
+        );
+      },
+    );
   }
 
   Future<void> _loadCurrentIcon() async {
@@ -488,6 +729,490 @@ class _AppearancePageState extends State<AppearancePage> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCatalogSection(
+    BuildContext context, {
+    required PrismPalette p,
+    required PrismThemeConfig cfg,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.only(left: 6, right: 2, bottom: 8),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Row(
+                  children: <Widget>[
+                    Flexible(
+                      child: Text(
+                        '在线皮肤广场',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: PrismTypography.caption1.copyWith(
+                          color: p.textSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (_isCustomCatalogSource) ...<Widget>[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: ShapeDecoration(
+                          color: p.accentContainer,
+                          shape: PrismShape.pill(),
+                        ),
+                        child: Text(
+                          '自定义',
+                          style: PrismTypography.caption2.copyWith(
+                            color: p.onAccentContainer,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Tooltip(
+                message: '刷新在线皮肤广场',
+                child: PrismPressSurface(
+                  radius: PrismRadius.full,
+                  onTap: _catalogLoading
+                      ? null
+                      : () => _loadCatalog(showErrorToast: true),
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: _catalogLoading
+                        ? SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: p.accent,
+                            ),
+                          )
+                        : Icon(
+                            Icons.refresh_rounded,
+                            size: 18,
+                            color: p.textSecondary,
+                          ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              PrismPressSurface(
+                radius: PrismRadius.full,
+                onTap: _openCustomCatalogSheet,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(Icons.link_rounded, size: 15, color: p.accent),
+                      const SizedBox(width: 4),
+                      Text(
+                        '自定义源',
+                        style: PrismTypography.caption1.copyWith(
+                          color: p.accent,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (_catalogLoading && _catalogEntries.isEmpty)
+          PrismCard(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+            child: Row(
+              children: <Widget>[
+                SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.2,
+                    color: p.accent,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    '正在连接在线皮肤广场…',
+                    style: PrismTypography.footnote.copyWith(
+                      color: p.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          )
+        else if (_catalogEntries.isEmpty && _catalogError != null)
+          PrismCard(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: <Widget>[
+                PrismIconTile(
+                  icon: Icons.cloud_off_rounded,
+                  tint: p.textSecondary,
+                  size: 36,
+                  iconSize: 18,
+                  radius: 11,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        '在线皮肤广场暂不可用',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: PrismTypography.footnote.copyWith(
+                          color: p.textPrimary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '本地皮肤与 DIY 创作不受影响，可检查网络或更换自定义源',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: PrismTypography.caption2.copyWith(
+                          color: p.textSecondary,
+                          height: 1.35,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: () => _loadCatalog(showErrorToast: true),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 34),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                  child: const Text('重试'),
+                ),
+              ],
+            ),
+          )
+        else if (_catalogEntries.isEmpty)
+          PrismCard(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: <Widget>[
+                PrismIconTile(
+                  icon: Icons.palette_outlined,
+                  tint: p.accent,
+                  size: 36,
+                  iconSize: 18,
+                  radius: 11,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        '皮肤广场暂无上架皮肤',
+                        style: PrismTypography.footnote.copyWith(
+                          color: p.textPrimary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '欢迎导入本地 .ahputheme 皮肤包、DIY 创作或配置自定义源',
+                        style: PrismTypography.caption2.copyWith(
+                          color: p.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          )
+        else
+          PrismFadeEdgeScroll(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                for (final PrismSkinCatalogEntry entry in _catalogEntries)
+                  _buildCatalogCard(context, p: p, entry: entry, cfg: cfg),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildCatalogCard(
+    BuildContext context, {
+    required PrismPalette p,
+    required PrismSkinCatalogEntry entry,
+    required PrismThemeConfig cfg,
+  }) {
+    final PrismSkinManifest? installed =
+        PrismSkinCatalogService.findInstalledSkin(entry);
+    final bool isInstalled = installed != null;
+    final bool isActive = isInstalled && cfg.activeSkinId == installed.id;
+    final bool isDownloading = _downloadingSkinId == entry.id;
+    final bool isAnyDownloading = _downloadingSkinId != null;
+    final String? previewUrl = PrismSkinCatalogService.resolvePreviewUrl(
+      entry.previewUrl,
+    );
+    final Color seed = entry.seedColor;
+    final String metaLine = entry.formattedSize.isNotEmpty
+        ? '${entry.author} · ${entry.formattedSize}'
+        : entry.author;
+    final String? earLabel = entry.dockEarStyle == PrismDockEarStyle.none
+        ? null
+        : entry.dockEarStyle.label.split('（').first;
+
+    Widget buildPlaceholder() {
+      return Container(
+        height: 76,
+        width: double.infinity,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: <Color>[
+              seed.withValues(alpha: p.isDark ? 0.30 : 0.18),
+              seed.withValues(alpha: p.isDark ? 0.10 : 0.05),
+            ],
+          ),
+        ),
+        child: Center(
+          child: Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: seed.withValues(alpha: 0.22),
+              shape: BoxShape.circle,
+              border: Border.all(color: seed, width: 2),
+            ),
+            child: Icon(Icons.palette_outlined, size: 17, color: seed),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(right: 10),
+      child: Container(
+        width: 184,
+        decoration: ShapeDecoration(
+          color: p.surfaceCard,
+          shape: PrismShape.rounded(
+            PrismRadius.md,
+            side: BorderSide(
+              color: isActive ? p.accent : p.divider,
+              width: isActive ? 2.0 : 1.0,
+            ),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            SizedBox(
+              height: 76,
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  if (previewUrl != null)
+                    Image.network(
+                      previewUrl,
+                      fit: BoxFit.cover,
+                      cacheWidth: 368,
+                      errorBuilder: (_, _, _) => buildPlaceholder(),
+                    )
+                  else
+                    buildPlaceholder(),
+                  Positioned(
+                    left: 8,
+                    bottom: 8,
+                    child: Container(
+                      width: 16,
+                      height: 16,
+                      decoration: BoxDecoration(
+                        color: seed,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: p.surfaceCard, width: 2),
+                      ),
+                    ),
+                  ),
+                  if (earLabel != null)
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: ShapeDecoration(
+                          color: p.surfaceCard.withValues(alpha: 0.9),
+                          shape: PrismShape.pill(
+                            side: BorderSide(color: p.divider),
+                          ),
+                        ),
+                        child: Text(
+                          earLabel,
+                          style: PrismTypography.caption2.copyWith(
+                            color: p.textPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    entry.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: PrismTypography.footnote.copyWith(
+                      color: p.textPrimary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    metaLine,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: PrismTypography.caption2.copyWith(
+                      color: p.textSecondary,
+                    ),
+                  ),
+                  if (entry.tags.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      children: entry.tags
+                          .take(2)
+                          .map(
+                            (String tag) => Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: ShapeDecoration(
+                                color: p.surfaceBlock,
+                                shape: PrismShape.rounded(6),
+                              ),
+                              child: Text(
+                                tag,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: PrismTypography.caption2.copyWith(
+                                  color: p.textSecondary,
+                                ),
+                              ),
+                            ),
+                          )
+                          .toList(growable: false),
+                    ),
+                  ],
+                  if (isDownloading) ...<Widget>[
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: _downloadProgress,
+                        minHeight: 4,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _downloadProgress != null
+                          ? '下载中 ${(_downloadProgress! * 100).round()}%'
+                          : '正在下载并校验…',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: PrismTypography.caption2.copyWith(
+                        color: p.accent,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: isInstalled
+                        ? FilledButton.tonal(
+                            onPressed: () {
+                              widget.themeController.applySkinPack(installed);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('已启用皮肤「${installed.name}」'),
+                                ),
+                              );
+                            },
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size(0, 32),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                            ),
+                            child: const Text(
+                              '已安装 · 立即使用',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          )
+                        : FilledButton(
+                            onPressed: isAnyDownloading
+                                ? null
+                                : () => _downloadAndPreviewCatalogSkin(entry),
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size(0, 32),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                            ),
+                            child: Text(
+                              isDownloading ? '下载中…' : '下载并预览',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -928,6 +1653,10 @@ class _AppearancePageState extends State<AppearancePage> {
                   ],
                 ),
               ),
+              const SizedBox(height: PrismSpacing.cardGap),
+
+              // 3.5 在线皮肤广场
+              _buildCatalogSection(context, p: p, cfg: cfg),
               const SizedBox(height: PrismSpacing.cardGap),
 
               // 4. 全覆盖装扮生效项（仅在启用外部自定义皮肤包时展示独立槽位开关）
