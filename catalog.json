@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-24",
+  "mirrors": [
+    "https://gh-proxy.org/",
+    "https://ghproxy.net/"
+  ],
+  "skins": [
+    {
+      "id": "official_huizhou_ink",
+      "name": "徽州水墨 · 徽韵素笺",
+      "author": "AHPU Next 官方原创",
+      "description": "AHPU Next 官方纯原创示范皮肤：徽派马头墙青墨山水壁纸、笔墨青瓷茶盏与白鹤纸灯全套贴纸、宣纸淡青色系。",
+      "seedArgb": 4282085004,
+      "previewUrl": "https://raw.githubusercontent.com/goesblank/AHPU_NEXT/skin-catalog/previews/preview_huizhou_ink.jpg",
+      "downloadUrl": "https://github.com/goesblank/AHPU_NEXT/releases/download/skin-catalog-v1/huizhou_ink.ahputheme",
+      "sha256": "9f243da38da87e267c68d214a6dc5c50e4814325f8071f631f81e5e23dbb7b8d",
+      "sizeBytes": 945048,
+      "tags": [
+        "官方原创",
+        "水墨国风",
+        "徽州意境",
+        "护眼清爽"
+      ],
+      "dockEarStyle": "none",
+      "schemaVersion": 2
+    },
+    {
+      "id": "official_matcha_cat",
+      "name": "治愈抹茶猫 · 森林手绘",
+      "author": "AHPU Next 官方原创",
+      "description": "AHPU Next 官方纯原创示范皮肤：清浅抹茶奶绿手绘壁纸、原创抹茶奶霜小猫全套贴纸、猫耳底栏与灵动岛圆形头像。",
+      "seedArgb": 4283407721,
+      "previewUrl": "https://raw.githubusercontent.com/goesblank/AHPU_NEXT/skin-catalog/previews/preview_matcha_cat.jpg",
+      "downloadUrl": "https://github.com/goesblank/AHPU_NEXT/releases/download/skin-catalog-v1/matcha_cat.ahputheme",
+      "sha256": "0e17dd07f16f0420e1dc71c481db05b49a49d014ed139e11f13c7a00023051f2",
+      "sizeBytes": 1101971,
+      "tags": [
+        "官方原创",
+        "手绘萌宠",
+        "抹茶治愈",
+        "猫耳底栏"
+      ],
+      "dockEarStyle": "cat",
+      "schemaVersion": 2
+    }
+  ]
+}
