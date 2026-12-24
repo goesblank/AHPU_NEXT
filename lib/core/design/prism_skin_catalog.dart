@@ -268,8 +268,8 @@ class PrismSkinCatalogService {
        _cache = cache ?? HotCache.instance,
        _tempDirProvider = tempDirProvider ?? getTemporaryDirectory,
        _requestTimeout = requestTimeout ?? const Duration(seconds: 8),
-       _httpGet = httpGet,
-       _downloadFile = downloadFile,
+       _httpGetOverride = httpGet,
+       _downloadFileOverride = downloadFile,
        _nativeHttpGet = nativeHttpGet ?? NativeBridge.instance.nativeHttpGet,
        _nativeDownloadFile =
            nativeDownloadFile ?? NativeBridge.instance.nativeDownloadFile;
@@ -296,8 +296,8 @@ class PrismSkinCatalogService {
   final HotCache _cache;
   final Future<Directory> Function() _tempDirProvider;
   final Duration _requestTimeout;
-  final SkinCatalogHttpGetFn? _httpGet;
-  final SkinCatalogDownloadFn? _downloadFile;
+  final SkinCatalogHttpGetFn? _httpGetOverride;
+  final SkinCatalogDownloadFn? _downloadFileOverride;
   final SkinCatalogNativeGetFn _nativeHttpGet;
   final SkinCatalogNativeDownloadFn _nativeDownloadFile;
 
@@ -512,7 +512,7 @@ class PrismSkinCatalogService {
       );
     }
 
-    if (_usesDefaultPool && _httpGet == null) {
+    if (_usesDefaultPool && _httpGetOverride == null) {
       await HttpPool.instance.refreshSystemProxy();
     }
 
@@ -608,7 +608,7 @@ class PrismSkinCatalogService {
       throw const PrismSkinCatalogException('皮肤包下载地址无效，无法构建下载节点');
     }
 
-    if (_usesDefaultPool && _downloadFile == null) {
+    if (_usesDefaultPool && _downloadFileOverride == null) {
       await HttpPool.instance.refreshSystemProxy();
     }
 
@@ -760,8 +760,8 @@ class PrismSkinCatalogService {
 
   /// 文本拉取：优先调用注入抓取器，其次使用 Android 原生代理/VPN 感知通道，失败后自动回退 Dio。
   Future<String?> _fetchText(String url) async {
-    if (_httpGet != null) {
-      return _httpGet(url);
+    if (_httpGetOverride != null) {
+      return _httpGetOverride(url);
     }
 
     try {
@@ -793,8 +793,7 @@ class PrismSkinCatalogService {
     } catch (e) {
       _log.debug(
         'skin_catalog.native_get_error',
-        fields: <String, Object?>{'url': url},
-        error: e,
+        fields: <String, Object?>{'url': url, 'error': '$e'},
       );
     }
 
@@ -831,8 +830,8 @@ class PrismSkinCatalogService {
     void Function(int received, int total) onProgress,
     CancelToken? cancelToken,
   ) async {
-    if (_downloadFile != null) {
-      await _downloadFile(url, savePath, onProgress);
+    if (_downloadFileOverride != null) {
+      await _downloadFileOverride(url, savePath, onProgress);
       return;
     }
 
