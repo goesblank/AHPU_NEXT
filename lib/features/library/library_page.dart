@@ -47,7 +47,8 @@ class _LibraryPageState extends State<LibraryPage> {
       ..loadRequest(LibraryController.personalCenterUri).catchError((_) {});
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => Scaffold(
+        builder: (_) => PrismPageScaffold(
+          skinPage: PrismSkinPage.study,
           appBar: AppBar(title: const Text('我的借阅中心')),
           body: WebViewWidget(controller: web),
         ),
@@ -58,7 +59,8 @@ class _LibraryPageState extends State<LibraryPage> {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.study,
       appBar: AppBar(
         title: const Text('图书馆'),
         actions: <Widget>[

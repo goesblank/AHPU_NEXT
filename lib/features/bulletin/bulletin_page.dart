@@ -166,7 +166,13 @@ class _BulletinPageState extends State<BulletinPage> {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    return Scaffold(
+    final PrismThemeSkin skin = PrismThemeSkin.of(context);
+    final Widget? bulletinSticker = skin.buildCardSticker(
+      context,
+      PrismCardStickerSlot.bulletin,
+    );
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.home,
       appBar: AppBar(
         title: const Text('信息公告'),
         actions: <Widget>[
@@ -289,6 +295,7 @@ class _BulletinPageState extends State<BulletinPage> {
                               padding: const EdgeInsets.all(16),
                               children: <Widget>[
                                 PrismCard(
+                                  cornerSticker: bulletinSticker,
                                   child: Center(
                                     child: Padding(
                                       padding: const EdgeInsets.symmetric(
@@ -321,6 +328,9 @@ class _BulletinPageState extends State<BulletinPage> {
                                 return PrismCard(
                                   padding: const EdgeInsets.all(16),
                                   radius: PrismRadius.listGroup,
+                                  cornerSticker: index == 0
+                                      ? bulletinSticker
+                                      : null,
                                   onTap: () => _openArticle(item),
                                   child: Column(
                                     crossAxisAlignment:
@@ -408,7 +418,8 @@ class _BulletinReaderPageState extends State<_BulletinReaderPage> {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.home,
       appBar: AppBar(title: Text(widget.item.source.label)),
       body: Column(
         children: <Widget>[

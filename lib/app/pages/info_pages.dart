@@ -35,7 +35,8 @@ class _PrivacyPageState extends State<PrivacyPage> {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.profile,
       appBar: AppBar(title: const Text('隐私说明')),
       body: FutureBuilder<String>(
         future: _docFuture,
@@ -404,7 +405,8 @@ class _AboutPageState extends State<AboutPage> {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.profile,
       appBar: AppBar(title: const Text('关于')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(

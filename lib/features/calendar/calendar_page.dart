@@ -129,7 +129,8 @@ class _CalendarPageState extends State<CalendarPage>
     final DateTime now = _now;
     final AhpuSemesterCalendar sem = AhpuCalendar.semesterForDate(now);
 
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.timetable,
       appBar: AppBar(
         title: const Text(
           '校历与作息',

@@ -1417,7 +1417,8 @@ class _SecondClassTranscriptPageState
         final Map<FiveEduCategory, double> byCat =
             ov?.hoursByCategory ?? const {};
 
-        return Scaffold(
+        return PrismPageScaffold(
+          skinPage: PrismSkinPage.secondClass,
           appBar: AppBar(
             title: const Text('第二课堂成绩单'),
             actions: <Widget>[
@@ -1624,7 +1625,8 @@ class _SecondClassApprovalPageState extends State<_SecondClassApprovalPage> {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.secondClass,
       appBar: AppBar(title: const Text('审批中心')),
       body: ListenableBuilder(
         listenable: widget.controller,
@@ -1767,7 +1769,8 @@ class _SecondClassWarningDetailPage extends StatelessWidget {
             ov?.hoursByCategory ?? const {};
         final Map<FiveEduCategory, double> gaps = ov?.gapsFor(cfg) ?? const {};
 
-        return Scaffold(
+        return PrismPageScaffold(
+          skinPage: PrismSkinPage.secondClass,
           appBar: AppBar(
             title: const Text('预警详情'),
             actions: <Widget>[
@@ -1976,7 +1979,8 @@ class _SecondClassNoticeDetailPageState
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.secondClass,
       appBar: AppBar(title: const Text('系统通知')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),

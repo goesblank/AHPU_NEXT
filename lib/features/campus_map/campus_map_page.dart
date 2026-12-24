@@ -68,7 +68,8 @@ class _CampusMapPageState extends State<CampusMapPage> {
       _campusId,
     );
 
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.home,
       appBar: AppBar(
         title: const Text('校园地图'),
         actions: <Widget>[

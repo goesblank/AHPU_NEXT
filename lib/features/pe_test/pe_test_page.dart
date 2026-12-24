@@ -374,7 +374,8 @@ class _PeTestPageState extends State<PeTestPage> {
           }
         }());
       },
-      child: Scaffold(
+      child: PrismPageScaffold(
+        skinPage: PrismSkinPage.study,
         appBar: AppBar(
           leading: IconButton(
             tooltip: '退出页面',

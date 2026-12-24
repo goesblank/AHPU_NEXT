@@ -6,7 +6,9 @@
    PrismSkinPage / PrismDockEarStyle / PrismCardStickerSlot / PrismEmptyScene 枚举保持同步；
 2. 禁止在 lib/features/ 与 lib/app/ 业务页面中直接写死不透明白色/黑色/十六进制背景色
    的裸 Scaffold(backgroundColor: ...) 或 Material(color: Colors.white/black)，防止新功能
-   覆盖全屏皮肤壁纸或破坏深色/纯黑 OLED 主题。
+   覆盖全屏皮肤壁纸或破坏深色/纯黑 OLED 主题；
+3. 禁止在 lib/features/ 与 lib/app/ 中新增裸 Scaffold(...)（显式白名单除外），统一走
+   PrismPageScaffold 以保证全应用皮肤壁纸透出与 AppBar 透明化。
 """
 
 from __future__ import annotations
@@ -19,6 +21,12 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCHEMA_PATH = ROOT / "docs" / "skin-manifest.schema.json"
 SKIN_DART_PATH = ROOT / "lib" / "core" / "design" / "prism_skin.dart"
+BARE_SCAFFOLD_ALLOWLIST = frozenset(
+    {
+        "lib/app/shell/app_shell.dart",
+        "lib/features/services/campus_webview_page.dart",
+    }
+)
 
 
 def extract_dart_enum_values(source: str, enum_name: str) -> list[str]:
@@ -133,8 +141,36 @@ def check_opaque_scaffold_overrides() -> list[str]:
     return errors
 
 
+def check_bare_scaffold_usage() -> list[str]:
+    """禁止在 lib/features/ 与 lib/app/ 中使用裸 Scaffold(...)（显式白名单文件除外）。"""
+    errors: list[str] = []
+    # \bScaffold\s*\( 天然不匹配 PrismPageScaffold( 或 _AcademicEmptyScaffold(
+    bare_scaffold_re = re.compile(r"\bScaffold\s*\(")
+    scan_roots = [ROOT / "lib" / "features", ROOT / "lib" / "app"]
+    for base in scan_roots:
+        if not base.is_dir():
+            continue
+        for dart_file in sorted(base.rglob("*.dart")):
+            rel = dart_file.relative_to(ROOT).as_posix()
+            if rel in BARE_SCAFFOLD_ALLOWLIST:
+                continue
+            text = dart_file.read_text(encoding="utf-8")
+            for idx, raw_line in enumerate(text.splitlines(), start=1):
+                code_line = re.sub(r"//.*", "", raw_line)
+                if bare_scaffold_re.search(code_line):
+                    errors.append(
+                        f"{rel}:{idx}: 禁止在业务页使用裸 Scaffold(...)，"
+                        f"请改用 PrismPageScaffold(skinPage: PrismSkinPage.<module>, ...)"
+                    )
+    return errors
+
+
 def main() -> int:
-    errors = check_schema_sync() + check_opaque_scaffold_overrides()
+    errors = (
+        check_schema_sync()
+        + check_opaque_scaffold_overrides()
+        + check_bare_scaffold_usage()
+    )
     if errors:
         print("[check_theme_guards] FAILED:", file=sys.stderr)
         for err in errors:

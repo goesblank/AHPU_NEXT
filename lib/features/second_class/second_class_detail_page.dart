@@ -1057,7 +1057,8 @@ class _SecondClassRecordsPageState extends State<_SecondClassRecordsPage> {
         ? '${_records.length} / ${widget.activity.enrolledCount}'
         : '${_records.length} 条';
 
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.secondClass,
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1555,7 +1556,8 @@ class _SecondClassEvaluationPageState
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.secondClass,
       appBar: AppBar(title: const Text('课程评价')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -2140,7 +2142,8 @@ class _SecondClassWebPageState extends State<SecondClassWebPage> {
           }
         }());
       },
-      child: Scaffold(
+      child: PrismPageScaffold(
+        skinPage: PrismSkinPage.secondClass,
         appBar: AppBar(
           leading: IconButton(
             tooltip: '关闭网页',

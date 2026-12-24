@@ -174,7 +174,8 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
 
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.profile,
       appBar: AppBar(
         title: const Text('诊断与本地日志'),
         actions: <Widget>[

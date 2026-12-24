@@ -406,7 +406,8 @@ class _PortalBindPageState extends State<PortalBindPage> {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.profile,
       appBar: AppBar(
         title: const Text('统一身份认证'),
         actions: <Widget>[

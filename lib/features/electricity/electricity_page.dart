@@ -151,7 +151,9 @@ class _ElectricityPageState extends State<ElectricityPage> {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    return Scaffold(
+    final PrismThemeSkin skin = PrismThemeSkin.of(context);
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.electricity,
       appBar: AppBar(
         title: const Text('宿舍电费'),
         actions: <Widget>[
@@ -188,6 +190,10 @@ class _ElectricityPageState extends State<ElectricityPage> {
               children: <Widget>[
                 PrismCard(
                   radius: PrismRadius.heroCard,
+                  cornerSticker: skin.buildCardSticker(
+                    context,
+                    PrismCardStickerSlot.electricity,
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
@@ -1073,7 +1079,8 @@ class _ElectricityAuthWebViewState extends State<_ElectricityAuthWebView> {
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
-    return Scaffold(
+    return PrismPageScaffold(
+      skinPage: PrismSkinPage.electricity,
       appBar: AppBar(
         leading: IconButton(
           tooltip: '关闭',

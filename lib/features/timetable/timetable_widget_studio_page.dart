@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 
@@ -14,9 +15,14 @@ import 'timetable_models.dart';
 /// 支持 4 尺寸可左右滑动壁纸实时预览、3 套 4×2/4×4 布局模式（焦点时间轴 / 今明双栏 / 极简清单）、
 /// 2×2 与 4×6 专属风格、独立明暗主题、背景不透明度与课表配色同步；任意切换均即时同步至桌面小组件。
 class TimetableWidgetSettingsPage extends StatefulWidget {
-  const TimetableWidgetSettingsPage({super.key, required this.controller});
+  const TimetableWidgetSettingsPage({
+    super.key,
+    required this.controller,
+    this.themeController,
+  });
 
   final TimetableController controller;
+  final PrismThemeController? themeController;
 
   @override
   State<TimetableWidgetSettingsPage> createState() =>
@@ -34,6 +40,7 @@ class _TimetableWidgetSettingsPageState
       ];
 
   late final PageController _stageCtrl;
+  late Listenable _listenable;
   int _selectedIdx = 1; // 默认展示 4×2
   bool _pinning = false;
   bool _syncingNow = false;
@@ -41,10 +48,27 @@ class _TimetableWidgetSettingsPageState
 
   String get _selectedSize => _sizes[_selectedIdx].key;
 
+  Listenable _buildListenable() => widget.themeController != null
+      ? Listenable.merge(<Listenable>[
+          widget.controller,
+          widget.themeController!,
+        ])
+      : widget.controller;
+
   @override
   void initState() {
     super.initState();
     _stageCtrl = PageController(initialPage: _selectedIdx);
+    _listenable = _buildListenable();
+  }
+
+  @override
+  void didUpdateWidget(covariant TimetableWidgetSettingsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller ||
+        oldWidget.themeController != widget.themeController) {
+      _listenable = _buildListenable();
+    }
   }
 
   @override
@@ -127,6 +151,19 @@ class _TimetableWidgetSettingsPageState
     _ => 348,
   };
 
+  PrismThemeConfig? _resolveThemeConfig() {
+    final PrismThemeController? ctrl = widget.themeController;
+    if (ctrl != null) return ctrl.config;
+    final Object? rawCfg = HotCache.instance.getSync<Object>(
+      'settings',
+      'theme_config',
+    );
+    if (rawCfg is Map) {
+      return PrismThemeConfig.fromJson(Map<String, dynamic>.from(rawCfg));
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
@@ -151,7 +188,7 @@ class _TimetableWidgetSettingsPageState
         ],
       ),
       body: ListenableBuilder(
-        listenable: widget.controller,
+        listenable: _listenable,
         builder: (BuildContext context, _) {
           final TimetableSettings rawSettings = widget.controller.settings;
           final double effectiveOpacity =
@@ -159,6 +196,12 @@ class _TimetableWidgetSettingsPageState
           final TimetableSettings previewSettings = rawSettings.copyWith(
             widgetOpacity: effectiveOpacity,
           );
+          final PrismThemeSkin skin = PrismThemeSkin.of(context);
+          final _WidgetSkinPreviewSpec skinSpec =
+              _WidgetSkinPreviewSpec.resolve(
+                skin: skin,
+                themeConfig: _resolveThemeConfig(),
+              );
           final bool hasRealData = widget.controller.snapshot != null;
           final List<int> otherIndices = <int>[
             for (int i = 0; i < _sizes.length; i++)
@@ -258,6 +301,7 @@ class _TimetableWidgetSettingsPageState
                                 sizeKey: _sizes[idx].key,
                                 settings: previewSettings,
                                 controller: widget.controller,
+                                skinSpec: skinSpec,
                               ),
                             ),
                           );
@@ -802,9 +846,94 @@ typedef _PreviewCourse = ({
   Color bar,
 });
 
+class _WidgetSkinPreviewSpec {
+  const _WidgetSkinPreviewSpec({
+    this.backgroundFile,
+    this.stickerFile,
+    this.scrimAlpha = 0.0,
+    this.pureBlackDark = false,
+  });
+
+  final File? backgroundFile;
+  final File? stickerFile;
+  final double scrimAlpha;
+  final bool pureBlackDark;
+
+  bool get hasSkinBg => backgroundFile != null;
+  bool get hasAnyVisual => backgroundFile != null || stickerFile != null;
+
+  static _WidgetSkinPreviewSpec resolve({
+    required PrismThemeSkin skin,
+    required PrismThemeConfig? themeConfig,
+  }) {
+    final bool syncWidgetTheme = themeConfig?.syncWidgetTheme ?? true;
+    if (!syncWidgetTheme) {
+      return const _WidgetSkinPreviewSpec();
+    }
+    final PrismSkinManifest? manifest =
+        skin.manifest ??
+        (themeConfig != null
+            ? PrismSkinRegistry.byId(themeConfig.activeSkinId)
+            : null);
+    final bool pureBlackDark =
+        themeConfig?.pureBlackDark ?? (manifest?.pureBlackDark ?? false);
+    if (manifest == null || !manifest.isExternal) {
+      return _WidgetSkinPreviewSpec(pureBlackDark: pureBlackDark);
+    }
+
+    final bool sameManifestAsSkin = skin.manifest == manifest;
+    final PrismSkinSlotToggles? toggles = themeConfig?.skinSlotToggles;
+    final bool allowBg =
+        (toggles?.background ?? true) &&
+        (!sameManifestAsSkin || skin.pageBackgroundBuilder != null);
+    final bool allowSticker =
+        (toggles?.heroMascot ?? true) &&
+        (!sameManifestAsSkin ||
+            skin.heroCardMascotBuilder != null ||
+            skin.cardStickerBuilder != null ||
+            (manifest.assets.heroCardMascot == null &&
+                manifest.assets.cardStickers[PrismCardStickerSlot.exam.name] ==
+                    null &&
+                skin.headerDecorationBuilder != null));
+
+    File? existingFile(String? relativePath) {
+      final String? abs = manifest.resolveAssetFilePath(relativePath);
+      if (abs == null || abs.isEmpty) return null;
+      final File file = File(abs);
+      return file.existsSync() ? file : null;
+    }
+
+    final File? bgFile = allowBg
+        ? existingFile(
+            manifest.assets.timetableBackground ??
+                manifest.assets.globalBackground,
+          )
+        : null;
+    final File? stickerFile = allowSticker
+        ? existingFile(
+            manifest.assets.heroCardMascot ??
+                manifest.assets.cardStickers[PrismCardStickerSlot.exam.name] ??
+                manifest.assets.homeHeaderArt,
+          )
+        : null;
+    final double scrimAlpha =
+        (themeConfig?.backgroundScrimOverride ??
+                manifest.assets.backgroundScrimAlpha)
+            .clamp(0.0, 0.75);
+
+    return _WidgetSkinPreviewSpec(
+      backgroundFile: bgFile,
+      stickerFile: stickerFile,
+      scrimAlpha: scrimAlpha,
+      pureBlackDark: pureBlackDark,
+    );
+  }
+}
+
 class _WidgetPreviewTheme {
   const _WidgetPreviewTheme({
     required this.surface,
+    required this.skinScrim,
     required this.tile,
     required this.subTile,
     required this.accent,
@@ -821,6 +950,7 @@ class _WidgetPreviewTheme {
   });
 
   final Color surface;
+  final Color skinScrim;
   final Color tile;
   final Color subTile;
   final Color accent;
@@ -837,8 +967,9 @@ class _WidgetPreviewTheme {
 
   factory _WidgetPreviewTheme.resolve(
     BuildContext context,
-    TimetableSettings s,
-  ) {
+    TimetableSettings s, {
+    required _WidgetSkinPreviewSpec skinSpec,
+  }) {
     final PrismPalette p = PrismPalette.of(context);
     final bool dark = switch (s.widgetThemeMode) {
       TimetableSettings.themeLight => false,
@@ -846,19 +977,48 @@ class _WidgetPreviewTheme {
       _ => p.isDark,
     };
     final double op = s.widgetOpacity.clamp(0.40, 1.0);
+    final bool hasSkinBg = skinSpec.hasSkinBg;
+    final double surfaceDayOp = hasSkinBg
+        ? (op * 0.24).clamp(0.10, 0.36)
+        : op;
+    final double surfaceNightOp = hasSkinBg
+        ? (op * 0.50).clamp(0.28, 0.65)
+        : op;
+    final double tileOp = hasSkinBg
+        ? (op * 0.84).clamp(0.62, 0.90)
+        : (op * 0.94).clamp(0.48, 1.0);
+    final double subOp = hasSkinBg
+        ? (op * 0.78).clamp(0.56, 0.86)
+        : (op * 0.90).clamp(0.46, 1.0);
     final Color accent = p.accent;
     if (dark) {
       return _WidgetPreviewTheme(
-        surface: const Color(0xFF161B26).withValues(alpha: op),
-        tile: const Color(0xFF212838).withValues(alpha: (op * 0.92).clamp(0.45, 1.0)),
-        subTile: const Color(0xFF293246).withValues(alpha: (op * 0.90).clamp(0.45, 1.0)),
+        surface: (skinSpec.pureBlackDark
+                ? Colors.black
+                : const Color(0xFF161B26))
+            .withValues(alpha: surfaceNightOp),
+        skinScrim: (skinSpec.pureBlackDark
+                ? Colors.black
+                : const Color(0xFF0E131D))
+            .withValues(alpha: (skinSpec.scrimAlpha + 0.36).clamp(0.32, 0.78)),
+        tile: (skinSpec.pureBlackDark
+                ? const Color(0xFF101216)
+                : const Color(0xFF212838))
+            .withValues(alpha: tileOp),
+        subTile: (skinSpec.pureBlackDark
+                ? const Color(0xFF1A1D23)
+                : const Color(0xFF293246))
+            .withValues(alpha: subOp),
         accent: accent,
         accentSoft: accent.withValues(alpha: 0.24),
         onAccent: p.onAccent,
         textPrimary: const Color(0xFFF3F6FC),
         textSecondary: const Color(0xFF9BA8BE),
         divider: const Color(0xFF2E374B),
-        badgeBg: const Color(0xFF2B3548),
+        badgeBg: (skinSpec.pureBlackDark
+                ? const Color(0xFF252932)
+                : const Color(0xFF2B3548))
+            .withValues(alpha: (op + 0.06).clamp(0.0, 1.0)),
         warnBg: const Color(0xFF3A2918),
         warnFg: const Color(0xFFFFC17A),
         dangerBg: const Color(0xFF3B1E24),
@@ -866,16 +1026,19 @@ class _WidgetPreviewTheme {
       );
     }
     return _WidgetPreviewTheme(
-      surface: Colors.white.withValues(alpha: op),
-      tile: const Color(0xFFF2F5FC).withValues(alpha: (op * 0.95).clamp(0.50, 1.0)),
-      subTile: const Color(0xFFE9EEFB).withValues(alpha: (op * 0.92).clamp(0.50, 1.0)),
+      surface: Colors.white.withValues(alpha: surfaceDayOp),
+      skinScrim: Colors.white.withValues(
+        alpha: skinSpec.scrimAlpha.clamp(0.0, 0.55),
+      ),
+      tile: const Color(0xFFF2F5FC).withValues(alpha: tileOp),
+      subTile: const Color(0xFFE9EEFB).withValues(alpha: subOp),
       accent: accent,
       accentSoft: accent.withValues(alpha: 0.13),
       onAccent: p.onAccent,
       textPrimary: const Color(0xFF141B2B),
       textSecondary: const Color(0xFF5D677A),
       divider: const Color(0xFFE3E8F3),
-      badgeBg: Colors.white,
+      badgeBg: Colors.white.withValues(alpha: (op + 0.06).clamp(0.0, 1.0)),
       warnBg: const Color(0xFFFFF3E4),
       warnFg: const Color(0xFFB55D00),
       dangerBg: const Color(0xFFFFEBEB),
@@ -889,11 +1052,13 @@ class _BentoWidgetPreview extends StatelessWidget {
     required this.sizeKey,
     required this.settings,
     required this.controller,
+    required this.skinSpec,
   });
 
   final String sizeKey;
   final TimetableSettings settings;
   final TimetableController controller;
+  final _WidgetSkinPreviewSpec skinSpec;
 
   static const List<Color> _defaultPalette = <Color>[
     Color(0xFF0082EF),
@@ -1019,6 +1184,7 @@ class _BentoWidgetPreview extends StatelessWidget {
     final _WidgetPreviewTheme wt = _WidgetPreviewTheme.resolve(
       context,
       settings,
+      skinSpec: skinSpec,
     );
     final DateTime now = DateTime.now();
     final DateTime today = DateTime(now.year, now.month, now.day);
@@ -1145,21 +1311,88 @@ class _BentoWidgetPreview extends StatelessWidget {
         _cachedWeatherLabels();
 
     Widget surface(Widget child, {double? maxWidth}) {
-      final Widget card = Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: wt.surface,
-          borderRadius: BorderRadius.circular(24),
-          boxShadow: <BoxShadow>[
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.10),
-              blurRadius: 20,
-              offset: const Offset(0, 8),
-            ),
-          ],
-        ),
-        child: child,
-      );
+      final Widget card = skinSpec.hasAnyVisual
+          ? Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(24),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.10),
+                    blurRadius: 20,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(24),
+                child: Stack(
+                  children: <Widget>[
+                    if (skinSpec.backgroundFile != null) ...<Widget>[
+                      Positioned.fill(
+                        child: Image.file(
+                          skinSpec.backgroundFile!,
+                          key: const ValueKey<String>('widget_preview_skin_bg'),
+                          fit: BoxFit.cover,
+                          cacheWidth: 480,
+                          filterQuality: FilterQuality.medium,
+                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                        ),
+                      ),
+                      Positioned.fill(
+                        child: ColoredBox(
+                          key: const ValueKey<String>(
+                            'widget_preview_skin_scrim',
+                          ),
+                          color: wt.skinScrim,
+                        ),
+                      ),
+                    ],
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: wt.surface,
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      child: child,
+                    ),
+                    if (skinSpec.stickerFile != null)
+                      Positioned(
+                        right: 6,
+                        bottom: 5,
+                        child: IgnorePointer(
+                          child: Image.file(
+                            skinSpec.stickerFile!,
+                            key: const ValueKey<String>(
+                              'widget_preview_skin_sticker',
+                            ),
+                            width: 38,
+                            height: 38,
+                            fit: BoxFit.contain,
+                            cacheWidth: 120,
+                            filterQuality: FilterQuality.medium,
+                            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            )
+          : Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: wt.surface,
+                borderRadius: BorderRadius.circular(24),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.10),
+                    blurRadius: 20,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+              ),
+              child: child,
+            );
       if (maxWidth != null) {
         return ConstrainedBox(
           constraints: BoxConstraints(maxWidth: maxWidth),
