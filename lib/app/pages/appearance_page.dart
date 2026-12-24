@@ -43,6 +43,7 @@ class _AppearancePageState extends State<AppearancePage> {
   String? _catalogError;
   String? _downloadingSkinId;
   double? _downloadProgress;
+  CancelToken? _catalogCancelToken;
   CancelToken? _downloadCancelToken;
 
   PrismSkinStore get _store => widget.skinStore ?? PrismSkinStore.instance;
@@ -73,6 +74,7 @@ class _AppearancePageState extends State<AppearancePage> {
 
   @override
   void dispose() {
+    _catalogCancelToken?.cancel('page_disposed');
     _downloadCancelToken?.cancel('page_disposed');
     super.dispose();
   }
@@ -81,8 +83,12 @@ class _AppearancePageState extends State<AppearancePage> {
     bool showErrorToast = false,
     bool clearExisting = false,
   }) async {
+    _catalogCancelToken?.cancel('superseded');
+    final CancelToken token = CancelToken();
+    _catalogCancelToken = token;
+
     final String? customUrl = await _catalog.getCustomCatalogUrl();
-    if (!mounted) return;
+    if (!mounted || _catalogCancelToken != token) return;
     setState(() {
       _isCustomCatalogSource = customUrl != null && customUrl.isNotEmpty;
       _catalogLoading = true;
@@ -92,8 +98,10 @@ class _AppearancePageState extends State<AppearancePage> {
       }
     });
     try {
-      final PrismSkinCatalogResult res = await _catalog.fetchCatalog();
-      if (!mounted) return;
+      final PrismSkinCatalogResult res = await _catalog.fetchCatalog(
+        cancelToken: token,
+      );
+      if (!mounted || _catalogCancelToken != token) return;
       setState(() {
         _catalogEntries = res.entries;
         _isCustomCatalogSource = res.isCustomSource;
@@ -101,7 +109,7 @@ class _AppearancePageState extends State<AppearancePage> {
         _catalogError = null;
       });
     } on PrismSkinCatalogException catch (e) {
-      if (!mounted) return;
+      if (!mounted || _catalogCancelToken != token) return;
       setState(() {
         _catalogLoading = false;
         _catalogError = e.message;
@@ -113,7 +121,7 @@ class _AppearancePageState extends State<AppearancePage> {
       }
     } catch (_) {
       const String fallbackMsg = '无法连接在线皮肤广场，请检查网络或稍后重试';
-      if (!mounted) return;
+      if (!mounted || _catalogCancelToken != token) return;
       setState(() {
         _catalogLoading = false;
         _catalogError = fallbackMsg;
@@ -792,20 +800,15 @@ class _AppearancePageState extends State<AppearancePage> {
                       : () => _loadCatalog(showErrorToast: true),
                   child: Padding(
                     padding: const EdgeInsets.all(6),
-                    child: _catalogLoading
-                        ? SizedBox(
-                            width: 15,
-                            height: 15,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: p.accent,
-                            ),
-                          )
-                        : Icon(
-                            Icons.refresh_rounded,
-                            size: 18,
-                            color: p.textSecondary,
-                          ),
+                    child: Icon(
+                      _catalogLoading
+                          ? Icons.sync_rounded
+                          : Icons.refresh_rounded,
+                      size: 18,
+                      color: _catalogLoading
+                          ? p.textTertiary
+                          : p.textSecondary,
+                    ),
                   ),
                 ),
               ),
@@ -839,16 +842,15 @@ class _AppearancePageState extends State<AppearancePage> {
         ),
         if (_catalogLoading && _catalogEntries.isEmpty)
           PrismCard(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+            padding: const EdgeInsets.all(14),
             child: Row(
               children: <Widget>[
-                SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.2,
-                    color: p.accent,
-                  ),
+                PrismIconTile(
+                  icon: Icons.cloud_sync_outlined,
+                  tint: p.accent,
+                  size: 36,
+                  iconSize: 18,
+                  radius: 11,
                 ),
                 const SizedBox(width: 12),
                 Expanded(

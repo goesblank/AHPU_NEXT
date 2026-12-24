@@ -494,10 +494,20 @@ class PrismSkinCatalogService {
   }
 
   /// 拉取在线皮肤广场目录清单（自动走多源镜像 + Android 原生代理感知通道与 Dio 兜底）。
-  Future<PrismSkinCatalogResult> fetchCatalog({String? overrideUrl}) async {
+  Future<PrismSkinCatalogResult> fetchCatalog({
+    String? overrideUrl,
+    CancelToken? cancelToken,
+  }) async {
+    if (cancelToken?.isCancelled == true) {
+      throw const PrismSkinCatalogException('已取消加载在线皮肤广场');
+    }
+
     final String? customUrl = overrideUrl == null
         ? await getCustomCatalogUrl()
         : null;
+    if (cancelToken?.isCancelled == true) {
+      throw const PrismSkinCatalogException('已取消加载在线皮肤广场');
+    }
     final String activeUrl = (overrideUrl ?? customUrl ?? defaultCatalogUrl)
         .trim();
     final bool isCustom =
@@ -515,6 +525,9 @@ class PrismSkinCatalogService {
     if (_usesDefaultPool && _httpGetOverride == null) {
       await HttpPool.instance.refreshSystemProxy();
     }
+    if (cancelToken?.isCancelled == true) {
+      throw const PrismSkinCatalogException('已取消加载在线皮肤广场');
+    }
 
     final List<String> candidates = buildMirrorUrls(parsed.toString());
     if (candidates.isEmpty) {
@@ -531,8 +544,14 @@ class PrismSkinCatalogService {
 
     Object? lastError;
     for (final String url in candidates) {
+      if (cancelToken?.isCancelled == true) {
+        throw const PrismSkinCatalogException('已取消加载在线皮肤广场');
+      }
       try {
-        final String? body = await _fetchText(url);
+        final String? body = await _fetchText(url, cancelToken: cancelToken);
+        if (cancelToken?.isCancelled == true) {
+          throw const PrismSkinCatalogException('已取消加载在线皮肤广场');
+        }
         if (body == null || body.trim().isEmpty) {
           continue;
         }
@@ -553,6 +572,18 @@ class PrismSkinCatalogService {
           isCustomSource: isCustom,
           mirrors: parsedPayload.mirrors,
         );
+      } on DioException catch (e) {
+        if (CancelToken.isCancel(e)) {
+          throw const PrismSkinCatalogException('已取消加载在线皮肤广场');
+        }
+        lastError = e;
+        _log.warning(
+          'skin_catalog.fetch.candidate_failed',
+          fields: <String, Object?>{'url': url},
+          error: e,
+        );
+      } on PrismSkinCatalogException {
+        rethrow;
       } catch (e) {
         lastError = e;
         _log.warning(
@@ -759,7 +790,7 @@ class PrismSkinCatalogService {
   }
 
   /// 文本拉取：优先调用注入抓取器，其次使用 Android 原生代理/VPN 感知通道，失败后自动回退 Dio。
-  Future<String?> _fetchText(String url) async {
+  Future<String?> _fetchText(String url, {CancelToken? cancelToken}) async {
     if (_httpGetOverride != null) {
       return _httpGetOverride(url);
     }
@@ -774,6 +805,7 @@ class PrismSkinCatalogService {
         },
         timeout: _requestTimeout,
       );
+      if (cancelToken?.isCancelled == true) return null;
       if (nativeRes != null &&
           nativeRes.isOk &&
           nativeRes.body.trim().isNotEmpty) {
@@ -797,21 +829,22 @@ class PrismSkinCatalogService {
       );
     }
 
-    final Response<dynamic> res = await _dio
-        .get<dynamic>(
-          url,
-          options: Options(
-            sendTimeout: _requestTimeout,
-            receiveTimeout: _requestTimeout,
-            responseType: ResponseType.plain,
-            headers: const <String, Object?>{
-              'Accept': 'application/json',
-              'Cache-Control': 'no-cache',
-            },
-            validateStatus: (int? s) => s != null && s < 500,
-          ),
-        )
-        .timeout(_requestTimeout);
+    if (cancelToken?.isCancelled == true) return null;
+
+    final Response<dynamic> res = await _dio.get<dynamic>(
+      url,
+      cancelToken: cancelToken,
+      options: Options(
+        sendTimeout: _requestTimeout,
+        receiveTimeout: _requestTimeout,
+        responseType: ResponseType.plain,
+        headers: const <String, Object?>{
+          'Accept': 'application/json',
+          'Cache-Control': 'no-cache',
+        },
+        validateStatus: (int? s) => s != null && s < 500,
+      ),
+    );
     if (res.statusCode == 200 && res.data != null) {
       final String text = res.data is String
           ? res.data as String

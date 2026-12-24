@@ -669,5 +669,30 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'default singleton AppearancePage settles cleanly without infinite spinners or pending timers',
+      (WidgetTester tester) async {
+        final PrismThemeController ctrl = PrismThemeController();
+        addTearDown(ctrl.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: PrismTheme.build(brightness: Brightness.light),
+            home: AppearancePage(themeController: ctrl),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('外观与皮肤中心'), findsOneWidget);
+        expect(find.text('导入本地皮肤包'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // 卸载页面确认 CancelToken 正确取消挂起请求且无残留定时器
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }
