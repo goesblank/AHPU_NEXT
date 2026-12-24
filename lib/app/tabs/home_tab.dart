@@ -13,6 +13,8 @@ import '../../features/bulletin/bulletin_controller.dart';
 import '../../features/electricity/electricity_controller.dart';
 import '../../features/electricity/electricity_models.dart';
 import '../../features/electricity/electricity_page.dart';
+import '../../features/timetable/timetable_addons_models.dart';
+import '../../features/timetable/timetable_addons_store.dart';
 import '../../features/timetable/timetable_controller.dart';
 import '../../features/timetable/timetable_models.dart';
 import '../../features/timetable/timetable_schedule_engine.dart';
@@ -93,6 +95,7 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    TimetableAddonsStore.instance.hydrateSync();
     WidgetsBinding.instance.addObserver(this);
     _startMinuteTimer();
     if (widget.enableAutoUpdateCheck && !_updateChecked) {
@@ -854,28 +857,153 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                         );
                       },
                     ),
-                    // 2.5 首页近期考试安排提醒卡片（有未结束考试时自动出现，遵循 homeMaxExams 设置）
+                    // 2.2 近期课程待办卡片（仅在存在未完成课程待办时出现，最多 3 项，首页可直接勾选）
                     ListenableBuilder(
-                      listenable: timetableController,
+                      listenable: TimetableAddonsStore.instance,
+                      builder: (BuildContext context, _) {
+                        final TimetableAddonsStore addons =
+                            TimetableAddonsStore.instance;
+                        final List<CourseTodoItem> shown = addons.upcomingTodos(
+                          now: now,
+                          limit: 3,
+                        );
+                        if (shown.isEmpty) {
+                          return const SizedBox.shrink();
+                        }
+                        final int totalPending = addons.todos
+                            .where((CourseTodoItem item) => !item.done)
+                            .length;
+
+                        return Padding(
+                          padding: const EdgeInsets.only(
+                            top: PrismSpacing.cardGap,
+                          ),
+                          child: PrismCard(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Row(
+                                  children: <Widget>[
+                                    Icon(
+                                      Icons.checklist_rounded,
+                                      size: 18,
+                                      color: p.accent,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Row(
+                                        children: <Widget>[
+                                          Flexible(
+                                            child: Text(
+                                              '近期课程待办',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: PrismTypography.headline
+                                                  .copyWith(
+                                                    color: p.textPrimary,
+                                                  ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Text(
+                                            '$totalPending 项',
+                                            style: PrismTypography.caption1
+                                                .copyWith(
+                                                  color: p.textSecondary,
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    PrismStatusChip(
+                                      label: '全部/添加',
+                                      backgroundColor: p.surfaceBlock,
+                                      foregroundColor: p.textPrimary,
+                                      onTap: () =>
+                                          showAllCourseTodosSheet(context),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: PrismSpacing.sm),
+                                PrismBlock(
+                                  child: Column(
+                                    children: <Widget>[
+                                      for (
+                                        int i = 0;
+                                        i < shown.length;
+                                        i++
+                                      ) ...<Widget>[
+                                        _buildHomeTodoRow(
+                                          context,
+                                          p: p,
+                                          item: shown[i],
+                                          now: now,
+                                        ),
+                                        if (i < shown.length - 1)
+                                          Divider(
+                                            height: 12,
+                                            color: p.divider,
+                                          ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    // 2.5 首页近期考试安排与校园重要倒计时摘要（有未结束考试或校园倒计时时自动出现）
+                    ListenableBuilder(
+                      listenable: Listenable.merge(<Listenable>[
+                        timetableController,
+                        TimetableAddonsStore.instance,
+                      ]),
                       builder: (BuildContext context, _) {
                         final TimetableSnapshot? snap =
                             timetableController.snapshot;
-                        if (snap == null || snap.exams.isEmpty) {
-                          return const SizedBox.shrink();
-                        }
                         final DateTime todayStart = DateTime(
                           now.year,
                           now.month,
                           now.day,
                         );
-                        final List<ExamItem> upcoming = snap.exams
-                            .where((ExamItem e) => !e.isFinishedAt(now))
-                            .toList()
-                          ..sort(
-                            (ExamItem a, ExamItem b) =>
-                                a.date.compareTo(b.date),
+                        final List<ExamItem> upcoming =
+                            (snap?.exams ?? const <ExamItem>[])
+                                .where((ExamItem e) => !e.isFinishedAt(now))
+                                .toList()
+                              ..sort(
+                                (ExamItem a, ExamItem b) =>
+                                    a.date.compareTo(b.date),
+                              );
+                        final List<CampusCountdownItem> upcomingCountdowns =
+                            TimetableAddonsStore.instance.upcomingCountdowns(
+                              now: now,
+                            );
+                        final CampusCountdownItem? nearestCountdown =
+                            upcomingCountdowns.isNotEmpty
+                            ? upcomingCountdowns.first
+                            : null;
+
+                        if (upcoming.isEmpty && nearestCountdown == null) {
+                          return const SizedBox.shrink();
+                        }
+
+                        if (upcoming.isEmpty && nearestCountdown != null) {
+                          return Padding(
+                            padding: const EdgeInsets.only(
+                              top: PrismSpacing.cardGap,
+                            ),
+                            child: _buildHomeCountdownPillCard(
+                              context,
+                              p: p,
+                              item: nearestCountdown,
+                              now: now,
+                            ),
                           );
-                        if (upcoming.isEmpty) return const SizedBox.shrink();
+                        }
+
                         final int maxExams =
                             timetableController.settings.homeMaxExams;
                         final List<ExamItem> shown = upcoming
@@ -925,6 +1053,15 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
                                     ),
                                   ],
                                 ),
+                                if (nearestCountdown != null) ...<Widget>[
+                                  const SizedBox(height: 8),
+                                  _buildHomeCountdownInlineStrip(
+                                    context,
+                                    p: p,
+                                    item: nearestCountdown,
+                                    now: now,
+                                  ),
+                                ],
                                 const SizedBox(height: PrismSpacing.sm),
                                 PrismBlock(
                                   child: Column(
@@ -1208,6 +1345,208 @@ class _HomeTabState extends State<HomeTab> with WidgetsBindingObserver {
         ),
         const Positioned(top: 0, left: 0, right: 0, child: PrismTopFadeScrim()),
       ],
+    );
+  }
+
+  Widget _buildHomeTodoRow(
+    BuildContext context, {
+    required PrismPalette p,
+    required CourseTodoItem item,
+    required DateTime now,
+  }) {
+    final String? dueLabel = item.dueLabelAt(now);
+    final int? days = item.daysUntilDueAt(now);
+    final bool overdue = item.isOverdueAt(now);
+    final bool urgent = days != null && days <= 1;
+    final Color chipBg = (overdue || urgent)
+        ? p.dangerContainer
+        : (days != null && days <= 3 ? p.warningContainer : p.accentContainer);
+    final Color chipFg = (overdue || urgent)
+        ? p.onDangerContainer
+        : (days != null && days <= 3
+              ? p.onWarningContainer
+              : p.onAccentContainer);
+    final String meta = <String>[
+      if (item.courseName.isNotEmpty) item.courseName,
+      if (item.note.isNotEmpty) item.note,
+    ].join(' · ');
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: <Widget>[
+        SizedBox(
+          width: 32,
+          height: 32,
+          child: Checkbox(
+            value: item.done,
+            visualDensity: VisualDensity.compact,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            activeColor: p.accent,
+            onChanged: (_) => unawaited(
+              TimetableAddonsStore.instance.toggleCourseTodo(item.id),
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                item.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: PrismTypography.subheadline.copyWith(
+                  color: p.textPrimary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (meta.isNotEmpty)
+                Text(
+                  meta,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: PrismTypography.caption2.copyWith(
+                    color: p.textSecondary,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (dueLabel != null) ...<Widget>[
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            decoration: ShapeDecoration(
+              color: chipBg,
+              shape: PrismShape.pill(),
+            ),
+            child: Text(
+              dueLabel,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: PrismTypography.caption2.copyWith(
+                color: chipFg,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildHomeCountdownPillCard(
+    BuildContext context, {
+    required PrismPalette p,
+    required CampusCountdownItem item,
+    required DateTime now,
+  }) {
+    final int days = item.daysLeftAt(now);
+    final String badge = days <= 0 ? '就是今天' : '还有 $days 天';
+    return PrismCard(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      onTap: () => context.push('/apps/exams'),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 9,
+            height: 9,
+            decoration: BoxDecoration(
+              color: Color(item.accentHex),
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  item.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: PrismTypography.subheadline.copyWith(
+                    color: p.textPrimary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  '${item.targetDate.year}年${item.targetDate.month}月${item.targetDate.day}日 · 校园倒计时',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: PrismTypography.caption2.copyWith(
+                    color: p.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          PrismStatusChip(
+            label: badge,
+            backgroundColor: days <= 7 ? p.dangerContainer : p.accentContainer,
+            foregroundColor: days <= 7
+                ? p.onDangerContainer
+                : p.onAccentContainer,
+          ),
+          const SizedBox(width: 2),
+          Icon(
+            Icons.chevron_right_rounded,
+            size: 18,
+            color: p.textTertiary,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHomeCountdownInlineStrip(
+    BuildContext context, {
+    required PrismPalette p,
+    required CampusCountdownItem item,
+    required DateTime now,
+  }) {
+    final int days = item.daysLeftAt(now);
+    final String badge = days <= 0 ? '今天' : '还有 $days 天';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: ShapeDecoration(
+        color: p.surfaceBlock,
+        shape: PrismShape.rounded(PrismRadius.md),
+      ),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: Color(item.accentHex),
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              '倒计时 · ${item.title}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: PrismTypography.caption1.copyWith(
+                color: p.textPrimary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            badge,
+            style: PrismTypography.metric(
+              12,
+              color: days <= 7 ? p.danger : p.accent,
+            ),
+          ),
+        ],
+      ),
     );
   }
 

@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 
 import '../../core/calendar/ahpu_calendar.dart';
 import '../../core/design/prism.dart';
+import 'timetable_addons_models.dart';
+import 'timetable_addons_store.dart';
 import 'timetable_controller.dart';
 import 'timetable_models.dart';
 
@@ -18,7 +20,10 @@ void showCourseQuickDetailSheet(
   VoidCallback? onEdit,
   VoidCallback? onDelete,
   VoidCallback? onOpenTimetable,
+  TimetableAddonsStore? addonsStore,
 }) {
+  final TimetableAddonsStore effectiveAddons =
+      addonsStore ?? TimetableAddonsStore.instance;
   final CourseItem c = scheduled.course;
   final CourseSlot s = scheduled.slot;
   final int sIdx = (s.startNode - 1).clamp(
@@ -121,6 +126,11 @@ void showCourseQuickDetailSheet(
                   ],
                 ],
               ),
+            ),
+            const SizedBox(height: PrismSpacing.sm),
+            _CourseTodosSection(
+              courseName: c.name,
+              store: effectiveAddons,
             ),
             if (onEdit != null ||
                 onDelete != null ||
@@ -1029,6 +1039,509 @@ void showTimetablePinnedEventsSheet(
       );
     },
   );
+}
+
+/// 添加课程作业 DDL 或课堂随手记弹窗（使用 PrismDisposableScope 托管输入框）。
+void showCourseTodoFormSheet(
+  BuildContext context, {
+  String courseName = '',
+  TimetableAddonsStore? store,
+}) {
+  final TimetableAddonsStore effectiveStore =
+      store ?? TimetableAddonsStore.instance;
+  final bool hasCourse = courseName.trim().isNotEmpty;
+  final DateTime now = DateTime.now();
+  final DateTime today = DateTime(now.year, now.month, now.day);
+  int presetIndex = 0; // 0: 不设截止, 1: 今天, 2: 明天, 3: 3天后, 4: 自定义日期
+  DateTime? pickedDue;
+
+  showPrismSheet<void>(
+    context: context,
+    title: hasCourse ? '${courseName.trim()} · 添加待办 / 笔记' : '添加课程待办 / 笔记',
+    builder: (BuildContext ctx) {
+      return PrismDisposableScope<
+        ({
+          TextEditingController course,
+          TextEditingController title,
+          TextEditingController note,
+        })
+      >(
+        create: () => (
+          course: TextEditingController(text: courseName.trim()),
+          title: TextEditingController(),
+          note: TextEditingController(),
+        ),
+        onDispose: (ctrls) {
+          ctrls.course.dispose();
+          ctrls.title.dispose();
+          ctrls.note.dispose();
+        },
+        builder: (BuildContext ctx, ctrls) {
+          return StatefulBuilder(
+            builder: (BuildContext ctx, StateSetter setSheetState) {
+              final PrismPalette p = PrismPalette.of(ctx);
+
+              Widget dueChip({
+                required String label,
+                required bool selected,
+                required VoidCallback onTap,
+              }) {
+                return PrismStatusChip(
+                  label: label,
+                  backgroundColor: selected ? p.accent : p.surfaceBlock,
+                  foregroundColor: selected ? p.onAccent : p.textSecondary,
+                  onTap: onTap,
+                );
+              }
+
+              final String customLabel =
+                  presetIndex == 4 && pickedDue != null
+                  ? '${pickedDue!.month}月${pickedDue!.day}日'
+                  : '自定义日期';
+
+              return SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    if (!hasCourse) ...<Widget>[
+                      TextField(
+                        controller: ctrls.course,
+                        decoration: const InputDecoration(
+                          labelText: '所属课程（选填）',
+                          hintText: '留空默认归入「通用课程」',
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    TextField(
+                      controller: ctrls.title,
+                      decoration: const InputDecoration(
+                        labelText: '待办事项 / 作业标题',
+                        hintText: '例如：完成第 3 章课后习题',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: ctrls.note,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: '课堂随手记（选填）',
+                        hintText: '记录重点、提交方式或老师要求',
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      '截止日期（DDL）',
+                      style: PrismTypography.caption1.copyWith(
+                        color: p.textSecondary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: <Widget>[
+                        dueChip(
+                          label: '不设截止',
+                          selected: presetIndex == 0,
+                          onTap: () => setSheetState(() {
+                            presetIndex = 0;
+                            pickedDue = null;
+                          }),
+                        ),
+                        dueChip(
+                          label: '今天',
+                          selected: presetIndex == 1,
+                          onTap: () => setSheetState(() {
+                            presetIndex = 1;
+                            pickedDue = today;
+                          }),
+                        ),
+                        dueChip(
+                          label: '明天',
+                          selected: presetIndex == 2,
+                          onTap: () => setSheetState(() {
+                            presetIndex = 2;
+                            pickedDue = today.add(const Duration(days: 1));
+                          }),
+                        ),
+                        dueChip(
+                          label: '3天后',
+                          selected: presetIndex == 3,
+                          onTap: () => setSheetState(() {
+                            presetIndex = 3;
+                            pickedDue = today.add(const Duration(days: 3));
+                          }),
+                        ),
+                        dueChip(
+                          label: customLabel,
+                          selected: presetIndex == 4,
+                          onTap: () async {
+                            final DateTime initial = pickedDue ?? today;
+                            final DateTime? picked = await showDatePicker(
+                              context: ctx,
+                              initialDate: initial,
+                              firstDate: DateTime(2024),
+                              lastDate: DateTime(2035),
+                            );
+                            if (picked != null && ctx.mounted) {
+                              setSheetState(() {
+                                presetIndex = 4;
+                                pickedDue = DateTime(
+                                  picked.year,
+                                  picked.month,
+                                  picked.day,
+                                );
+                              });
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: PrismSpacing.md),
+                    FilledButton(
+                      onPressed: () {
+                        final String title = ctrls.title.text.trim();
+                        if (title.isEmpty) return;
+                        final String targetCourse = hasCourse
+                            ? courseName.trim()
+                            : ctrls.course.text.trim();
+                        final String note = ctrls.note.text.trim();
+                        Navigator.of(ctx).pop();
+                        unawaited(
+                          effectiveStore.addCourseTodo(
+                            courseName: targetCourse,
+                            title: title,
+                            note: note,
+                            dueAt: pickedDue,
+                          ),
+                        );
+                      },
+                      child: const Text('保存待办'),
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      );
+    },
+  );
+}
+
+/// 全部课程待办与随手记总览弹层（供首页快捷查看全部、勾选、删除与新增）。
+void showAllCourseTodosSheet(
+  BuildContext context, {
+  TimetableAddonsStore? store,
+}) {
+  final TimetableAddonsStore effectiveStore =
+      store ?? TimetableAddonsStore.instance;
+  showPrismSheet<void>(
+    context: context,
+    title: '课程作业 DDL & 课堂随手记',
+    builder: (BuildContext ctx) {
+      return ListenableBuilder(
+        listenable: effectiveStore,
+        builder: (BuildContext ctx, _) {
+          final PrismPalette p = PrismPalette.of(ctx);
+          final DateTime now = DateTime.now();
+          final List<CourseTodoItem> all = List<CourseTodoItem>.from(
+            effectiveStore.todos,
+          )..sort((CourseTodoItem a, CourseTodoItem b) {
+            if (a.done != b.done) return a.done ? 1 : -1;
+            final DateTime? da = a.dueAt;
+            final DateTime? db = b.dueAt;
+            if (da != null && db != null) return da.compareTo(db);
+            if (da != null) return -1;
+            if (db != null) return 1;
+            return a.createdAt.compareTo(b.createdAt);
+          });
+
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                if (all.isEmpty)
+                  PrismBlock(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Text(
+                        '暂无课程待办或课堂笔记，点击下方按钮即可快速记录',
+                        style: PrismTypography.footnote.copyWith(
+                          color: p.textSecondary,
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  PrismBlock(
+                    child: Column(
+                      children: <Widget>[
+                        for (int i = 0; i < all.length; i++) ...<Widget>[
+                          _CourseTodoRow(
+                            item: all[i],
+                            now: now,
+                            showCourseName: true,
+                            onToggle: () => unawaited(
+                              effectiveStore.toggleCourseTodo(all[i].id),
+                            ),
+                            onDelete: () => unawaited(
+                              effectiveStore.deleteCourseTodo(all[i].id),
+                            ),
+                          ),
+                          if (i < all.length - 1)
+                            Divider(height: 12, color: p.divider),
+                        ],
+                      ],
+                    ),
+                  ),
+                const SizedBox(height: PrismSpacing.md),
+                FilledButton.icon(
+                  onPressed: () =>
+                      showCourseTodoFormSheet(ctx, store: effectiveStore),
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('添加待办 / 笔记'),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+    },
+  );
+}
+
+class _CourseTodosSection extends StatelessWidget {
+  const _CourseTodosSection({
+    required this.courseName,
+    required this.store,
+  });
+
+  final String courseName;
+  final TimetableAddonsStore store;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: store,
+      builder: (BuildContext context, _) {
+        final PrismPalette p = PrismPalette.of(context);
+        final DateTime now = DateTime.now();
+        final List<CourseTodoItem> items = store.todosForCourse(courseName);
+        final int pendingCount = items
+            .where((CourseTodoItem item) => !item.done)
+            .length;
+
+        return PrismBlock(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Icon(Icons.checklist_rounded, size: 16, color: p.accent),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '课程作业 DDL & 课堂随手记',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: PrismTypography.subheadline.copyWith(
+                        color: p.textPrimary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  if (pendingCount > 0)
+                    Text(
+                      '$pendingCount 项待办',
+                      style: PrismTypography.caption2.copyWith(
+                        color: p.accent,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (items.isEmpty)
+                Text(
+                  '暂无该课程的作业截止或随手记',
+                  style: PrismTypography.caption1.copyWith(
+                    color: p.textSecondary,
+                  ),
+                )
+              else
+                Column(
+                  children: <Widget>[
+                    for (int i = 0; i < items.length; i++) ...<Widget>[
+                      _CourseTodoRow(
+                        item: items[i],
+                        now: now,
+                        showCourseName: false,
+                        onToggle: () =>
+                            unawaited(store.toggleCourseTodo(items[i].id)),
+                        onDelete: () =>
+                            unawaited(store.deleteCourseTodo(items[i].id)),
+                      ),
+                      if (i < items.length - 1)
+                        Divider(height: 10, color: p.divider),
+                    ],
+                  ],
+                ),
+              const SizedBox(height: 10),
+              FilledButton.tonalIcon(
+                onPressed: () => showCourseTodoFormSheet(
+                  context,
+                  courseName: courseName,
+                  store: store,
+                ),
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: const Text('添加待办 / 笔记'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _CourseTodoRow extends StatelessWidget {
+  const _CourseTodoRow({
+    required this.item,
+    required this.now,
+    required this.showCourseName,
+    required this.onToggle,
+    required this.onDelete,
+  });
+
+  final CourseTodoItem item;
+  final DateTime now;
+  final bool showCourseName;
+  final VoidCallback onToggle;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    final String? dueLabel = item.dueLabelAt(now);
+    final int? days = item.daysUntilDueAt(now);
+    final bool overdue = item.isOverdueAt(now);
+    final bool urgent = !item.done && days != null && days <= 1;
+
+    final Color chipBg = item.done
+        ? p.surfaceInset
+        : (overdue || urgent
+              ? p.dangerContainer
+              : (days != null && days <= 3
+                    ? p.warningContainer
+                    : p.accentContainer));
+    final Color chipFg = item.done
+        ? p.textTertiary
+        : (overdue || urgent
+              ? p.onDangerContainer
+              : (days != null && days <= 3
+                    ? p.onWarningContainer
+                    : p.onAccentContainer));
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        SizedBox(
+          width: 32,
+          height: 32,
+          child: Checkbox(
+            value: item.done,
+            visualDensity: VisualDensity.compact,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            activeColor: p.accent,
+            onChanged: (_) => onToggle(),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                item.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: PrismTypography.footnote.copyWith(
+                  color: item.done ? p.textTertiary : p.textPrimary,
+                  fontWeight: FontWeight.w600,
+                  decoration: item.done
+                      ? TextDecoration.lineThrough
+                      : TextDecoration.none,
+                ),
+              ),
+              if (showCourseName && item.courseName.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 1),
+                Text(
+                  item.courseName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: PrismTypography.caption2.copyWith(
+                    color: p.textSecondary,
+                  ),
+                ),
+              ],
+              if (item.note.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 2),
+                Text(
+                  item.note,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: PrismTypography.caption2.copyWith(
+                    color: item.done ? p.textTertiary : p.textSecondary,
+                  ),
+                ),
+              ],
+              if (dueLabel != null) ...<Widget>[
+                const SizedBox(height: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: ShapeDecoration(
+                    color: chipBg,
+                    shape: PrismShape.pill(),
+                  ),
+                  child: Text(
+                    dueLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: PrismTypography.caption2.copyWith(
+                      color: chipFg,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        IconButton(
+          tooltip: '删除待办',
+          visualDensity: VisualDensity.compact,
+          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+          padding: EdgeInsets.zero,
+          onPressed: onDelete,
+          icon: Icon(
+            Icons.delete_outline_rounded,
+            size: 18,
+            color: p.textTertiary,
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// 详情弹窗通用图文行。

@@ -5,24 +5,35 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/calendar/ahpu_calendar.dart';
 import '../../core/design/prism.dart';
+import 'timetable_addons_models.dart';
+import 'timetable_addons_store.dart';
 import 'timetable_controller.dart';
 import 'timetable_models.dart';
 import 'timetable_sheets.dart';
 
-/// 考试安排分组页（待考 / 已结束 / 考试时间待定 + 手动添加考试）。
+/// 考试安排分组页（校园倒计时墙 + 待考 / 已结束 / 考试时间待定 + 手动添加考试）。
 class ExamsPage extends StatefulWidget {
-  const ExamsPage({super.key, required this.controller});
+  const ExamsPage({
+    super.key,
+    required this.controller,
+    this.addonsStore,
+  });
 
   final TimetableController controller;
+  final TimetableAddonsStore? addonsStore;
 
   @override
   State<ExamsPage> createState() => _ExamsPageState();
 }
 
 class _ExamsPageState extends State<ExamsPage> {
+  TimetableAddonsStore get _addons =>
+      widget.addonsStore ?? TimetableAddonsStore.instance;
+
   @override
   void initState() {
     super.initState();
+    _addons.hydrateSync();
     if (widget.controller.snapshot == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(widget.controller.sync());
@@ -180,6 +191,260 @@ class _ExamsPageState extends State<ExamsPage> {
     );
   }
 
+  void _showCountdownFormSheet({CampusCountdownItem? editing}) {
+    final DateTime now = DateTime.now();
+    final DateTime today = DateTime(now.year, now.month, now.day);
+    final List<CampusCountdownItem> presets = CampusCountdownItem.presetsFor(
+      now,
+    );
+    DateTime pickedDate =
+        editing?.targetDate ?? today.add(const Duration(days: 30));
+    int accentHex =
+        editing?.accentHex ?? CampusCountdownItem.defaultAccentHex;
+    bool isPreset = editing?.isPreset ?? false;
+
+    showPrismSheet<void>(
+      context: context,
+      title: editing == null ? '添加校园倒计时' : '编辑校园倒计时',
+      builder: (BuildContext ctx) {
+        return PrismDisposableScope<TextEditingController>(
+          create: () => TextEditingController(text: editing?.title ?? ''),
+          onDispose: (TextEditingController ctrl) => ctrl.dispose(),
+          builder: (BuildContext ctx, TextEditingController titleCtrl) {
+            return StatefulBuilder(
+              builder: (BuildContext ctx, StateSetter setSheetState) {
+                final PrismPalette p = PrismPalette.of(ctx);
+                final String dateText =
+                    '${pickedDate.year}-${pickedDate.month.toString().padLeft(2, '0')}-${pickedDate.day.toString().padLeft(2, '0')}';
+
+                return SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      if (editing == null) ...<Widget>[
+                        Text(
+                          '快捷模板（一键填入，支持自定义修改）',
+                          style: PrismTypography.caption1.copyWith(
+                            color: p.textSecondary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: presets
+                              .map((CampusCountdownItem preset) {
+                                final bool selected =
+                                    titleCtrl.text.trim() == preset.title;
+                                return PrismStatusChip(
+                                  label: preset.title,
+                                  dotColor: Color(preset.accentHex),
+                                  backgroundColor: selected
+                                      ? p.accentContainer
+                                      : p.surfaceBlock,
+                                  foregroundColor: selected
+                                      ? p.onAccentContainer
+                                      : p.textPrimary,
+                                  onTap: () {
+                                    setSheetState(() {
+                                      titleCtrl.text = preset.title;
+                                      pickedDate = preset.targetDate;
+                                      accentHex = preset.accentHex;
+                                      isPreset = true;
+                                    });
+                                  },
+                                );
+                              })
+                              .toList(growable: false),
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+                      TextField(
+                        controller: titleCtrl,
+                        onChanged: (_) => setSheetState(() => isPreset = false),
+                        decoration: const InputDecoration(
+                          labelText: '倒计时名称',
+                          hintText: '例如：英语四六级 / 蓝桥杯决赛',
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('目标日期'),
+                        trailing: Text(dateText),
+                        onTap: () async {
+                          final DateTime? picked = await showDatePicker(
+                            context: ctx,
+                            initialDate: pickedDate,
+                            firstDate: DateTime(2024),
+                            lastDate: DateTime(2035),
+                          );
+                          if (picked != null && ctx.mounted) {
+                            setSheetState(() {
+                              pickedDate = DateTime(
+                                picked.year,
+                                picked.month,
+                                picked.day,
+                              );
+                            });
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '卡片强调色',
+                        style: PrismTypography.caption1.copyWith(
+                          color: p.textSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: CampusCountdownItem.paletteHexes
+                            .map((int hex) {
+                              final bool selected = hex == accentHex;
+                              return GestureDetector(
+                                onTap: () =>
+                                    setSheetState(() => accentHex = hex),
+                                child: Container(
+                                  width: 30,
+                                  height: 30,
+                                  padding: const EdgeInsets.all(2.5),
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    border: selected
+                                        ? Border.all(
+                                            color: p.textPrimary,
+                                            width: 2.2,
+                                          )
+                                        : Border.all(
+                                            color: p.hairline,
+                                            width: 1,
+                                          ),
+                                  ),
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: Color(hex),
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            })
+                            .toList(growable: false),
+                      ),
+                      const SizedBox(height: PrismSpacing.md),
+                      if (editing != null)
+                        Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: p.danger,
+                                ),
+                                onPressed: () {
+                                  Navigator.of(ctx).pop();
+                                  unawaited(_addons.deleteCountdown(editing.id));
+                                },
+                                icon: const Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 18,
+                                ),
+                                label: const Text('删除'),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: FilledButton(
+                                onPressed: () {
+                                  final String title = titleCtrl.text.trim();
+                                  if (title.isEmpty) return;
+                                  Navigator.of(ctx).pop();
+                                  unawaited(
+                                    _addons.updateCountdown(
+                                      editing.copyWith(
+                                        title: title,
+                                        targetDate: pickedDate,
+                                        accentHex: accentHex,
+                                      ),
+                                    ),
+                                  );
+                                },
+                                child: const Text('保存修改'),
+                              ),
+                            ),
+                          ],
+                        )
+                      else
+                        FilledButton(
+                          onPressed: () {
+                            final String title = titleCtrl.text.trim();
+                            if (title.isEmpty) return;
+                            Navigator.of(ctx).pop();
+                            unawaited(
+                              _addons.addCountdown(
+                                title: title,
+                                targetDate: pickedDate,
+                                accentHex: accentHex,
+                                isPreset: isPreset,
+                              ),
+                            );
+                          },
+                          child: const Text('保存倒计时'),
+                        ),
+                    ],
+                  ),
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _showDeleteCountdownSheet(CampusCountdownItem item) {
+    showPrismSheet<void>(
+      context: context,
+      title: '管理倒计时「${item.title}」',
+      builder: (BuildContext ctx) {
+        final PrismPalette p = PrismPalette.of(ctx);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
+          child: PrismListGroup(
+            children: <Widget>[
+              PrismListTile(
+                title: '编辑倒计时',
+                subtitle: '修改名称、目标日期或强调色',
+                leadingIcon: Icons.edit_outlined,
+                leadingTint: p.accent,
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _showCountdownFormSheet(editing: item);
+                },
+              ),
+              PrismListTile(
+                title: '删除倒计时',
+                subtitle: '从校园重要倒计时墙移除此项',
+                leadingIcon: Icons.delete_outline_rounded,
+                leadingTint: p.danger,
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  unawaited(_addons.deleteCountdown(item.id));
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
@@ -240,6 +505,15 @@ class _ExamsPageState extends State<ExamsPage> {
                 PrismSpacing.xxl,
               ),
               children: <Widget>[
+                _CountdownWallStrip(
+                  store: _addons,
+                  now: now,
+                  onAdd: () => _showCountdownFormSheet(),
+                  onEdit: (CampusCountdownItem item) =>
+                      _showCountdownFormSheet(editing: item),
+                  onLongPress: _showDeleteCountdownSheet,
+                ),
+                const SizedBox(height: PrismSpacing.cardGap),
                 if (upcoming.isNotEmpty ||
                     finished.isNotEmpty ||
                     unscheduled.isNotEmpty) ...<Widget>[
@@ -323,6 +597,206 @@ class _ExamsPageState extends State<ExamsPage> {
           );
         },
       ),
+    );
+  }
+}
+
+class _CountdownWallStrip extends StatelessWidget {
+  const _CountdownWallStrip({
+    required this.store,
+    required this.now,
+    required this.onAdd,
+    required this.onEdit,
+    required this.onLongPress,
+  });
+
+  final TimetableAddonsStore store;
+  final DateTime now;
+  final VoidCallback onAdd;
+  final ValueChanged<CampusCountdownItem> onEdit;
+  final ValueChanged<CampusCountdownItem> onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    return ListenableBuilder(
+      listenable: store,
+      builder: (BuildContext context, _) {
+        final List<CampusCountdownItem> all = store.countdowns;
+        final List<CampusCountdownItem> ordered = <CampusCountdownItem>[
+          ...store.upcomingCountdowns(now: now),
+          ...(all
+              .where((CampusCountdownItem item) => item.daysLeftAt(now) < 0)
+              .toList()
+            ..sort(
+              (CampusCountdownItem a, CampusCountdownItem b) =>
+                  b.daysLeftAt(now).compareTo(a.daysLeftAt(now)),
+            )),
+        ];
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.only(left: 4, right: 4, bottom: 8),
+              child: Row(
+                children: <Widget>[
+                  Icon(Icons.hourglass_top_rounded, size: 15, color: p.accent),
+                  const SizedBox(width: 5),
+                  Text(
+                    '校园重要倒计时墙',
+                    style: PrismTypography.caption1.copyWith(
+                      color: p.textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    ordered.isEmpty ? '四六级 / 考研 / 放假' : '点击编辑 · 长按管理',
+                    style: PrismTypography.caption2.copyWith(
+                      color: p.textTertiary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(
+              height: 124,
+              child: ListView.separated(
+                clipBehavior: Clip.none,
+                scrollDirection: Axis.horizontal,
+                itemCount: ordered.length + 1,
+                separatorBuilder: (_, _) => const SizedBox(width: 10),
+                itemBuilder: (BuildContext context, int index) {
+                  if (index == ordered.length) {
+                    return SizedBox(
+                      width: 132,
+                      child: PrismCard(
+                        padding: const EdgeInsets.all(12),
+                        radius: PrismRadius.listGroup,
+                        color: p.surfaceBlock,
+                        elevated: false,
+                        borderSide: BorderSide(color: p.divider, width: 1.0),
+                        onTap: onAdd,
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: <Widget>[
+                            Icon(
+                              Icons.add_circle_outline_rounded,
+                              size: 24,
+                              color: p.accent,
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              '+ 添加倒计时',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: PrismTypography.caption1.copyWith(
+                                color: p.textPrimary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }
+
+                  final CampusCountdownItem item = ordered[index];
+                  final int daysLeft = item.daysLeftAt(now);
+                  final Color dotColor = Color(item.accentHex);
+                  final String dateStr =
+                      '${item.targetDate.year}.${item.targetDate.month.toString().padLeft(2, '0')}.${item.targetDate.day.toString().padLeft(2, '0')}';
+
+                  return SizedBox(
+                    width: 148,
+                    child: PrismCard(
+                      padding: const EdgeInsets.all(12),
+                      radius: PrismRadius.listGroup,
+                      onTap: () => onEdit(item),
+                      onLongPress: () => onLongPress(item),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: dotColor,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  item.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: PrismTypography.footnote.copyWith(
+                                    color: p.textPrimary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: daysLeft > 0
+                                ? Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.baseline,
+                                    textBaseline: TextBaseline.alphabetic,
+                                    children: <Widget>[
+                                      Text(
+                                        '$daysLeft',
+                                        style: PrismTypography.metric(
+                                          30,
+                                          color: daysLeft <= 7
+                                              ? p.danger
+                                              : p.textPrimary,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 3),
+                                      Text(
+                                        '天',
+                                        style: PrismTypography.caption1
+                                            .copyWith(color: p.textSecondary),
+                                      ),
+                                    ],
+                                  )
+                                : Text(
+                                    daysLeft == 0 ? '就是今天' : '已过 ${-daysLeft} 天',
+                                    style: PrismTypography.headline.copyWith(
+                                      color: daysLeft == 0
+                                          ? p.danger
+                                          : p.textTertiary,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                          ),
+                          Text(
+                            dateStr,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: PrismTypography.caption2.copyWith(
+                              color: p.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
