@@ -502,17 +502,22 @@ void main() {
         expect(find.textContaining('81–84 → 3.3'), findsOneWidget);
         expect(find.textContaining('69–71 (中) → 2.0'), findsOneWidget);
 
-        // 4) 目标绩点反推：点击「保学位 2.0」快捷胶囊，再输入超出 4.0 上限的目标
+        // 4) 目标绩点反推：先填入剩余 5 学分（当前 3.50*10=35 > 2.0*15=30），点击「保学位 2.0」快捷胶囊 -> 显示「已达成」
         await tester.scrollUntilVisible(
-          find.text('保学位 2.0'),
+          find.byKey(const ValueKey<String>('gpa_sim_remaining_input')),
           200,
           scrollable: find.byType(Scrollable).first,
         );
         await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey<String>('gpa_sim_remaining_input')),
+          '5',
+        );
         await tester.tap(find.text('保学位 2.0'));
         await tester.pumpAndSettle();
         expect(find.text('已达成'), findsOneWidget);
 
+        // 再输入超出 4.0 上限的目标（3.95, 剩余 10 学分需 4.40 > 4.0） -> 显示「超出上限」
         await tester.enterText(
           find.byKey(const ValueKey<String>('gpa_sim_target_input')),
           '3.95',
