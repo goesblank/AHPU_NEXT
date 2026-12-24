@@ -97,7 +97,8 @@ class AcademicController extends ChangeNotifier {
   /// 将当前已同步的全部成绩标记为已阅，刷新基准键集与基准 GPA 并清除 NEW 提示。
   Future<void> markNewScoresSeen() async {
     final AcademicSnapshot? snap = _snapshot;
-    if (snap != null && snap.scores.isNotEmpty) {
+    final bool hasScores = snap != null && snap.scores.isNotEmpty;
+    if (hasScores) {
       _seenScoreKeys = <String>{
         ..._seenScoreKeys,
         for (final ScoreRecord s in snap.scores) s.stableKey,
@@ -107,6 +108,12 @@ class AcademicController extends ChangeNotifier {
       if (currentGpa != null) {
         _prevGpa = currentGpa;
       }
+    }
+    _newlyPublishedKeys = <String>{};
+    _gpaDelta = null;
+    notifyListeners();
+
+    if (hasScores) {
       await _cache.put(
         'academic',
         _seenScoreKeysKey,
@@ -116,9 +123,6 @@ class AcademicController extends ChangeNotifier {
         await _cache.put('academic', _prevGpaKey, _prevGpa);
       }
     }
-    _newlyPublishedKeys = <String>{};
-    _gpaDelta = null;
-    notifyListeners();
   }
 
   /// 同步培养方案学分进度与全学期官方绩点/成绩明细（支持多级接口兜底与缓存保护）。
