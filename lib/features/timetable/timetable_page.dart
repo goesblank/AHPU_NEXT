@@ -5,7 +5,9 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/calendar/ahpu_calendar.dart';
 import '../../core/design/prism.dart';
+import 'partner_timetable_page.dart';
 import 'timetable_controller.dart';
+import 'timetable_export_sheet.dart';
 import 'timetable_models.dart';
 import 'timetable_schedule_engine.dart';
 import 'timetable_settings_page.dart';
@@ -131,6 +133,14 @@ class _TimetablePageState extends State<TimetablePage> {
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => TimetableSettingsPage(controller: widget.controller),
+      ),
+    );
+  }
+
+  void _openPartnerTimetablePage() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => PartnerTimetablePage(controller: widget.controller),
       ),
     );
   }
@@ -327,6 +337,14 @@ class _TimetablePageState extends State<TimetablePage> {
                     context,
                     controller: widget.controller,
                   );
+                case 'partner':
+                  _openPartnerTimetablePage();
+                case 'export_png':
+                  showTimetableExportSheet(
+                    context,
+                    controller: widget.controller,
+                    week: _selectedWeek,
+                  );
                 case 'exams':
                   context.push('/apps/exams');
                 case 'settings':
@@ -341,6 +359,26 @@ class _TimetablePageState extends State<TimetablePage> {
                     Icon(Icons.swap_horiz_rounded, size: 18),
                     SizedBox(width: 10),
                     Text('切换教务学期'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem<String>(
+                value: 'partner',
+                child: Row(
+                  children: <Widget>[
+                    Icon(Icons.people_outline_rounded, size: 18),
+                    SizedBox(width: 10),
+                    Text('双人空课表'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem<String>(
+                value: 'export_png',
+                child: Row(
+                  children: <Widget>[
+                    Icon(Icons.image_outlined, size: 18),
+                    SizedBox(width: 10),
+                    Text('导出课表长图'),
                   ],
                 ),
               ),
