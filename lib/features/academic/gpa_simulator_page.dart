@@ -6,7 +6,7 @@ import '../../core/design/prism.dart';
 import 'academic_controller.dart';
 import 'academic_models.dart';
 
-/// GPA 模拟沙盒页（支持安工程 5.0 制 / 标准 4.0 制切换、单科开关/编辑、虚拟加课与目标绩点反推）。
+/// GPA 模拟沙盒页（默认依据安工程官方 4.0 制 11 档标准，支持通用 4.0 制对比、单科开关/编辑、跨档提示与目标反推）。
 class GpaSimulatorPage extends StatefulWidget {
   const GpaSimulatorPage({super.key, required this.controller});
 
@@ -22,8 +22,9 @@ class _GpaSimulatorPageState extends State<GpaSimulatorPage> {
 
   List<SimulatedCourse> _baselineCourses = <SimulatedCourse>[];
   List<SimulatedCourse> _courses = <SimulatedCourse>[];
-  GpaScale _scale = GpaScale.ahpu5;
+  GpaScale _scale = GpaScale.ahpu4;
   bool _targetExpanded = true;
+  bool _tiersExpanded = false;
   bool _hasUserEdited = false;
   int _virtualCounter = 0;
 
@@ -80,7 +81,7 @@ class _GpaSimulatorPageState extends State<GpaSimulatorPage> {
       );
       final double suggested = base.totalCredits > 0
           ? (base.gpa + 0.15).clamp(1.0, _scale.maxGpa)
-          : (_scale == GpaScale.ahpu5 ? 3.8 : 3.5);
+          : 3.5;
       _targetGpaCtrl.text = suggested.toStringAsFixed(2);
     }
   }
@@ -139,6 +140,7 @@ class _GpaSimulatorPageState extends State<GpaSimulatorPage> {
                 nameController: ctrls.name,
                 scoreController: ctrls.score,
                 creditController: ctrls.credit,
+                scale: _scale,
                 allowEditName: course.isVirtual,
                 allowDelete: course.isVirtual,
                 confirmLabel: '保存修改',
@@ -202,6 +204,7 @@ class _GpaSimulatorPageState extends State<GpaSimulatorPage> {
                 nameController: ctrls.name,
                 scoreController: ctrls.score,
                 creditController: ctrls.credit,
+                scale: _scale,
                 allowEditName: true,
                 allowDelete: false,
                 confirmLabel: '加入沙盒',
@@ -240,7 +243,7 @@ class _GpaSimulatorPageState extends State<GpaSimulatorPage> {
       scale: _scale,
     );
     if (base.totalCredits > 0) return base.gpa;
-    if (_scale == GpaScale.ahpu5) {
+    if (_scale == GpaScale.ahpu4) {
       return double.tryParse(widget.controller.snapshot?.overallGpa ?? '') ??
           0.0;
     }
@@ -294,6 +297,13 @@ class _GpaSimulatorPageState extends State<GpaSimulatorPage> {
             onScaleChanged: (GpaScale next) {
               setState(() => _scale = next);
             },
+          ),
+          const SizedBox(height: PrismSpacing.cardGap),
+          // 1.5) 安工程官方 4.0 绩点 11 档速查卡（可折叠）
+          _AhpuTierReferenceCard(
+            expanded: _tiersExpanded,
+            onToggleExpanded: () =>
+                setState(() => _tiersExpanded = !_tiersExpanded),
           ),
           const SizedBox(height: PrismSpacing.cardGap),
           // 2) 目标绩点反推卡片
@@ -503,12 +513,12 @@ class _SimulatorSummaryCard extends StatelessWidget {
           PrismMorphingSegmentedControl<GpaScale>(
             items: const <PrismSegmentItem<GpaScale>>[
               PrismSegmentItem<GpaScale>(
-                value: GpaScale.ahpu5,
-                label: '安工程 5.0 制',
+                value: GpaScale.ahpu4,
+                label: '安工程 4.0 制',
               ),
               PrismSegmentItem<GpaScale>(
                 value: GpaScale.standard4,
-                label: '标准 4.0 制',
+                label: '通用 4.0 制',
               ),
             ],
             selected: scale,
@@ -641,7 +651,31 @@ class _TargetReverseCalcCard extends StatelessWidget {
             ),
           ),
           if (expanded) ...<Widget>[
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children:
+                  const <(String label, String value)>[
+                    ('保学位 2.0', '2.00'),
+                    ('良好 3.0', '3.00'),
+                    ('优秀 3.5', '3.50'),
+                    ('冲刺 3.8', '3.80'),
+                  ].map(((String label, String value) preset) {
+                    final bool active =
+                        targetGpaController.text.trim() == preset.$2;
+                    return PrismStatusChip(
+                      label: preset.$1,
+                      backgroundColor: active ? p.accent : p.surfaceBlock,
+                      foregroundColor: active ? p.onAccent : p.textSecondary,
+                      onTap: () {
+                        targetGpaController.text = preset.$2;
+                        onChanged();
+                      },
+                    );
+                  }).toList(growable: false),
+            ),
+            const SizedBox(height: 12),
             Row(
               children: <Widget>[
                 Expanded(
@@ -657,8 +691,8 @@ class _TargetReverseCalcCard extends StatelessWidget {
                     ),
                     decoration: _inputDecoration(
                       p,
-                      label: '目标绩点 (0~${scale.maxGpa.toStringAsFixed(0)})',
-                      hint: scale == GpaScale.ahpu5 ? '例如 3.80' : '例如 3.50',
+                      label: '目标绩点 (0~4.0)',
+                      hint: '例如 3.50',
                     ),
                   ),
                 ),
@@ -812,7 +846,7 @@ class _SimulatedCourseTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
     final double gp =
-        (scale == GpaScale.ahpu5 &&
+        (scale == GpaScale.ahpu4 &&
             !course.isVirtual &&
             course.originalGradePoint != null)
         ? course.originalGradePoint!
@@ -878,11 +912,103 @@ class _SimulatedCourseTile extends StatelessWidget {
   }
 }
 
+class _AhpuTierReferenceCard extends StatelessWidget {
+  const _AhpuTierReferenceCard({
+    required this.expanded,
+    required this.onToggleExpanded,
+  });
+
+  final bool expanded;
+  final VoidCallback onToggleExpanded;
+
+  @override
+  Widget build(BuildContext context) {
+    final PrismPalette p = PrismPalette.of(context);
+    return PrismCard(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onToggleExpanded,
+            child: Row(
+              children: <Widget>[
+                Icon(Icons.table_chart_outlined, size: 18, color: p.accent),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '安工程 4.0 绩点对照表（11 档分段）',
+                    style: PrismTypography.subheadline.copyWith(
+                      color: p.textPrimary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                Icon(
+                  expanded
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                  color: p.textSecondary,
+                ),
+              ],
+            ),
+          ),
+          if (expanded) ...<Widget>[
+            const SizedBox(height: 10),
+            Text(
+              '依据《安徽工程大学全日制本科学生学分制实施方案》：学位授予底线 ≥ 2.0，学业优秀参考 ≥ 3.0',
+              style: PrismTypography.caption2.copyWith(
+                color: p.textSecondary,
+                height: 1.35,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: GpaCalculator.ahpu4Tiers.map((tier) {
+                final String range = tier.minScore == 0
+                    ? '<60'
+                    : '${tier.minScore}–${tier.maxScore}';
+                final String level = tier.fiveLevel != null
+                    ? ' (${tier.fiveLevel})'
+                    : '';
+                return Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: p.surfaceBlock,
+                    borderRadius: BorderRadius.circular(PrismRadius.sm),
+                  ),
+                  child: Text(
+                    '$range$level → ${tier.gpa.toStringAsFixed(1)}',
+                    style: PrismTypography.caption2.copyWith(
+                      color: p.textPrimary,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                    ),
+                  ),
+                );
+              }).toList(growable: false),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _CourseEditorSheetBody extends StatefulWidget {
   const _CourseEditorSheetBody({
     required this.nameController,
     required this.scoreController,
     required this.creditController,
+    required this.scale,
     required this.allowEditName,
     required this.allowDelete,
     required this.confirmLabel,
@@ -893,6 +1019,7 @@ class _CourseEditorSheetBody extends StatefulWidget {
   final TextEditingController nameController;
   final TextEditingController scoreController;
   final TextEditingController creditController;
+  final GpaScale scale;
   final bool allowEditName;
   final bool allowDelete;
   final String confirmLabel;
@@ -920,9 +1047,21 @@ class _CourseEditorSheetBodyState extends State<_CourseEditorSheetBody> {
     widget.onSubmit(widget.nameController.text, score, credit);
   }
 
+  String? _buildTierPreviewText() {
+    final double? score = double.tryParse(widget.scoreController.text.trim());
+    if (score == null || score < 0 || score > 100) return null;
+    final hint = GpaCalculator.nextTierHint(score, scale: widget.scale);
+    final String cur = '当前 ${_formatNumber(score)} 分 → 绩点 ${hint.currentGpa.toStringAsFixed(1)}';
+    if (hint.nextMinScore == null || hint.nextGpa == null || hint.deltaScore == null) {
+      return '$cur（已达 4.0 满绩档位）';
+    }
+    return '$cur · 再提 ${_formatNumber(hint.deltaScore!)} 分可达 ${hint.nextGpa!.toStringAsFixed(1)}（${hint.nextMinScore} 分）';
+  }
+
   @override
   Widget build(BuildContext context) {
     final PrismPalette p = PrismPalette.of(context);
+    final String? tierPreview = _buildTierPreviewText();
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
       child: Column(
@@ -957,6 +1096,7 @@ class _CourseEditorSheetBodyState extends State<_CourseEditorSheetBody> {
                   keyboardType: const TextInputType.numberWithOptions(
                     decimal: true,
                   ),
+                  onChanged: (_) => setState(() => _validationError = null),
                   style: PrismTypography.body.copyWith(color: p.textPrimary),
                   decoration: _inputDecoration(
                     p,
@@ -979,12 +1119,29 @@ class _CourseEditorSheetBodyState extends State<_CourseEditorSheetBody> {
               ),
             ],
           ),
+          if (tierPreview != null) ...<Widget>[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: p.accentContainer.withValues(alpha: 0.65),
+                borderRadius: BorderRadius.circular(PrismRadius.sm),
+              ),
+              child: Text(
+                tierPreview,
+                style: PrismTypography.caption2.copyWith(
+                  color: p.onAccentContainer,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: <Widget>[
-              for (final int preset in const <int>[95, 90, 85, 80, 75, 60])
+              for (final int preset in const <int>[90, 85, 81, 78, 75, 69, 60])
                 PrismStatusChip(
                   label: '$preset 分',
                   backgroundColor: p.surfaceBlock,

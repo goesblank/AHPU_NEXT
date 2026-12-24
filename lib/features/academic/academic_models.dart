@@ -334,11 +334,11 @@ String normalizeEamsTerm(String raw) {
 
 /// 绩点换算制式。
 enum GpaScale {
-  /// 安徽工程大学官方 5.0 绩点制（默认）。
-  ahpu5('安工程 5.0 制', 5.0),
+  /// 安徽工程大学官方 4.0 绩点制（默认，依据校教字〔2018〕61号 11 档对照表）。
+  ahpu4('安工程 4.0 制', 4.0),
 
-  /// 出国/通用标准 4.0 分段绩点制。
-  standard4('标准 4.0 制', 4.0);
+  /// 出国/通用标准 4.0 分段绩点制（供留学对比参考）。
+  standard4('通用 4.0 制', 4.0);
 
   const GpaScale(this.label, this.maxGpa);
 
@@ -435,54 +435,121 @@ class GpaCalculationResult {
 
 /// 纯 Dart 绩点换算、加权计算与目标绩点反推引擎。
 abstract final class GpaCalculator {
+  /// 安徽工程大学官方 4.0 制 11 档分段对照表（《全日制本科学生学分制实施方案》校教字〔2018〕61号）。
+  static const List<
+    ({int minScore, int maxScore, double gpa, String? fiveLevel})
+  >
+  ahpu4Tiers = <({int minScore, int maxScore, double gpa, String? fiveLevel})>[
+    (minScore: 90, maxScore: 100, gpa: 4.0, fiveLevel: '优'),
+    (minScore: 85, maxScore: 89, gpa: 3.7, fiveLevel: null),
+    (minScore: 81, maxScore: 84, gpa: 3.3, fiveLevel: null),
+    (minScore: 78, maxScore: 80, gpa: 3.0, fiveLevel: '良'),
+    (minScore: 75, maxScore: 77, gpa: 2.7, fiveLevel: null),
+    (minScore: 72, maxScore: 74, gpa: 2.3, fiveLevel: null),
+    (minScore: 69, maxScore: 71, gpa: 2.0, fiveLevel: '中'),
+    (minScore: 66, maxScore: 68, gpa: 1.7, fiveLevel: null),
+    (minScore: 63, maxScore: 65, gpa: 1.3, fiveLevel: null),
+    (minScore: 60, maxScore: 62, gpa: 1.0, fiveLevel: '及格'),
+    (minScore: 0, maxScore: 59, gpa: 0.0, fiveLevel: '不及格'),
+  ];
+
+  /// 通用标准 4.0 分段对照表（供留学对比参考）。
+  static const List<({int minScore, double gpa})> _standard4Tiers =
+      <({int minScore, double gpa})>[
+        (minScore: 90, gpa: 4.0),
+        (minScore: 85, gpa: 3.7),
+        (minScore: 82, gpa: 3.3),
+        (minScore: 78, gpa: 3.0),
+        (minScore: 75, gpa: 2.7),
+        (minScore: 72, gpa: 2.3),
+        (minScore: 68, gpa: 2.0),
+        (minScore: 64, gpa: 1.5),
+        (minScore: 60, gpa: 1.0),
+        (minScore: 0, gpa: 0.0),
+      ];
+
   /// 将百分制成绩换算为指定制式的单科绩点。
   ///
-  /// - [GpaScale.ahpu5]：`< 60 -> 0.0`，`>= 60 -> ((score - 50) / 10).clamp(1.0, 5.0)`
-  ///   （五级制映射：优秀 95 -> 4.5、良好 85 -> 3.5、中等 75 -> 2.5、及格 65 -> 1.5、不及格 -> 0.0）；
+  /// - [GpaScale.ahpu4]：安工程官方 4.0 制 11 档分段：
+  ///   `90–100: 4.0, 85–89: 3.7, 81–84: 3.3, 78–80: 3.0, 75–77: 2.7,
+  ///    72–74: 2.3, 69–71: 2.0, 66–68: 1.7, 63–65: 1.3, 60–62: 1.0, <60: 0.0`；
   /// - [GpaScale.standard4]：`>=90: 4.0, >=85: 3.7, >=82: 3.3, >=78: 3.0, >=75: 2.7,
   ///   >=72: 2.3, >=68: 2.0, >=64: 1.5, >=60: 1.0, <60: 0.0`。
   static double gradePointForScore(
     double score, {
-    GpaScale scale = GpaScale.ahpu5,
+    GpaScale scale = GpaScale.ahpu4,
   }) {
     final double s = score.clamp(0.0, 100.0);
     switch (scale) {
-      case GpaScale.ahpu5:
-        if (s < 60.0) return 0.0;
-        return ((s - 50.0) / 10.0).clamp(1.0, 5.0);
+      case GpaScale.ahpu4:
+        for (final tier in ahpu4Tiers) {
+          if (s >= tier.minScore) return tier.gpa;
+        }
+        return 0.0;
       case GpaScale.standard4:
-        if (s >= 90.0) return 4.0;
-        if (s >= 85.0) return 3.7;
-        if (s >= 82.0) return 3.3;
-        if (s >= 78.0) return 3.0;
-        if (s >= 75.0) return 2.7;
-        if (s >= 72.0) return 2.3;
-        if (s >= 68.0) return 2.0;
-        if (s >= 64.0) return 1.5;
-        if (s >= 60.0) return 1.0;
+        for (final tier in _standard4Tiers) {
+          if (s >= tier.minScore) return tier.gpa;
+        }
         return 0.0;
     }
+  }
+
+  /// 计算当前分数对应的绩点以及距离下一档绩点还需提高的分差（已满绩 4.0 时 `nextMinScore` 为空）。
+  static ({
+    double currentGpa,
+    int? nextMinScore,
+    double? nextGpa,
+    double? deltaScore,
+  })
+  nextTierHint(double score, {GpaScale scale = GpaScale.ahpu4}) {
+    final double s = score.clamp(0.0, 100.0);
+    final double currentGpa = gradePointForScore(s, scale: scale);
+    final List<({int minScore, double gpa})> tiers = scale == GpaScale.ahpu4
+        ? <({int minScore, double gpa})>[
+            for (final t in ahpu4Tiers) (minScore: t.minScore, gpa: t.gpa),
+          ]
+        : _standard4Tiers;
+
+    ({int minScore, double gpa})? nextHigher;
+    for (int i = tiers.length - 1; i >= 0; i--) {
+      if (tiers[i].minScore > s && tiers[i].gpa > currentGpa) {
+        nextHigher = tiers[i];
+        break;
+      }
+    }
+    if (nextHigher == null) {
+      return (
+        currentGpa: currentGpa,
+        nextMinScore: null,
+        nextGpa: null,
+        deltaScore: null,
+      );
+    }
+    return (
+      currentGpa: currentGpa,
+      nextMinScore: nextHigher.minScore,
+      nextGpa: nextHigher.gpa,
+      deltaScore: (nextHigher.minScore - s).clamp(0.0, 100.0),
+    );
   }
 
   /// 将百分制或五级制原始文本换算为单科绩点。
   static double gradePointForScoreText(
     String rawScore, {
-    GpaScale scale = GpaScale.ahpu5,
+    GpaScale scale = GpaScale.ahpu4,
   }) {
     final String t = rawScore.trim();
-    if (scale == GpaScale.ahpu5) {
-      switch (t) {
-        case '优秀' || '优':
-          return 4.5;
-        case '良好' || '良':
-          return 3.5;
-        case '中等' || '中':
-          return 2.5;
-        case '及格' || '合格' || '通过':
-          return 1.5;
-        case '不及格' || '不合格' || '未通过':
-          return 0.0;
-      }
+    switch (t) {
+      case '优秀' || '优':
+        return 4.0;
+      case '良好' || '良':
+        return 3.0;
+      case '中等' || '中':
+        return 2.0;
+      case '及格' || '合格' || '通过':
+        return 1.0;
+      case '不及格' || '不合格' || '未通过':
+        return 0.0;
     }
     final double? numeric = parseScoreNumber(t);
     if (numeric == null) return 0.0;
@@ -492,7 +559,7 @@ abstract final class GpaCalculator {
   /// 计算沙盒课程清单的加权平均绩点与加权平均分。
   static GpaCalculationResult compute(
     List<SimulatedCourse> courses, {
-    GpaScale scale = GpaScale.ahpu5,
+    GpaScale scale = GpaScale.ahpu4,
   }) {
     double weightedGpSum = 0.0;
     double weightedScoreSum = 0.0;
@@ -503,7 +570,7 @@ abstract final class GpaCalculator {
       if (!c.included || c.credit <= 0) continue;
       final double clampedScore = c.score.clamp(0.0, 100.0);
       final double gp =
-          (scale == GpaScale.ahpu5 &&
+          (scale == GpaScale.ahpu4 &&
               !c.isVirtual &&
               c.originalGradePoint != null)
           ? c.originalGradePoint!
@@ -537,7 +604,7 @@ abstract final class GpaCalculator {
     required double currentCredits,
     required double targetGpa,
     required double remainingCredits,
-    GpaScale scale = GpaScale.ahpu5,
+    GpaScale scale = GpaScale.ahpu4,
   }) {
     const double eps = 1e-9;
     final double maxGpa = scale.maxGpa;
@@ -598,9 +665,17 @@ abstract final class GpaCalculator {
     required GpaScale scale,
   }) {
     switch (scale) {
-      case GpaScale.ahpu5:
+      case GpaScale.ahpu4:
         if (requiredGpa <= 1.0) return 60.0;
-        return (requiredGpa * 10.0 + 50.0).clamp(60.0, 100.0);
+        if (requiredGpa <= 1.3) return 63.0;
+        if (requiredGpa <= 1.7) return 66.0;
+        if (requiredGpa <= 2.0) return 69.0;
+        if (requiredGpa <= 2.3) return 72.0;
+        if (requiredGpa <= 2.7) return 75.0;
+        if (requiredGpa <= 3.0) return 78.0;
+        if (requiredGpa <= 3.3) return 81.0;
+        if (requiredGpa <= 3.7) return 85.0;
+        return 90.0;
       case GpaScale.standard4:
         if (requiredGpa <= 1.0) return 60.0;
         if (requiredGpa <= 1.5) return 64.0;

@@ -552,7 +552,7 @@ class MainActivity : FlutterActivity() {
                         result.success(opened)
                     }
                     "previewLiveUpdate" -> {
-                        val scenario = call.argument<String>("scenario") ?: "class_ongoing"
+                        val scenario = call.argument<String>("scenario") ?: "class_upcoming"
                         val useRealSchedule = call.argument<Boolean>("useRealSchedule") ?: false
                         val ok = if (useRealSchedule) {
                             LiveActivityController.showRealNextPreview(applicationContext)

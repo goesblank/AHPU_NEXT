@@ -2472,7 +2472,7 @@ class _GpaSimulatorEntryCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '安工程 5.0 / 标准 4.0 制换算 · 虚拟加课与目标绩点反推',
+                  '安工程官方 4.0 制 11 档换算 · 虚拟加课与目标绩点反推',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: PrismTypography.caption2.copyWith(

@@ -2307,15 +2307,16 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('课表实况通知'), findsOneWidget);
-      expect(find.text('剩24分'), findsOneWidget);
-      expect(find.text('下课倒计时 · 24:00'), findsOneWidget);
+      expect(find.text('2教305'), findsOneWidget);
+      expect(find.text('2教305 · 高等数学 A'), findsOneWidget);
       expect(find.text('收起本次'), findsOneWidget);
       expect(find.text('发送 30 秒实况预览'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
 
       await tester.tap(find.text('低电费'));
       await tester.pumpAndSettle();
       expect(find.text('电11元'), findsOneWidget);
-      expect(find.text('电费偏低 · 剩 11.21 元'), findsOneWidget);
+      expect(find.text('宿舍电费剩 11.21 元'), findsOneWidget);
 
       // 滚动到自定义低电费阈值芯片并保存自定义值 25.5
       await tester.scrollUntilVisible(

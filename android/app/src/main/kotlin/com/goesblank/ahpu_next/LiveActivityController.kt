@@ -67,15 +67,15 @@ class LiveActivityReceiver : BroadcastReceiver() {
 }
 
 /**
- * Android 16 原生实况通知（Live Updates）与低版本置顶倒计时/提醒卡统一引擎。
+ * Android 16 原生实况通知（Live Updates）与低版本置顶提醒卡极简引擎。
  *
- * 严格遵循 Android 标准通知规范（仅使用标准 Notification / ProgressStyle / AlarmManager API，
- * 不接厂商私有推送 SDK、无私有保活手段、无自定义 RemoteViews）：
- * - 统一 5 态优先级：EXAM_ONGOING > CLASS_ONGOING > EXAM_UPCOMING > CLASS_UPCOMING > LOW_ELECTRICITY > IDLE
+ * 严格遵循 Android 标准通知规范（仅使用标准 Notification / BigTextStyle / AlarmManager API，
+ * 不接厂商私有推送 SDK、无私有保活手段、无自定义 RemoteViews、彻底去除 ProgressStyle 粗横条）：
+ * - 精准 3 态优先级：EXAM_UPCOMING > CLASS_UPCOMING > LOW_ELECTRICITY > IDLE（开课/开考即自动收起）
  * - 7 天离线课表/考试快照（含放假调休），连续多日未开 App 依然稳定接力
- * - 自适应高频滴答：剩余 <= 10 分钟每 1 分钟刷新，其余时段每 2 分钟刷新，消除胶囊时间冻结
+ * - 自适应高频刷新：剩余 <= 10 分钟每 1 分钟更新，其余时段每 2 分钟更新
  * - 胶囊短文案支持智能/倒计时/教室时间三模式，严格硬限 <= 5 可见字符
- * - 课前与考前同步挂载 ProgressStyle 趋近进度条，课中附带同日下节预告，subText 明确倒计时语义
+ * - 去除易引发误读的顶栏裸 Chronometer 时钟，采用 1 行清晰标题 + 最多 2 行克制正文
  * - 低电费支持 22:30-07:30 夜间免打扰与 24h 5 元分桶冷却，仅点击「收起本次」静默
  */
 object LiveActivityController {
@@ -118,8 +118,6 @@ object LiveActivityController {
     private const val COLOR_DEFAULT_ACCENT = 0xFF0082EF.toInt()
 
     private enum class LiveKind {
-        EXAM_ONGOING,
-        CLASS_ONGOING,
         EXAM_UPCOMING,
         CLASS_UPCOMING,
         LOW_ELECTRICITY,
@@ -132,14 +130,10 @@ object LiveActivityController {
         val subText: String,
         val smallIconRes: Int,
         val title: String,
-        val body: String,
+        val contentText: String,
+        val bigText: String,
         val targetRoute: String,
         val accentColor: Int,
-        val chronometerTargetMs: Long? = null,
-        val progressMax: Int? = null,
-        val progressValue: Int? = null,
-        val progressSegments: List<Int> = emptyList(),
-        val progressPoints: List<Int> = emptyList(),
         val elecBucket: Int? = null,
     )
 
@@ -151,7 +145,7 @@ object LiveActivityController {
             "课表实况通知",
             NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
-            description = "课前、课中、考前与宿舍低电费实时状态提醒"
+            description = "上课前、考前与宿舍低电费实时提醒"
             setSound(null, null)
             enableVibration(false)
             setShowBadge(false)
@@ -330,7 +324,7 @@ object LiveActivityController {
         scheduleNextTick(appCtx, payload, nowCal)
     }
 
-    /** 发送 30 秒真机多场景预览，支持亮屏胶囊与锁屏展开卡完整验证。 */
+    /** 发送 30 秒真机三场景预览（课前 / 考前 / 低电费），无进度条清爽排版。 */
     fun showPreview(context: Context, scenario: String): Boolean {
         val appCtx = context.applicationContext
         ensureChannel(appCtx)
@@ -340,77 +334,33 @@ object LiveActivityController {
         val chipMode = payload.prefs.liveChipDisplayMode
 
         val previewState = when (scenario.trim().lowercase(Locale.US)) {
-            "class_upcoming" -> ResolvedLiveState(
-                kind = LiveKind.CLASS_UPCOMING,
-                eventKey = "preview|class_upcoming",
-                shortChipText = formatShortChip(
-                    kind = LiveKind.CLASS_UPCOMING,
-                    chipMode = chipMode,
-                    remainMinutes = 15,
-                    room = "2教305",
-                    startHhMm = "14:00",
-                ),
-                subText = "距离上课",
-                smallIconRes = R.drawable.ic_stat_timetable,
-                title = "下节 · 2教305 · 高等数学 A",
-                body = "14:00 开始 · 第 5-6 节 · 阴 18°C",
-                targetRoute = ROUTE_TIMETABLE,
-                accentColor = accent,
-                chronometerTargetMs = nowMs + 15 * 60_000L,
-                progressMax = 20,
-                progressValue = 5,
-                progressSegments = listOf(20),
-            )
-
-            "exam_upcoming" -> ResolvedLiveState(
-                kind = LiveKind.EXAM_UPCOMING,
-                eventKey = "preview|exam_upcoming",
-                shortChipText = formatShortChip(
+            "exam_upcoming", "exam_ongoing" -> {
+                val line1 = "考场：2教305 · 座位 18 号"
+                ResolvedLiveState(
                     kind = LiveKind.EXAM_UPCOMING,
-                    chipMode = chipMode,
-                    remainMinutes = 45,
-                    room = "2教305",
-                    startHhMm = "09:00",
-                ),
-                subText = "开考倒计时",
-                smallIconRes = R.drawable.ic_stat_exam,
-                title = "考前 · 数据结构与算法",
-                body = "考场：2教305 · 座位 18 号 · 09:00 开考",
-                targetRoute = ROUTE_EXAMS,
-                accentColor = COLOR_EXAM_RED,
-                chronometerTargetMs = nowMs + 45 * 60_000L,
-                progressMax = EXAM_LEAD_MINUTES,
-                progressValue = 15,
-                progressSegments = listOf(EXAM_LEAD_MINUTES),
-            )
-
-            "exam_ongoing" -> ResolvedLiveState(
-                kind = LiveKind.EXAM_ONGOING,
-                eventKey = "preview|exam_ongoing",
-                shortChipText = formatShortChip(
-                    kind = LiveKind.EXAM_ONGOING,
-                    chipMode = chipMode,
-                    remainMinutes = 35,
-                    room = "2教305",
-                    endHhMm = "11:00",
-                ),
-                subText = "考试倒计时",
-                smallIconRes = R.drawable.ic_stat_exam,
-                title = "考试中 · 数据结构与算法",
-                body = "考场：2教305 · 座位 18 号 · 09:00-11:00",
-                targetRoute = ROUTE_EXAMS,
-                accentColor = COLOR_EXAM_RED,
-                chronometerTargetMs = nowMs + 35 * 60_000L,
-                progressMax = 120,
-                progressValue = 85,
-                progressSegments = listOf(120),
-            )
+                    eventKey = "preview|exam_upcoming",
+                    shortChipText = formatShortChip(
+                        kind = LiveKind.EXAM_UPCOMING,
+                        chipMode = chipMode,
+                        remainMinutes = 45,
+                        room = "2教305",
+                        startHhMm = "09:00",
+                    ),
+                    subText = "考前提醒",
+                    smallIconRes = R.drawable.ic_stat_exam,
+                    title = "考前 · 数据结构与算法",
+                    contentText = line1,
+                    bigText = "$line1\n45 分钟后开考 · 09:00",
+                    targetRoute = ROUTE_EXAMS,
+                    accentColor = COLOR_EXAM_RED,
+                )
+            }
 
             "low_electricity" -> {
                 val threshold = payload.prefs.liveElectricityThresholdYuan.coerceIn(1.0, 500.0)
                 val demoBalance = (threshold * 0.56).coerceAtLeast(0.5).coerceAtMost(11.21)
-                val pct = ((demoBalance / threshold) * 100.0).roundToInt().coerceIn(5, 95)
                 val building = payload.electricity.buildingName.ifBlank { "梦溪7-1栋" }
+                val line1 = "低于 ${formatThreshold(threshold)} 元阈值 · $building"
                 ResolvedLiveState(
                     kind = LiveKind.LOW_ELECTRICITY,
                     eventKey = "preview|low_electricity",
@@ -421,43 +371,33 @@ object LiveActivityController {
                     ),
                     subText = "宿舍电费",
                     smallIconRes = R.drawable.ic_stat_electricity,
-                    title = "电费偏低 · 剩 ${formatYuan(demoBalance)} 元",
-                    body = "低于阈值 ${formatThreshold(threshold)} 元 · $building · 建议及时充值",
+                    title = "宿舍电费剩 ${formatYuan(demoBalance)} 元",
+                    contentText = line1,
+                    bigText = "$line1\n建议及时充值避免断电",
                     targetRoute = ROUTE_ELECTRICITY,
                     accentColor = COLOR_ELEC_AMBER,
-                    progressMax = 100,
-                    progressValue = pct,
-                    progressSegments = listOf(100),
                 )
             }
 
             else -> {
-                val body = if (payload.prefs.liveShowNextClassHint) {
-                    "第 1-2 节 · 08:00-09:40 · 2教305 · 下节 10:00 3教201"
-                } else {
-                    "第 1-2 节 · 08:00-09:40 · 2教305"
-                }
+                val line1 = "15 分钟后上课 · 14:00（第 5-6 节）"
                 ResolvedLiveState(
-                    kind = LiveKind.CLASS_ONGOING,
-                    eventKey = "preview|class_ongoing",
+                    kind = LiveKind.CLASS_UPCOMING,
+                    eventKey = "preview|class_upcoming",
                     shortChipText = formatShortChip(
-                        kind = LiveKind.CLASS_ONGOING,
+                        kind = LiveKind.CLASS_UPCOMING,
                         chipMode = chipMode,
-                        remainMinutes = 24,
+                        remainMinutes = 15,
                         room = "2教305",
-                        endHhMm = "09:40",
+                        startHhMm = "14:00",
                     ),
-                    subText = "下课倒计时",
+                    subText = "课前提醒",
                     smallIconRes = R.drawable.ic_stat_timetable,
-                    title = "上课中 · 高等数学 A",
-                    body = body,
+                    title = "2教305 · 高等数学 A",
+                    contentText = line1,
+                    bigText = "$line1\n阴 18°C",
                     targetRoute = ROUTE_TIMETABLE,
                     accentColor = accent,
-                    chronometerTargetMs = nowMs + 24 * 60_000L,
-                    progressMax = 100,
-                    progressValue = 65,
-                    progressSegments = listOf(50, 50),
-                    progressPoints = listOf(50),
                 )
             }
         }
@@ -465,7 +405,7 @@ object LiveActivityController {
         return postPreviewState(appCtx, previewState, payload, nowMs)
     }
 
-    /** 使用用户本人当前课表中的真实进行中/下一节课发送 30 秒实况预览；若未来 7 天均无课则平滑回退标准示例。 */
+    /** 使用用户本人课表中下一节未开始的真实课程（或近期考试）发送 30 秒实况预览。 */
     fun showRealNextPreview(context: Context): Boolean {
         val appCtx = context.applicationContext
         ensureChannel(appCtx)
@@ -481,43 +421,21 @@ object LiveActivityController {
         val accent = payload.accentArgb.toInt().takeIf { it != 0 } ?: COLOR_DEFAULT_ACCENT
         val chipMode = payload.prefs.liveChipDisplayMode
 
-        // 1. 若此刻正处于真实上课中或今日还有下节课，优先直接渲染真实课程
+        // 1. 今日未开始的下一节真实课程
         val todayCourses = payload.coursesForIsoDate(todayIso).sortedBy { it.startMinutes }
-        val ongoingCourse = todayCourses.firstOrNull { c ->
-            c.startMinutes > 0 && c.endMinutes > c.startMinutes &&
-                nowMin >= c.startMinutes && nowMin < c.endMinutes
-        }
-        if (ongoingCourse != null) {
-            val state = buildClassOngoingState(
-                todayIso = todayIso,
-                nowCal = nowCal,
-                nowMin = nowMin,
-                activeCourse = ongoingCourse,
-                todayCourses = todayCourses,
-                payload = payload,
-                accent = accent,
-                eventKeyOverride = "preview|real_class_ongoing",
-            )
-            return postPreviewState(appCtx, state, payload, nowMs)
-        }
-
         val todayNext = todayCourses.firstOrNull { it.startMinutes > nowMin }
         if (todayNext != null) {
             val remain = (todayNext.startMinutes - nowMin).coerceAtLeast(1)
             val startText = todayNext.startTime.ifBlank { formatMinutesHhMm(todayNext.startMinutes) }
             val nodeText = formatNodeRange(todayNext.startNode, todayNext.endNode)
-            val leadWindow = maxOf(payload.prefs.liveUpdatesLeadMinutes.coerceIn(5, 60), remain)
-            val elapsed = (leadWindow - remain).coerceIn(1, leadWindow)
             val title = if (todayNext.room.isNotBlank()) {
-                "下节 · ${todayNext.room} · ${todayNext.name}"
+                "${todayNext.room} · ${todayNext.name}"
             } else {
-                "下节 · ${todayNext.name}"
+                todayNext.name
             }
-            val bodyParts = ArrayList<String>(3)
-            bodyParts.add("今日 $startText 开始")
-            bodyParts.add("第 $nodeText 节")
+            val line1 = "${remain} 分钟后上课 · $startText（第 $nodeText 节）"
             val weatherTail = buildCompactWeatherTail(payload.weather)
-            if (weatherTail.isNotEmpty()) bodyParts.add(weatherTail)
+            val bigText = if (weatherTail.isNotEmpty()) "$line1\n$weatherTail" else line1
             val state = ResolvedLiveState(
                 kind = LiveKind.CLASS_UPCOMING,
                 eventKey = "preview|real_class_upcoming",
@@ -528,21 +446,18 @@ object LiveActivityController {
                     room = todayNext.room,
                     startHhMm = startText,
                 ),
-                subText = "距离上课",
+                subText = "课前提醒",
                 smallIconRes = R.drawable.ic_stat_timetable,
                 title = title,
-                body = bodyParts.joinToString(" · "),
+                contentText = line1,
+                bigText = bigText,
                 targetRoute = ROUTE_TIMETABLE,
                 accentColor = accent,
-                chronometerTargetMs = minuteOfDayToEpochMs(nowCal, todayNext.startMinutes),
-                progressMax = leadWindow,
-                progressValue = elapsed,
-                progressSegments = listOf(leadWindow),
             )
             return postPreviewState(appCtx, state, payload, nowMs)
         }
 
-        // 2. 今日已无剩余课程：在未来 7 天离线窗口中查找下一节真实课程
+        // 2. 今日已无剩余未开课程：在未来 7 天离线窗口中查找下一节真实课程
         var futureCourse: WidgetCourse? = null
         var futureDayLabel = ""
         for (offset in 1..6) {
@@ -572,14 +487,16 @@ object LiveActivityController {
             val startText = futureCourse.startTime.ifBlank { formatMinutesHhMm(futureCourse.startMinutes) }
             val nodeText = formatNodeRange(futureCourse.startNode, futureCourse.endNode)
             val title = if (futureCourse.room.isNotBlank()) {
-                "下节 · ${futureCourse.room} · ${futureCourse.name}"
+                "${futureCourse.room} · ${futureCourse.name}"
             } else {
-                "下节 · ${futureCourse.name}"
+                futureCourse.name
             }
-            val bodyParts = ArrayList<String>(3)
-            bodyParts.add("$futureDayLabel $startText 开始")
-            bodyParts.add("第 $nodeText 节")
-            if (futureCourse.teacher.isNotBlank()) bodyParts.add(futureCourse.teacher)
+            val line1 = "$futureDayLabel $startText 上课（第 $nodeText 节）"
+            val bigText = if (futureCourse.teacher.isNotBlank()) {
+                "$line1\n任课教师：${futureCourse.teacher}"
+            } else {
+                line1
+            }
             val state = ResolvedLiveState(
                 kind = LiveKind.CLASS_UPCOMING,
                 eventKey = "preview|real_future_class",
@@ -590,24 +507,27 @@ object LiveActivityController {
                     room = futureCourse.room,
                     startHhMm = startText,
                 ),
-                subText = "距离上课",
+                subText = "课前提醒",
                 smallIconRes = R.drawable.ic_stat_timetable,
                 title = title,
-                body = bodyParts.joinToString(" · "),
+                contentText = line1,
+                bigText = bigText,
                 targetRoute = ROUTE_TIMETABLE,
                 accentColor = accent,
-                chronometerTargetMs = nowMs + 15 * 60_000L,
-                progressMax = 20,
-                progressValue = 5,
-                progressSegments = listOf(20),
             )
             return postPreviewState(appCtx, state, payload, nowMs)
         }
 
-        // 3. 未来 7 天均无课但有近期考试时展示真实考试预览，否则回退标准课前示例
+        // 3. 未来 7 天均无课但有近期考试时展示真实考前预览，否则回退标准课前示例
         val nextExam = payload.upcomingExams.firstOrNull()
         if (nextExam != null) {
             val startText = formatMinutesHhMm(nextExam.startMinutes)
+            val line1 = buildExamPlaceLine(nextExam)
+            val line2 = if (nextExam.dateText.isNotBlank()) {
+                "${nextExam.dateText} ${nextExam.timeRange.ifBlank { startText }} 开考"
+            } else {
+                "$startText 开考"
+            }
             val state = ResolvedLiveState(
                 kind = LiveKind.EXAM_UPCOMING,
                 eventKey = "preview|real_exam",
@@ -618,23 +538,13 @@ object LiveActivityController {
                     room = nextExam.room,
                     startHhMm = startText,
                 ),
-                subText = "开考倒计时",
+                subText = "考前提醒",
                 smallIconRes = R.drawable.ic_stat_exam,
                 title = "考前 · ${nextExam.courseName}",
-                body = buildExamBody(
-                    nextExam,
-                    suffix = if (nextExam.dateText.isNotBlank()) {
-                        "${nextExam.dateText} ${nextExam.timeRange.ifBlank { startText }}"
-                    } else {
-                        "$startText 开考"
-                    },
-                ),
+                contentText = line1,
+                bigText = "$line1\n$line2",
                 targetRoute = ROUTE_EXAMS,
                 accentColor = COLOR_EXAM_RED,
-                chronometerTargetMs = nowMs + 45 * 60_000L,
-                progressMax = EXAM_LEAD_MINUTES,
-                progressValue = 15,
-                progressSegments = listOf(EXAM_LEAD_MINUTES),
             )
             return postPreviewState(appCtx, state, payload, nowMs)
         }
@@ -766,67 +676,15 @@ object LiveActivityController {
         val todayCourses = payload.coursesForIsoDate(todayIso).sortedBy { it.startMinutes }
         val todayExams = payload.examsForIsoDate(todayIso).sortedBy { it.startMinutes }
 
-        // 1. EXAM_ONGOING（最高优先级）
-        if (payload.prefs.liveUpdatesShowExam) {
-            val activeExam = todayExams.firstOrNull { ex ->
-                ex.startMinutes > 0 && ex.endMinutes > ex.startMinutes &&
-                    nowMin >= ex.startMinutes && nowMin < ex.endMinutes
-            }
-            if (activeExam != null) {
-                val duration = (activeExam.endMinutes - activeExam.startMinutes).coerceAtLeast(1)
-                val elapsed = (nowMin - activeExam.startMinutes).coerceIn(0, duration)
-                val remain = (activeExam.endMinutes - nowMin).coerceAtLeast(1)
-                val endHhMm = formatMinutesHhMm(activeExam.endMinutes)
-                return ResolvedLiveState(
-                    kind = LiveKind.EXAM_ONGOING,
-                    eventKey = "exam_on|$todayIso|${activeExam.courseName}|${activeExam.startMinutes}",
-                    shortChipText = formatShortChip(
-                        kind = LiveKind.EXAM_ONGOING,
-                        chipMode = chipMode,
-                        remainMinutes = remain,
-                        room = activeExam.room,
-                        endHhMm = endHhMm,
-                    ),
-                    subText = "考试倒计时",
-                    smallIconRes = R.drawable.ic_stat_exam,
-                    title = "考试中 · ${activeExam.courseName}",
-                    body = buildExamBody(activeExam, suffix = activeExam.timeRange),
-                    targetRoute = ROUTE_EXAMS,
-                    accentColor = COLOR_EXAM_RED,
-                    chronometerTargetMs = minuteOfDayToEpochMs(nowCal, activeExam.endMinutes),
-                    progressMax = duration,
-                    progressValue = elapsed,
-                    progressSegments = listOf(duration),
-                )
-            }
-        }
-
-        // 2. CLASS_ONGOING
-        val activeCourse = todayCourses.firstOrNull { c ->
-            c.startMinutes > 0 && c.endMinutes > c.startMinutes &&
-                nowMin >= c.startMinutes && nowMin < c.endMinutes
-        }
-        if (activeCourse != null) {
-            return buildClassOngoingState(
-                todayIso = todayIso,
-                nowCal = nowCal,
-                nowMin = nowMin,
-                activeCourse = activeCourse,
-                todayCourses = todayCourses,
-                payload = payload,
-                accent = accent,
-            )
-        }
-
-        // 3. EXAM_UPCOMING（考前 <= 60 分钟，附带趋近进度条）
+        // 1. EXAM_UPCOMING（考前 <= 60 分钟，到点开考即自动收起）
         if (payload.prefs.liveUpdatesShowExam) {
             val upcomingExam = todayExams.firstOrNull { ex ->
                 ex.startMinutes > nowMin && (ex.startMinutes - nowMin) <= EXAM_LEAD_MINUTES
             }
             if (upcomingExam != null) {
                 val remain = (upcomingExam.startMinutes - nowMin).coerceAtLeast(1)
-                val elapsed = (EXAM_LEAD_MINUTES - remain).coerceIn(0, EXAM_LEAD_MINUTES)
                 val startText = formatMinutesHhMm(upcomingExam.startMinutes)
+                val line1 = buildExamPlaceLine(upcomingExam)
                 return ResolvedLiveState(
                     kind = LiveKind.EXAM_UPCOMING,
                     eventKey = "exam_pre|$todayIso|${upcomingExam.courseName}|${upcomingExam.startMinutes}",
@@ -837,21 +695,18 @@ object LiveActivityController {
                         room = upcomingExam.room,
                         startHhMm = startText,
                     ),
-                    subText = "开考倒计时",
+                    subText = "考前提醒",
                     smallIconRes = R.drawable.ic_stat_exam,
                     title = "考前 · ${upcomingExam.courseName}",
-                    body = buildExamBody(upcomingExam, suffix = "$startText 开考"),
+                    contentText = line1,
+                    bigText = "$line1\n${remain} 分钟后开考 · $startText",
                     targetRoute = ROUTE_EXAMS,
                     accentColor = COLOR_EXAM_RED,
-                    chronometerTargetMs = minuteOfDayToEpochMs(nowCal, upcomingExam.startMinutes),
-                    progressMax = EXAM_LEAD_MINUTES,
-                    progressValue = elapsed,
-                    progressSegments = listOf(EXAM_LEAD_MINUTES),
                 )
             }
         }
 
-        // 4. CLASS_UPCOMING（课前 <= liveUpdatesLeadMinutes 或连堂课间 <= 15 分钟无缝衔接，附带趋近进度条）
+        // 2. CLASS_UPCOMING（课前 <= liveUpdatesLeadMinutes 或连堂课间 <= 15 分钟，到点开课即自动收起）
         val nextCourseIdx = todayCourses.indexOfFirst { it.startMinutes > nowMin }
         if (nextCourseIdx >= 0) {
             val nextCourse = todayCourses[nextCourseIdx]
@@ -865,19 +720,15 @@ object LiveActivityController {
             val remain = nextCourse.startMinutes - nowMin
             if (remain in 1..effectiveLead) {
                 val startText = nextCourse.startTime.ifBlank { formatMinutesHhMm(nextCourse.startMinutes) }
-                val window = effectiveLead.coerceAtLeast(1)
-                val elapsed = (window - remain).coerceIn(0, window)
-                val title = if (nextCourse.room.isNotBlank()) {
-                    "下节 · ${nextCourse.room} · ${nextCourse.name}"
-                } else {
-                    "下节 · ${nextCourse.name}"
-                }
                 val nodeText = formatNodeRange(nextCourse.startNode, nextCourse.endNode)
-                val bodyParts = ArrayList<String>(3)
-                bodyParts.add("$startText 开始")
-                bodyParts.add("第 $nodeText 节")
+                val title = if (nextCourse.room.isNotBlank()) {
+                    "${nextCourse.room} · ${nextCourse.name}"
+                } else {
+                    nextCourse.name
+                }
+                val line1 = "${remain} 分钟后上课 · $startText（第 $nodeText 节）"
                 val weatherTail = buildCompactWeatherTail(payload.weather)
-                if (weatherTail.isNotEmpty()) bodyParts.add(weatherTail)
+                val bigText = if (weatherTail.isNotEmpty()) "$line1\n$weatherTail" else line1
                 return ResolvedLiveState(
                     kind = LiveKind.CLASS_UPCOMING,
                     eventKey = "class_pre|$todayIso|${nextCourse.name}|${nextCourse.startMinutes}",
@@ -888,21 +739,18 @@ object LiveActivityController {
                         room = nextCourse.room,
                         startHhMm = startText,
                     ),
-                    subText = "距离上课",
+                    subText = "课前提醒",
                     smallIconRes = R.drawable.ic_stat_timetable,
                     title = title,
-                    body = bodyParts.joinToString(" · "),
+                    contentText = line1,
+                    bigText = bigText,
                     targetRoute = ROUTE_TIMETABLE,
                     accentColor = accent,
-                    chronometerTargetMs = minuteOfDayToEpochMs(nowCal, nextCourse.startMinutes),
-                    progressMax = window,
-                    progressValue = elapsed,
-                    progressSegments = listOf(window),
                 )
             }
         }
 
-        // 5. LOW_ELECTRICITY（宿舍低电费自定义阈值提醒 + 22:30-07:30 夜间免打扰）
+        // 3. LOW_ELECTRICITY（宿舍低电费自定义阈值提醒 + 22:30-07:30 夜间免打扰）
         val elec = payload.electricity
         val threshold = payload.prefs.liveElectricityThresholdYuan.coerceIn(1.0, 500.0)
         if (payload.prefs.liveElectricityEnabled && elec.hasData && elec.balanceYuan < threshold) {
@@ -912,14 +760,10 @@ object LiveActivityController {
             val balance = elec.balanceYuan
             val bucket = floor(balance / 5.0).toInt()
             val place = elec.buildingName.ifBlank { elec.roomLabel }
-            val bodyParts = ArrayList<String>(3)
-            bodyParts.add("低于阈值 ${formatThreshold(threshold)} 元")
-            if (place.isNotBlank()) bodyParts.add(place)
-            bodyParts.add("建议及时充值")
-            val pct = if (balance <= 0.0) {
-                0
+            val line1 = if (place.isNotBlank()) {
+                "低于 ${formatThreshold(threshold)} 元阈值 · $place"
             } else {
-                ((balance / threshold) * 100.0).roundToInt().coerceIn(1, 99)
+                "已低于 ${formatThreshold(threshold)} 元阈值"
             }
             val color = if (balance <= 5.0) COLOR_ELEC_CRITICAL else COLOR_ELEC_AMBER
             return ResolvedLiveState(
@@ -932,83 +776,16 @@ object LiveActivityController {
                 ),
                 subText = "宿舍电费",
                 smallIconRes = R.drawable.ic_stat_electricity,
-                title = "电费偏低 · 剩 ${formatYuan(balance)} 元",
-                body = bodyParts.joinToString(" · "),
+                title = "宿舍电费剩 ${formatYuan(balance)} 元",
+                contentText = line1,
+                bigText = "$line1\n建议及时充值避免断电",
                 targetRoute = ROUTE_ELECTRICITY,
                 accentColor = color,
-                progressMax = 100,
-                progressValue = pct,
-                progressSegments = listOf(100),
                 elecBucket = bucket,
             )
         }
 
         return null
-    }
-
-    private fun buildClassOngoingState(
-        todayIso: String,
-        nowCal: Calendar,
-        nowMin: Int,
-        activeCourse: WidgetCourse,
-        todayCourses: List<WidgetCourse>,
-        payload: WidgetPayload,
-        accent: Int,
-        eventKeyOverride: String? = null,
-    ): ResolvedLiveState {
-        val duration = (activeCourse.endMinutes - activeCourse.startMinutes).coerceAtLeast(1)
-        val elapsed = (nowMin - activeCourse.startMinutes).coerceIn(0, duration)
-        val remain = (activeCourse.endMinutes - nowMin).coerceAtLeast(1)
-        val endHhMm = activeCourse.endTime.ifBlank { formatMinutesHhMm(activeCourse.endMinutes) }
-        val segCount = (activeCourse.endNode - activeCourse.startNode + 1).coerceIn(1, 4)
-        val segments = buildEqualSegments(duration, segCount)
-        val points = buildMidPoints(duration, segCount)
-        val nodeText = formatNodeRange(activeCourse.startNode, activeCourse.endNode)
-        val bodyParts = ArrayList<String>(4)
-        bodyParts.add("第 $nodeText 节")
-        if (activeCourse.timeRange.isNotBlank()) bodyParts.add(activeCourse.timeRange)
-        if (activeCourse.room.isNotBlank()) bodyParts.add(activeCourse.room)
-        if (payload.prefs.liveShowNextClassHint) {
-            bodyParts.add(buildNextClassHint(todayCourses, activeCourse))
-        }
-        return ResolvedLiveState(
-            kind = LiveKind.CLASS_ONGOING,
-            eventKey = eventKeyOverride ?: "class_on|$todayIso|${activeCourse.name}|${activeCourse.startMinutes}",
-            shortChipText = formatShortChip(
-                kind = LiveKind.CLASS_ONGOING,
-                chipMode = payload.prefs.liveChipDisplayMode,
-                remainMinutes = remain,
-                room = activeCourse.room,
-                endHhMm = endHhMm,
-            ),
-            subText = "下课倒计时",
-            smallIconRes = R.drawable.ic_stat_timetable,
-            title = "上课中 · ${activeCourse.name}",
-            body = bodyParts.joinToString(" · "),
-            targetRoute = ROUTE_TIMETABLE,
-            accentColor = accent,
-            chronometerTargetMs = minuteOfDayToEpochMs(nowCal, activeCourse.endMinutes),
-            progressMax = duration,
-            progressValue = elapsed,
-            progressSegments = segments,
-            progressPoints = points,
-        )
-    }
-
-    private fun buildNextClassHint(
-        todayCourses: List<WidgetCourse>,
-        activeCourse: WidgetCourse,
-    ): String {
-        val nextCourse = todayCourses.firstOrNull {
-            it.startMinutes >= activeCourse.endMinutes && it !== activeCourse
-        } ?: return "今日最后一节"
-        val nextStart = nextCourse.startTime.ifBlank { formatMinutesHhMm(nextCourse.startMinutes) }
-        val nextRoom = nextCourse.room.trim()
-        return if (nextRoom.isNotEmpty()) {
-            "下节 $nextStart $nextRoom"
-        } else {
-            "下节 $nextStart ${nextCourse.name}"
-        }
     }
 
     /** 胶囊短文案格式化器：支持智能/倒计时/教室时间三模式，严格硬限 <= 5 可见字符。 */
@@ -1018,7 +795,6 @@ object LiveActivityController {
         remainMinutes: Int = 0,
         room: String = "",
         startHhMm: String = "",
-        endHhMm: String = "",
         balanceYuan: Double = 0.0,
     ): String {
         val safeRemain = remainMinutes.coerceAtLeast(1)
@@ -1035,18 +811,10 @@ object LiveActivityController {
                 }
             }
 
-            LiveKind.CLASS_ONGOING -> when (chipMode) {
-                WidgetPrefs.LIVE_CHIP_ROOM_TIME ->
-                    compactRoom.ifEmpty { endHhMm.ifEmpty { formatRemainClassChip(safeRemain) } }
-                else -> formatRemainClassChip(safeRemain)
-            }
-
             LiveKind.EXAM_UPCOMING -> when (chipMode) {
                 WidgetPrefs.LIVE_CHIP_COUNTDOWN -> "考${safeRemain}m"
                 else -> if (safeRemain < 100) "考 ${safeRemain}m" else "考${safeRemain}m"
             }
-
-            LiveKind.EXAM_ONGOING -> if (safeRemain < 100) "考剩${safeRemain}m" else "考${safeRemain}m"
 
             LiveKind.LOW_ELECTRICITY -> when {
                 balanceYuan <= 0.0 -> "电费欠费"
@@ -1057,9 +825,6 @@ object LiveActivityController {
         }
         return capShortChip(raw)
     }
-
-    private fun formatRemainClassChip(safeRemain: Int): String =
-        if (safeRemain >= 100) "剩${safeRemain}m" else "剩${safeRemain}分"
 
     private fun compactChipRoom(rawRoom: String): String {
         val trimmed = rawRoom.trim()
@@ -1096,26 +861,21 @@ object LiveActivityController {
         val dismissPi = buildDismissPendingIntent(context, state.eventKey, isPreview)
         val skinAvatar = payload?.let { WidgetStore.loadLiveAvatarCircularBitmap(context, it) }
 
-        val hasProgress = state.progressMax != null && state.progressValue != null && state.progressMax > 0
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(state.smallIconRes)
             .setSubText(state.subText)
             .setContentTitle(state.title)
-            .setContentText(state.body)
+            .setContentText(state.contentText)
             .setColor(state.accentColor)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setAutoCancel(false)
-            .setCategory(
-                if (hasProgress) {
-                    NotificationCompat.CATEGORY_PROGRESS
-                } else {
-                    NotificationCompat.CATEGORY_STATUS
-                },
-            )
+            .setShowWhen(false)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setRequestPromotedOngoing(true)
             .setShortCriticalText(state.shortChipText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(state.bigText))
             .addAction(0, "收起本次", dismissPi)
 
         if (skinAvatar != null) {
@@ -1124,51 +884,6 @@ object LiveActivityController {
 
         if (contentPi != null) {
             builder.setContentIntent(contentPi)
-        }
-
-        val chronoMs = state.chronometerTargetMs
-        if (chronoMs != null) {
-            builder
-                .setShowWhen(true)
-                .setWhen(chronoMs)
-                .setUsesChronometer(true)
-                .setChronometerCountDown(true)
-        } else {
-            builder.setShowWhen(false)
-        }
-
-        val maxVal = state.progressMax
-        val curVal = state.progressValue
-        if (maxVal != null && curVal != null && maxVal > 0) {
-            val segments = if (state.progressSegments.isNotEmpty()) {
-                state.progressSegments.map { len ->
-                    NotificationCompat.ProgressStyle.Segment(len.coerceAtLeast(1))
-                        .setColor(state.accentColor)
-                }
-            } else {
-                listOf(
-                    NotificationCompat.ProgressStyle.Segment(maxVal)
-                        .setColor(state.accentColor),
-                )
-            }
-            val progressStyle = NotificationCompat.ProgressStyle()
-                .setProgressSegments(segments)
-                .setProgress(curVal.coerceIn(0, maxVal))
-                .setStyledByProgress(true)
-            if (state.progressPoints.isNotEmpty()) {
-                val points = state.progressPoints
-                    .filter { it in 1 until maxVal }
-                    .map { pos ->
-                        NotificationCompat.ProgressStyle.Point(pos)
-                            .setColor(state.accentColor)
-                    }
-                if (points.isNotEmpty()) {
-                    progressStyle.setProgressPoints(points)
-                }
-            }
-            builder.setStyle(progressStyle)
-        } else {
-            builder.setStyle(NotificationCompat.BigTextStyle().bigText(state.body))
         }
 
         return runCatching {
@@ -1199,7 +914,7 @@ object LiveActivityController {
         val todayIso = WidgetRefreshScheduler.formatIsoDate(nowCal)
         val nowMin = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
         val dismissedKey = getDismissedKey(context)
-        val candidates = ArrayList<Long>(28)
+        val candidates = ArrayList<Long>(24)
 
         val todayCourses = payload.coursesForIsoDate(todayIso).sortedBy { it.startMinutes }
         for (i in todayCourses.indices) {
@@ -1215,21 +930,13 @@ object LiveActivityController {
                 val preMin = (c.startMinutes - lead).coerceAtLeast(0)
                 val startMs = minuteOfDayToEpochMs(nowCal, c.startMinutes, extraSeconds = 2)
                 addFutureCandidate(candidates, minuteOfDayToEpochMs(nowCal, preMin, extraSeconds = 2), nowMs)
+                // 到点开课触发自动收起胶囊
                 addFutureCandidate(candidates, startMs, nowMs)
                 // CLASS_UPCOMING 自适应高频滴答：剩余 <= 10 分钟每 1 分钟，否则每 2 分钟
                 val upcomingKey = "class_pre|$todayIso|${c.name}|${c.startMinutes}"
                 val remain = c.startMinutes - nowMin
                 if (remain in 1..lead && dismissedKey != upcomingKey) {
                     addAdaptiveTick(candidates, nowCal, nowMs, nowMin, remain, startMs)
-                }
-            }
-            if (c.endMinutes > c.startMinutes) {
-                val endMs = minuteOfDayToEpochMs(nowCal, c.endMinutes, extraSeconds = 5)
-                addFutureCandidate(candidates, endMs, nowMs)
-                val ongoingKey = "class_on|$todayIso|${c.name}|${c.startMinutes}"
-                if (nowMin in c.startMinutes until c.endMinutes && dismissedKey != ongoingKey) {
-                    val remain = c.endMinutes - nowMin
-                    addAdaptiveTick(candidates, nowCal, nowMs, nowMin, remain, endMs)
                 }
             }
         }
@@ -1241,20 +948,12 @@ object LiveActivityController {
                     val preMin = (ex.startMinutes - EXAM_LEAD_MINUTES).coerceAtLeast(0)
                     val startMs = minuteOfDayToEpochMs(nowCal, ex.startMinutes, extraSeconds = 2)
                     addFutureCandidate(candidates, minuteOfDayToEpochMs(nowCal, preMin, extraSeconds = 2), nowMs)
+                    // 到点开考触发自动收起胶囊
                     addFutureCandidate(candidates, startMs, nowMs)
                     val upcomingKey = "exam_pre|$todayIso|${ex.courseName}|${ex.startMinutes}"
                     val remain = ex.startMinutes - nowMin
                     if (remain in 1..EXAM_LEAD_MINUTES && dismissedKey != upcomingKey) {
                         addAdaptiveTick(candidates, nowCal, nowMs, nowMin, remain, startMs)
-                    }
-                }
-                if (ex.endMinutes > ex.startMinutes) {
-                    val endMs = minuteOfDayToEpochMs(nowCal, ex.endMinutes, extraSeconds = 5)
-                    addFutureCandidate(candidates, endMs, nowMs)
-                    val ongoingKey = "exam_on|$todayIso|${ex.courseName}|${ex.startMinutes}"
-                    if (nowMin in ex.startMinutes until ex.endMinutes && dismissedKey != ongoingKey) {
-                        val remain = ex.endMinutes - nowMin
-                        addAdaptiveTick(candidates, nowCal, nowMs, nowMin, remain, endMs)
                     }
                 }
             }
@@ -1521,11 +1220,10 @@ object LiveActivityController {
         return safeBase
     }
 
-    private fun buildExamBody(exam: WidgetExam, suffix: String): String {
-        val parts = ArrayList<String>(3)
+    private fun buildExamPlaceLine(exam: WidgetExam): String {
+        val parts = ArrayList<String>(2)
         if (exam.room.isNotBlank()) parts.add("考场：${exam.room}")
         if (exam.seat.isNotBlank()) parts.add("座位 ${exam.seat} 号")
-        if (suffix.isNotBlank()) parts.add(suffix)
         return parts.joinToString(" · ").ifBlank { "请提前携带证件前往考场" }
     }
 
@@ -1539,26 +1237,6 @@ object LiveActivityController {
             temp.isNotEmpty() -> temp
             else -> ""
         }
-    }
-
-    private fun buildEqualSegments(totalDuration: Int, count: Int): List<Int> {
-        val safeTotal = totalDuration.coerceAtLeast(1)
-        val safeCount = count.coerceIn(1, minOf(4, safeTotal))
-        val base = safeTotal / safeCount
-        val rem = safeTotal - base * safeCount
-        return List(safeCount) { idx ->
-            if (idx == safeCount - 1) base + rem else base
-        }
-    }
-
-    private fun buildMidPoints(totalDuration: Int, count: Int): List<Int> {
-        if (count < 2 || totalDuration < 4) return emptyList()
-        val safeCount = count.coerceIn(2, 4)
-        val step = totalDuration / safeCount
-        if (step <= 0) return emptyList()
-        return (1 until safeCount)
-            .map { it * step }
-            .filter { it in 1 until totalDuration }
     }
 
     private fun formatNodeRange(startNode: Int, endNode: Int): String =

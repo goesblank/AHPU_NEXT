@@ -24,7 +24,7 @@
 | :--- | :--- |
 | **Stage 1：全覆盖皮肤引擎与在线皮肤广场** | 全站业务页 100% 迁入 `PrismPageScaffold` 防覆盖脚手架；上线在线社区皮肤广场（`PrismSkinCatalogService`，多镜像源竞速 + SHA-256 强制校验）；桌面小组件工坊新增 4 尺寸实时皮肤预览；落地 `docs/THEME_DESIGN_SPEC.md`、`docs/AI_SKIN_PROMPT.md`、`docs/skin-manifest.schema.json` 与 `tools/check_theme_guards.py` CI 静态护栏。 |
 | **Stage 2：课表实况通知深度重构（Live Capsule v2）** | 升级为 **7 天离线预生成日程队列**，断网/未冷启动也能持续精准推进；自适应刷新节拍、课间连堂无缝衔接；支持 3 种状态栏胶囊展示模式（`smart` / `countdown` / `roomTime`）、下节课预告提示、宿舍低电费**夜间静默免打扰**以及新版实况操控台与真机预览。 |
-| **Stage 3：学业进阶 & 课表生态扩展** | 学业模块新增 **新成绩出分差异提示**（同步前后对比高亮新增/变动科目）与 **安工程 5.0 绩点沙盘**（实时试算新课/重修对 GPA 影响）；课表模块新增 **课程作业 DDL 管理看板** 与 **考试倒计时墙** 深度联动。 |
+| **Stage 3：学业进阶 & 课表生态扩展** | 学业模块新增 **新成绩出分差异提示**（同步前后对比高亮新增/变动科目）与 **安工程官方 4.0 绩点沙盘**（依据校教字〔2018〕61号 11 档分段标准实时试算与目标反推）；课表模块新增 **课程作业 DDL 管理看板** 与 **考试倒计时墙** 深度联动。 |
 | **Stage 4：好友空课 · 海报导出 · 学期报告** | 支持 **情侣/好友课表导入与双人共同空课同屏比对**、**高清周课表海报一键导出**；在 `lib/app/pages/semester_report_page.dart` 落地 **本学期学业与生活报告**（纯 Dart 聚合引擎 `SemesterReportData.compute`、校园人格徽章引擎、4 页滑动 Story UI、`RepaintBoundary` 3× 垂直长图海报导出），并于 `StudyTab` / `ProfileTab` 提供直达入口。 |
 | **Stage 5：文档升级与自动化发版** | 全面升级 `README.md` 与本文档 `docs/PROJECT_HANDOFF.md`，配合 `tools/extract_changelog.py` 与永久签名 Release 流水线完成 `v0.2.0` 正式交付。 |
 
@@ -101,6 +101,6 @@
 
 1. **依赖瘦身与权限审计**：评估移除 `pubspec.yaml` 中未在业务路径启用的 `camera` / `flutter_zxing` 插件，进一步压低 `app-release.apk` 体积并彻底杜绝清单合并引入相机权限的风险。
 2. **社区皮肤 PR 自动化校验工作流**：基于 `tools/pack_skin.py` 与 `docs/skin-manifest.schema.json` 为在线皮肤广场仓库补充 GitHub Actions 自动校验（尺寸、哈希、版权声明与合规元数据），降低社区投稿门槛。
-3. **多学期学业与毕业审核洞察**：在现有 5.0 绩点沙盘与学期报告基础上，支持跨学期绩点走势对比、培养方案模块学分缺口预警与自定义修读计划。
+3. **多学期学业与毕业审核洞察**：在现有官方 4.0 绩点沙盘与学期报告基础上，支持跨学期绩点走势对比、培养方案模块学分缺口预警与自定义修读计划。
 4. **空闲教室查询与校园生活扩展**：在保持净室合规与教务防抖节流前提下，探索按教学楼/节次离线辅助筛选空闲自习教室，并持续打磨大字号/无障碍朗读（Semantics）适配。
 5. **跨端探索（iOS / HarmonyOS）**：当前 Flutter 业务层与 `NativeBridge` 门面已天然解耦，若未来拓展 iOS（WidgetKit + Live Activities）或鸿蒙端，仅需对等实现 `NativeBridge` 通道协议即可复用 90%+ 业务代码。

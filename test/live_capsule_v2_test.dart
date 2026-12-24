@@ -209,9 +209,9 @@ void main() {
         const <Object?, Object?>{
           'status': 'dismissed',
           'enabled': true,
-          'activeKind': 'class_ongoing',
-          'activeTitle': '上课中 · 高等数学 A',
-          'activeChip': '剩18分',
+          'activeKind': 'class_upcoming',
+          'activeTitle': '2教305 · 高等数学 A',
+          'activeChip': '2教305',
           'dismissed': true,
           'previewActive': false,
           'nextTickEpochMs': 1790000000000,
@@ -226,8 +226,8 @@ void main() {
       );
       expect(parsed.status, 'dismissed');
       expect(parsed.enabled, isTrue);
-      expect(parsed.activeKind, 'class_ongoing');
-      expect(parsed.activeTitle, '上课中 · 高等数学 A');
+      expect(parsed.activeKind, 'class_upcoming');
+      expect(parsed.activeTitle, '2教305 · 高等数学 A');
       expect(parsed.dismissed, isTrue);
       expect(parsed.nextTickEpochMs, 1790000000000);
       expect(parsed.nextTriggerText, '今日 13:40 · 数据结构');
@@ -257,7 +257,7 @@ void main() {
                 return <String, Object?>{
                   'status': 'active',
                   'enabled': true,
-                  'activeTitle': '上课中 · 高等数学 A',
+                  'activeTitle': '2教305 · 高等数学 A',
                   'nextTriggerText': '下次自动刷新 09:30',
                   'notificationsEnabled': true,
                   'supportsPromoted': true,
@@ -312,7 +312,7 @@ void main() {
   });
 
   group('TimetableLiveUpdateSettingsPage 控制中心与皮肤头像预览', () {
-    testWidgets('展示运行态状态卡、三项权限胶囊、3 项新增开关、真实下节课试发与皮肤圆形头像', (
+    testWidgets('展示运行态状态卡、三项权限胶囊、3 态无进度条预览、真实下节课试发与皮肤圆形头像', (
       WidgetTester tester,
     ) async {
       tester.view.physicalSize = const Size(360, 800);
@@ -337,8 +337,8 @@ void main() {
                 return <String, Object?>{
                   'status': 'dismissed',
                   'enabled': true,
-                  'activeKind': 'class_ongoing',
-                  'activeTitle': '上课中 · 大学物理',
+                  'activeKind': 'class_upcoming',
+                  'activeTitle': '2教305 · 大学物理',
                   'dismissed': true,
                   'nextTriggerText': '今日 14:10 · 线性代数',
                   'notificationsEnabled': true,
@@ -350,7 +350,7 @@ void main() {
                 return <String, Object?>{
                   'status': 'active',
                   'enabled': true,
-                  'activeTitle': '上课中 · 大学物理',
+                  'activeTitle': '2教305 · 大学物理',
                   'dismissed': false,
                   'nextTriggerText': '下次自动刷新 09:30',
                 };
@@ -397,6 +397,14 @@ void main() {
       expect(find.text('Android 16 实况权限'), findsOneWidget);
       expect(find.text('准时闹钟权限'), findsOneWidget);
 
+      // 彻底去除进度条与上课中/考试中场景
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.text('上课中'), findsNothing);
+      expect(find.text('考试中'), findsNothing);
+      expect(find.text('课前提醒'), findsWidgets);
+      expect(find.text('考前提醒'), findsOneWidget);
+      expect(find.text('低电费'), findsOneWidget);
+
       // 点击「准时闹钟权限」跳转系统闹钟设置
       await tester.tap(find.text('准时闹钟权限'));
       await tester.pumpAndSettle();
@@ -417,13 +425,10 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
 
-      // 2. 预览卡呈现外置皮肤圆形头像、语义 subText、下节预告与真实下节课试发按钮
+      // 2. 预览卡呈现外置皮肤圆形头像、极简两行正文与真实下节课试发按钮
       expect(find.byKey(const Key('live_preview_skin_avatar')), findsOneWidget);
-      expect(find.text('下课倒计时 · 24:00'), findsOneWidget);
-      expect(
-        find.text('第 1-2 节 · 08:00-09:40 · 2教305 · 下节 10:00 3教201'),
-        findsOneWidget,
-      );
+      expect(find.text('2教305 · 高等数学 A'), findsOneWidget);
+      expect(find.text('15 分钟后上课 · 14:00（第 5-6 节）'), findsOneWidget);
       expect(find.text('用我的真实下节课试发 30 秒'), findsOneWidget);
 
       await tester.ensureVisible(find.text('用我的真实下节课试发 30 秒'));
@@ -441,7 +446,7 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
 
-      // 3. 滚动验证 3 项新增配置开关（胶囊短文案模式 / 课中下节预告 / 低电费夜间免打扰）
+      // 3. 滚动验证胶囊短文案模式与低电费夜间免打扰（且不再出现废弃的「课中显示下节预告」）
       await tester.scrollUntilVisible(
         find.text('教室时间'),
         220,
@@ -451,6 +456,7 @@ void main() {
       expect(find.text('智能'), findsOneWidget);
       expect(find.text('倒计时'), findsOneWidget);
       expect(find.text('教室时间'), findsOneWidget);
+      expect(find.text('课中显示下节预告'), findsNothing);
 
       await tester.tap(find.text('教室时间'));
       await tester.pumpAndSettle();
@@ -458,25 +464,6 @@ void main() {
         tt.settings.liveChipDisplayMode,
         TimetableSettings.liveChipRoomTime,
       );
-
-      await tester.scrollUntilVisible(
-        find.text('课中显示下节预告'),
-        220,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('课中显示下节预告'), findsOneWidget);
-      await tester.tap(
-        find.descendant(
-          of: find.ancestor(
-            of: find.text('课中显示下节预告'),
-            matching: find.byType(Row),
-          ),
-          matching: find.byType(Switch),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(tt.settings.liveShowNextClassHint, isFalse);
 
       await tester.scrollUntilVisible(
         find.text('低电费夜间免打扰 (22:30–07:30)'),

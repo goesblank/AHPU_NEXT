@@ -9,10 +9,8 @@ import 'timetable_controller.dart';
 import 'timetable_models.dart';
 
 enum _LivePreviewScenario {
-  classOngoing('class_ongoing', '上课中'),
-  classUpcoming('class_upcoming', '课前'),
-  examUpcoming('exam_upcoming', '考前'),
-  examOngoing('exam_ongoing', '考试中'),
+  classUpcoming('class_upcoming', '课前提醒'),
+  examUpcoming('exam_upcoming', '考前提醒'),
   lowElectricity('low_electricity', '低电费');
 
   const _LivePreviewScenario(this.key, this.label);
@@ -21,10 +19,10 @@ enum _LivePreviewScenario {
   final String label;
 }
 
-/// 课表实况通知控制中心与 5 态模拟预览页（依据 Stitch Bento 设计稿实现）。
+/// 课表实况通知控制中心与 3 态极简模拟预览页。
 ///
-/// 统一收拢实时运行态监控与一键恢复、三项标准权限健康检查、真实下节课/5 态真机预览、
-/// 外置皮肤头像联动、胶囊短文案三模式、下节预告与低电费夜间免打扰配置。
+/// 统一收拢实时运行态监控与一键恢复、三项标准权限健康检查、真实下节课/3 态真机预览、
+/// 外置皮肤头像联动、胶囊短文案三模式、考前提醒与低电费夜间免打扰配置（彻底去除进度条）。
 class TimetableLiveUpdateSettingsPage extends StatefulWidget {
   const TimetableLiveUpdateSettingsPage({
     super.key,
@@ -45,7 +43,7 @@ class TimetableLiveUpdateSettingsPage extends StatefulWidget {
 class _TimetableLiveUpdateSettingsPageState
     extends State<TimetableLiveUpdateSettingsPage>
     with WidgetsBindingObserver {
-  _LivePreviewScenario _scenario = _LivePreviewScenario.classOngoing;
+  _LivePreviewScenario _scenario = _LivePreviewScenario.classUpcoming;
   LiveUpdateCapability _capability = const LiveUpdateCapability();
   LiveUpdateStatus _status = const LiveUpdateStatus();
   bool _sendingPreview = false;
@@ -375,7 +373,7 @@ class _TimetableLiveUpdateSettingsPageState
               ),
               const SizedBox(height: 12),
 
-              // 2. 核心模拟预览 Bento 卡：5 态 + 皮肤头像联动 + 真实下节课试发
+              // 2. 核心模拟预览 Bento 卡：3 态极简排版（无进度条）+ 皮肤头像联动 + 真实下节课试发
               PrismCard(
                 padding: const EdgeInsets.all(14),
                 child: Column(
@@ -429,7 +427,6 @@ class _TimetableLiveUpdateSettingsPageState
                           ? widget.electricityBuildingName!
                           : '梦溪7-1栋',
                       chipDisplayMode: s.liveChipDisplayMode,
-                      showNextClassHint: s.liveShowNextClassHint,
                     ),
                     const SizedBox(height: 12),
                     FilledButton(
@@ -505,7 +502,7 @@ class _TimetableLiveUpdateSettingsPageState
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                '课前、课中、考前与低电费自动显示，无活动自动收起',
+                                '上课前、考前与低电费自动提醒，开课/开考后自动收起',
                                 style: PrismTypography.caption1.copyWith(
                                   color: p.textSecondary,
                                   height: 1.35,
@@ -593,7 +590,7 @@ class _TimetableLiveUpdateSettingsPageState
               ),
               const SizedBox(height: 14),
 
-              // 4. 触发与联动（提前时长 + 胶囊短文案模式 + 下节预告 + 考试联动 + 低电费与夜间免打扰）
+              // 4. 触发与联动（提前时长 + 胶囊短文案模式 + 考前联动 + 低电费与夜间免打扰）
               PrismCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -666,48 +663,6 @@ class _TimetableLiveUpdateSettingsPageState
                     Row(
                       children: <Widget>[
                         Icon(
-                          Icons.fast_forward_rounded,
-                          size: 20,
-                          color: p.textPrimary,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                '课中显示下节预告',
-                                style: PrismTypography.subheadline.copyWith(
-                                  color: p.textPrimary,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '展开卡片附带同日下节课时间教室，或标注今日最后一节',
-                                style: PrismTypography.caption1.copyWith(
-                                  color: p.textSecondary,
-                                  height: 1.35,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Switch.adaptive(
-                          value: s.liveShowNextClassHint,
-                          onChanged: (bool v) => unawaited(
-                            widget.controller.updateSettings(
-                              s.copyWith(liveShowNextClassHint: v),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    Divider(height: 24, color: p.divider),
-                    Row(
-                      children: <Widget>[
-                        Icon(
                           Icons.assignment_outlined,
                           size: 20,
                           color: p.textPrimary,
@@ -718,7 +673,7 @@ class _TimetableLiveUpdateSettingsPageState
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
                               Text(
-                                '考试实况联动',
+                                '考前实况提醒',
                                 style: PrismTypography.subheadline.copyWith(
                                   color: p.textPrimary,
                                   fontWeight: FontWeight.w600,
@@ -726,7 +681,7 @@ class _TimetableLiveUpdateSettingsPageState
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                '考前 60 分钟与考试中优先展示考场与座位号',
+                                '考前 60 分钟优先展示考场与座位号，开考后自动收起',
                                 style: PrismTypography.caption1.copyWith(
                                   color: p.textSecondary,
                                   height: 1.35,
@@ -950,7 +905,6 @@ class _LivePreviewStage extends StatelessWidget {
     required this.thresholdLabel,
     required this.buildingName,
     required this.chipDisplayMode,
-    required this.showNextClassHint,
   });
 
   final _LivePreviewScenario scenario;
@@ -960,7 +914,6 @@ class _LivePreviewStage extends StatelessWidget {
   final String thresholdLabel;
   final String buildingName;
   final String chipDisplayMode;
-  final bool showNextClassHint;
 
   Widget? _resolveSkinAvatar(BuildContext context) {
     final PrismThemeSkin skin = PrismThemeSkin.of(context);
@@ -1007,10 +960,6 @@ class _LivePreviewStage extends StatelessWidget {
     final PrismPalette p = PrismPalette.of(context);
     final Widget? skinAvatar = _resolveSkinAvatar(context);
 
-    final String ongoingChip =
-        chipDisplayMode == TimetableSettings.liveChipRoomTime
-        ? '2教305'
-        : '剩24分';
     final String upcomingChip =
         chipDisplayMode == TimetableSettings.liveChipCountdown
         ? '课15m'
@@ -1023,71 +972,39 @@ class _LivePreviewStage extends StatelessWidget {
     final ({
       String chipText,
       String subText,
-      String? timerText,
       String title,
-      String body,
+      String bodyLine1,
+      String? bodyLine2,
       Color tint,
       IconData icon,
-      double? progress,
-      bool hasMilestone,
     })
     spec = switch (scenario) {
-      _LivePreviewScenario.classOngoing => (
-        chipText: ongoingChip,
-        subText: '下课倒计时',
-        timerText: '24:00',
-        title: '上课中 · 高等数学 A',
-        body: showNextClassHint
-            ? '第 1-2 节 · 08:00-09:40 · 2教305 · 下节 10:00 3教201'
-            : '第 1-2 节 · 08:00-09:40 · 2教305',
-        tint: accentColor,
-        icon: Icons.calendar_today_outlined,
-        progress: 0.65,
-        hasMilestone: true,
-      ),
       _LivePreviewScenario.classUpcoming => (
         chipText: upcomingChip,
-        subText: '距离上课',
-        timerText: '15:00',
-        title: '下节 · 2教305 · 高等数学 A',
-        body: '14:00 开始 · 第 5-6 节 · 阴 18°C',
+        subText: '课前提醒',
+        title: '2教305 · 高等数学 A',
+        bodyLine1: '15 分钟后上课 · 14:00（第 5-6 节）',
+        bodyLine2: '阴 18°C',
         tint: accentColor,
         icon: Icons.calendar_today_outlined,
-        progress: 0.25,
-        hasMilestone: false,
       ),
       _LivePreviewScenario.examUpcoming => (
         chipText: examUpcomingChip,
-        subText: '开考倒计时',
-        timerText: '45:00',
+        subText: '考前提醒',
         title: '考前 · 数据结构与算法',
-        body: '考场：2教305 · 座位 18 号 · 09:00 开考',
+        bodyLine1: '考场：2教305 · 座位 18 号',
+        bodyLine2: '45 分钟后开考 · 09:00',
         tint: examColor,
         icon: Icons.assignment_outlined,
-        progress: 0.25,
-        hasMilestone: false,
-      ),
-      _LivePreviewScenario.examOngoing => (
-        chipText: '考剩35m',
-        subText: '考试倒计时',
-        timerText: '35:00',
-        title: '考试中 · 数据结构与算法',
-        body: '考场：2教305 · 座位 18 号 · 09:00-11:00',
-        tint: examColor,
-        icon: Icons.assignment_outlined,
-        progress: 0.71,
-        hasMilestone: false,
       ),
       _LivePreviewScenario.lowElectricity => (
         chipText: '电11元',
         subText: '宿舍电费',
-        timerText: null,
-        title: '电费偏低 · 剩 11.21 元',
-        body: '低于阈值 $thresholdLabel 元 · $buildingName · 建议及时充值',
+        title: '宿舍电费剩 11.21 元',
+        bodyLine1: '低于 $thresholdLabel 元阈值 · $buildingName',
+        bodyLine2: '建议及时充值避免断电',
         tint: elecColor,
         icon: Icons.bolt_rounded,
-        progress: 0.56,
-        hasMilestone: false,
       ),
     };
 
@@ -1106,7 +1023,7 @@ class _LivePreviewStage extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          // 模拟状态栏 + 居中系统灵动胶囊（贴近 Android 16 / 国产 ROM 实机形态）
+          // 模拟状态栏 + 居中系统灵动胶囊
           Row(
             children: <Widget>[
               Text(
@@ -1163,7 +1080,7 @@ class _LivePreviewStage extends StatelessWidget {
           ),
           const SizedBox(height: 10),
 
-          // 模拟系统展开实况卡片（对齐真实通知顶栏、右侧皮肤头像、连续进度条与单操作按钮）
+          // 模拟极简系统展开卡片（无进度条、无歧义裸时钟，仅清爽两行正文 + 皮肤圆形头像 + 单按钮）
           Container(
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
             decoration: BoxDecoration(
@@ -1179,17 +1096,12 @@ class _LivePreviewStage extends StatelessWidget {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        spec.timerText != null
-                            ? '${spec.subText} · ${spec.timerText}'
-                            : spec.subText,
+                        spec.subText,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: PrismTypography.caption1.copyWith(
                           color: cardSubColor,
                           fontWeight: FontWeight.w600,
-                          fontFeatures: const <FontFeature>[
-                            FontFeature.tabularFigures(),
-                          ],
                         ),
                       ),
                     ),
@@ -1213,14 +1125,26 @@ class _LivePreviewStage extends StatelessWidget {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            spec.body,
-                            maxLines: 2,
+                            spec.bodyLine1,
+                            maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: PrismTypography.caption1.copyWith(
                               color: cardSubColor,
                               height: 1.35,
                             ),
                           ),
+                          if (spec.bodyLine2 != null) ...<Widget>[
+                            const SizedBox(height: 2),
+                            Text(
+                              spec.bodyLine2!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: PrismTypography.caption2.copyWith(
+                                color: cardSubColor.withValues(alpha: 0.8),
+                                height: 1.3,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -1241,14 +1165,6 @@ class _LivePreviewStage extends StatelessWidget {
                     ],
                   ],
                 ),
-                if (spec.progress != null) ...<Widget>[
-                  const SizedBox(height: 12),
-                  _PreviewProgressTrack(
-                    progress: spec.progress!,
-                    color: spec.tint,
-                    hasMilestone: spec.hasMilestone,
-                  ),
-                ],
                 const SizedBox(height: 12),
                 Container(
                   width: double.infinity,
@@ -1271,7 +1187,7 @@ class _LivePreviewStage extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            '状态栏胶囊配色与展开卡片材质由系统（MagicOS / HyperOS / ColorOS / 原生 Android 等）自动渲染，预览仅示意信息层级与文案',
+            '采用纯文本极简实况样式（无进度条），状态栏胶囊配色与展开卡片材质由系统自动渲染',
             style: PrismTypography.caption2.copyWith(
               color: p.textTertiary,
               height: 1.35,
@@ -1279,57 +1195,6 @@ class _LivePreviewStage extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _PreviewProgressTrack extends StatelessWidget {
-  const _PreviewProgressTrack({
-    required this.progress,
-    required this.color,
-    required this.hasMilestone,
-  });
-
-  final double progress;
-  final Color color;
-  final bool hasMilestone;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final double width = constraints.maxWidth;
-        return SizedBox(
-          height: 8,
-          child: Stack(
-            alignment: Alignment.centerLeft,
-            children: <Widget>[
-              ClipRRect(
-                borderRadius: BorderRadius.circular(999),
-                child: LinearProgressIndicator(
-                  value: progress,
-                  minHeight: 5,
-                  backgroundColor: Colors.white.withValues(alpha: 0.16),
-                  valueColor: AlwaysStoppedAnimation<Color>(color),
-                ),
-              ),
-              if (hasMilestone && width > 24)
-                Positioned(
-                  left: width * 0.5 - 3,
-                  child: Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: color, width: 1.2),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        );
-      },
     );
   }
 }

@@ -113,22 +113,52 @@ Future<AcademicController> _buildStubbedAcademicController({
 }
 
 void main() {
-  group('GpaCalculator AHPU 5.0 & Standard 4.0', () {
-    test('gradePointForScore & five-level mapping follow AHPU 5.0 rules', () {
-      expect(GpaCalculator.gradePointForScore(100), closeTo(5.0, 1e-9));
-      expect(GpaCalculator.gradePointForScore(95), closeTo(4.5, 1e-9));
+  group('GpaCalculator AHPU 4.0 (校教字〔2018〕61号 11档) & Standard 4.0', () {
+    test('gradePointForScore & five-level mapping follow official AHPU 4.0 11-tier rules', () {
+      // 逐档验证安工程官方 4.0 11 档上下界
+      expect(GpaCalculator.gradePointForScore(100), closeTo(4.0, 1e-9));
       expect(GpaCalculator.gradePointForScore(90), closeTo(4.0, 1e-9));
-      expect(GpaCalculator.gradePointForScore(85), closeTo(3.5, 1e-9));
-      expect(GpaCalculator.gradePointForScore(75), closeTo(2.5, 1e-9));
+      expect(GpaCalculator.gradePointForScore(89), closeTo(3.7, 1e-9));
+      expect(GpaCalculator.gradePointForScore(85), closeTo(3.7, 1e-9));
+      expect(GpaCalculator.gradePointForScore(84), closeTo(3.3, 1e-9));
+      expect(GpaCalculator.gradePointForScore(81), closeTo(3.3, 1e-9));
+      expect(GpaCalculator.gradePointForScore(80), closeTo(3.0, 1e-9));
+      expect(GpaCalculator.gradePointForScore(78), closeTo(3.0, 1e-9));
+      expect(GpaCalculator.gradePointForScore(77), closeTo(2.7, 1e-9));
+      expect(GpaCalculator.gradePointForScore(75), closeTo(2.7, 1e-9));
+      expect(GpaCalculator.gradePointForScore(74), closeTo(2.3, 1e-9));
+      expect(GpaCalculator.gradePointForScore(72), closeTo(2.3, 1e-9));
+      expect(GpaCalculator.gradePointForScore(71), closeTo(2.0, 1e-9));
+      expect(GpaCalculator.gradePointForScore(69), closeTo(2.0, 1e-9));
+      expect(GpaCalculator.gradePointForScore(68), closeTo(1.7, 1e-9));
+      expect(GpaCalculator.gradePointForScore(66), closeTo(1.7, 1e-9));
+      expect(GpaCalculator.gradePointForScore(65), closeTo(1.3, 1e-9));
+      expect(GpaCalculator.gradePointForScore(63), closeTo(1.3, 1e-9));
+      expect(GpaCalculator.gradePointForScore(62), closeTo(1.0, 1e-9));
       expect(GpaCalculator.gradePointForScore(60), closeTo(1.0, 1e-9));
       expect(GpaCalculator.gradePointForScore(59.9), closeTo(0.0, 1e-9));
       expect(GpaCalculator.gradePointForScore(0), closeTo(0.0, 1e-9));
 
-      expect(GpaCalculator.gradePointForScoreText('优秀'), closeTo(4.5, 1e-9));
-      expect(GpaCalculator.gradePointForScoreText('良好'), closeTo(3.5, 1e-9));
-      expect(GpaCalculator.gradePointForScoreText('中等'), closeTo(2.5, 1e-9));
-      expect(GpaCalculator.gradePointForScoreText('及格'), closeTo(1.5, 1e-9));
+      // 五级分制官方映射
+      expect(GpaCalculator.gradePointForScoreText('优秀'), closeTo(4.0, 1e-9));
+      expect(GpaCalculator.gradePointForScoreText('优'), closeTo(4.0, 1e-9));
+      expect(GpaCalculator.gradePointForScoreText('良好'), closeTo(3.0, 1e-9));
+      expect(GpaCalculator.gradePointForScoreText('良'), closeTo(3.0, 1e-9));
+      expect(GpaCalculator.gradePointForScoreText('中等'), closeTo(2.0, 1e-9));
+      expect(GpaCalculator.gradePointForScoreText('中'), closeTo(2.0, 1e-9));
+      expect(GpaCalculator.gradePointForScoreText('及格'), closeTo(1.0, 1e-9));
       expect(GpaCalculator.gradePointForScoreText('不及格'), closeTo(0.0, 1e-9));
+
+      // 跨档提分提示验证（80 分 -> 3.0，再提 1 分可达 81 分 3.3；92 分已满绩）
+      final hint80 = GpaCalculator.nextTierHint(80);
+      expect(hint80.currentGpa, closeTo(3.0, 1e-9));
+      expect(hint80.nextMinScore, 81);
+      expect(hint80.nextGpa, closeTo(3.3, 1e-9));
+      expect(hint80.deltaScore, closeTo(1.0, 1e-9));
+
+      final hint92 = GpaCalculator.nextTierHint(92);
+      expect(hint92.currentGpa, closeTo(4.0, 1e-9));
+      expect(hint92.nextMinScore, isNull);
     });
 
     test('gradePointForScore follows Standard 4.0 thresholds', () {
@@ -137,6 +167,7 @@ void main() {
       expect(GpaCalculator.gradePointForScore(90, scale: s4), closeTo(4.0, 1e-9));
       expect(GpaCalculator.gradePointForScore(85, scale: s4), closeTo(3.7, 1e-9));
       expect(GpaCalculator.gradePointForScore(82, scale: s4), closeTo(3.3, 1e-9));
+      expect(GpaCalculator.gradePointForScore(81, scale: s4), closeTo(3.0, 1e-9));
       expect(GpaCalculator.gradePointForScore(78, scale: s4), closeTo(3.0, 1e-9));
       expect(GpaCalculator.gradePointForScore(75, scale: s4), closeTo(2.7, 1e-9));
       expect(GpaCalculator.gradePointForScore(72, scale: s4), closeTo(2.3, 1e-9));
@@ -146,7 +177,7 @@ void main() {
       expect(GpaCalculator.gradePointForScore(59, scale: s4), closeTo(0.0, 1e-9));
     });
 
-    test('compute aggregates included courses across 5.0 and 4.0 scales', () {
+    test('compute aggregates included courses across AHPU 4.0 and Standard 4.0', () {
       const List<SimulatedCourse> courses = <SimulatedCourse>[
         SimulatedCourse(
           id: '1',
@@ -159,8 +190,8 @@ void main() {
           id: '2',
           courseName: '大学物理',
           credit: 2.0,
-          score: 85.0,
-          originalGradePoint: 3.5,
+          score: 81.0,
+          originalGradePoint: 3.3,
         ),
         SimulatedCourse(
           id: '3',
@@ -172,79 +203,77 @@ void main() {
         ),
       ];
 
-      final GpaCalculationResult r5 = GpaCalculator.compute(
+      final GpaCalculationResult ahpu = GpaCalculator.compute(
         courses,
-        scale: GpaScale.ahpu5,
+        scale: GpaScale.ahpu4,
       );
-      expect(r5.includedCount, 2);
-      expect(r5.totalCredits, closeTo(6.0, 1e-9));
-      // (4*4.0 + 2*3.5) / 6 = 23 / 6 = 3.8333...
-      expect(r5.gpa, closeTo(23.0 / 6.0, 1e-6));
-      // (4*90 + 2*85) / 6 = 530 / 6 = 88.3333...
-      expect(r5.weightedAvg, closeTo(530.0 / 6.0, 1e-6));
+      expect(ahpu.includedCount, 2);
+      expect(ahpu.totalCredits, closeTo(6.0, 1e-9));
+      // (4*4.0 + 2*3.3) / 6 = 22.6 / 6
+      expect(ahpu.gpa, closeTo(22.6 / 6.0, 1e-6));
+      expect(ahpu.weightedAvg, closeTo((4 * 90 + 2 * 81) / 6.0, 1e-6));
 
-      final GpaCalculationResult r4 = GpaCalculator.compute(
+      final GpaCalculationResult std4 = GpaCalculator.compute(
         courses,
         scale: GpaScale.standard4,
       );
-      // Standard 4.0 ignores AHPU originalGradePoint: 90 -> 4.0, 85 -> 3.7
-      // (4*4.0 + 2*3.7) / 6 = 23.4 / 6 = 3.9
-      expect(r4.gpa, closeTo(3.9, 1e-6));
+      // 通用 4.0 中 81 分属于 78~81 -> 3.0，故 (4*4.0 + 2*3.0) / 6 = 22.0 / 6
+      expect(std4.gpa, closeTo(22.0 / 6.0, 1e-6));
 
       expect(GpaCalculator.compute(const <SimulatedCourse>[]).gpa, 0.0);
     });
 
-    test('requiredAvgForTargetGpa handles achievable, alreadyMet, impossible, and zero credits', () {
-      // 1) Normal achievable (AHPU 5.0): current 3.50 * 80 + req * 20 = 3.70 * 100 -> req = 4.50 -> 95分
+    test('requiredAvgForTargetGpa handles achievable, alreadyMet, >4.0 impossible, and zero credits', () {
+      // 1) Normal achievable (AHPU 4.0): 3.20 * 80 + req * 20 = 3.30 * 100 -> req = 3.70 -> 85分
       final normal = GpaCalculator.requiredAvgForTargetGpa(
-        currentGpa: 3.5,
+        currentGpa: 3.2,
         currentCredits: 80,
-        targetGpa: 3.7,
+        targetGpa: 3.3,
         remainingCredits: 20,
-        scale: GpaScale.ahpu5,
+        scale: GpaScale.ahpu4,
       );
       expect(normal.achievable, isTrue);
       expect(normal.alreadyMet, isFalse);
-      expect(normal.requiredGpa, closeTo(4.5, 1e-6));
-      expect(normal.requiredScore, closeTo(95.0, 1e-6));
+      expect(normal.requiredGpa, closeTo(3.7, 1e-6));
+      expect(normal.requiredScore, closeTo(85.0, 1e-6));
 
-      // 2) Already met even with 0 in remaining credits
+      // 2) Boundary mapping to 81 (3.3) & 69 (2.0) & 66 (1.7) & 63 (1.3)
+      final tier81 = GpaCalculator.requiredAvgForTargetGpa(
+        currentGpa: 3.3,
+        currentCredits: 20,
+        targetGpa: 3.3,
+        remainingCredits: 20,
+        scale: GpaScale.ahpu4,
+      );
+      expect(tier81.requiredScore, closeTo(81.0, 1e-6));
+
+      // 3) Already met even with 0 in remaining credits
       final met = GpaCalculator.requiredAvgForTargetGpa(
-        currentGpa: 4.0,
+        currentGpa: 3.8,
         currentCredits: 100,
         targetGpa: 3.0,
         remainingCredits: 20,
-        scale: GpaScale.ahpu5,
+        scale: GpaScale.ahpu4,
       );
       expect(met.alreadyMet, isTrue);
       expect(met.achievable, isTrue);
       expect(met.requiredGpa, closeTo(0.0, 1e-9));
       expect(met.requiredScore, isNull);
 
-      // 3) Impossible (> 5.0 on AHPU 5.0, > 4.0 on Standard 4.0)
-      final impossible5 = GpaCalculator.requiredAvgForTargetGpa(
-        currentGpa: 2.5,
-        currentCredits: 100,
-        targetGpa: 3.5,
-        remainingCredits: 20,
-        scale: GpaScale.ahpu5,
-      );
-      expect(impossible5.achievable, isFalse);
-      expect(impossible5.alreadyMet, isFalse);
-      expect(impossible5.requiredGpa, greaterThan(5.0));
-      expect(impossible5.requiredScore, isNull);
-
-      final impossible4 = GpaCalculator.requiredAvgForTargetGpa(
+      // 4) Impossible (> 4.0 on AHPU 4.0!)
+      final impossible = GpaCalculator.requiredAvgForTargetGpa(
         currentGpa: 3.0,
         currentCredits: 60,
-        targetGpa: 3.6,
+        targetGpa: 3.4,
         remainingCredits: 20,
-        scale: GpaScale.standard4,
+        scale: GpaScale.ahpu4,
       );
-      expect(impossible4.achievable, isFalse);
-      expect(impossible4.requiredGpa, closeTo(5.4, 1e-6));
+      expect(impossible.achievable, isFalse);
+      expect(impossible.alreadyMet, isFalse);
+      expect(impossible.requiredGpa, closeTo(4.6, 1e-6));
+      expect(impossible.requiredScore, isNull);
 
-      // 4) Zero remaining credits: met vs unmet
+      // 5) Zero remaining credits: met vs unmet
       final zeroMet = GpaCalculator.requiredAvgForTargetGpa(
         currentGpa: 3.8,
         currentCredits: 120,
@@ -364,7 +393,7 @@ void main() {
 
   group('GpaSimulatorPage & AcademicPage UI interactions', () {
     testWidgets(
-      'GpaSimulatorPage supports exclude toggle, 5.0/4.0 switch, add virtual course, target reverse calc, and reset',
+      'GpaSimulatorPage supports exclude toggle, AHPU 4.0 tier reference, quick target presets, add virtual course, and reset',
       (WidgetTester tester) async {
         tester.view.physicalSize = const Size(412, 915);
         tester.view.devicePixelRatio = 1.0;
@@ -459,20 +488,34 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('3.50'), findsWidgets);
 
-        // 3) 切换「标准 4.0 制」：90->4.0(5学分), 80->3.0(5学分) -> 均绩 3.50，满分 4.0
-        await tester.tap(find.text('标准 4.0 制'));
+        // 3) 切换「通用 4.0 制」与「安工程 4.0 制」，并展开 11 档速查卡
+        await tester.tap(find.text('通用 4.0 制'));
         await tester.pumpAndSettle();
         expect(find.textContaining('满分 4.0'), findsOneWidget);
 
-        // 切回安工程 5.0 制
-        await tester.tap(find.text('安工程 5.0 制'));
+        await tester.tap(find.text('安工程 4.0 制'));
         await tester.pumpAndSettle();
-        expect(find.textContaining('满分 5.0'), findsOneWidget);
+        expect(find.textContaining('满分 4.0'), findsOneWidget);
 
-        // 4) 目标绩点反推：输入不可能的 4.95（剩余 10 学分） -> 显示「超出上限」
+        await tester.tap(find.text('安工程 4.0 绩点对照表（11 档分段）'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('81–84 → 3.3'), findsOneWidget);
+        expect(find.textContaining('69–71 (中) → 2.0'), findsOneWidget);
+
+        // 4) 目标绩点反推：点击「保学位 2.0」快捷胶囊，再输入超出 4.0 上限的目标
+        await tester.scrollUntilVisible(
+          find.text('保学位 2.0'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('保学位 2.0'));
+        await tester.pumpAndSettle();
+        expect(find.text('已达成'), findsOneWidget);
+
         await tester.enterText(
           find.byKey(const ValueKey<String>('gpa_sim_target_input')),
-          '4.95',
+          '3.95',
         );
         await tester.enterText(
           find.byKey(const ValueKey<String>('gpa_sim_remaining_input')),
@@ -481,15 +524,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('超出上限'), findsOneWidget);
 
-        // 输入已达成的 1.50（当前 3.50*10=35，剩余 10 学分即使 0 也有 1.75） -> 显示「已达成」
-        await tester.enterText(
-          find.byKey(const ValueKey<String>('gpa_sim_target_input')),
-          '1.50',
-        );
-        await tester.pumpAndSettle();
-        expect(find.text('已达成'), findsOneWidget);
-
-        // 5) 添加预期虚拟课程（使用 showPrismSheet + PrismDisposableScope）
+        // 5) 添加预期虚拟课程（验证跨档提分提示 + showPrismSheet + PrismDisposableScope）
         await tester.scrollUntilVisible(
           find.text('添加预期虚拟课程'),
           200,
@@ -505,7 +540,14 @@ void main() {
         );
         await tester.enterText(
           find.byKey(const ValueKey<String>('gpa_sim_sheet_score')),
-          '95',
+          '80',
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('再提 1 分可达 3.3（81 分）'), findsOneWidget);
+
+        await tester.enterText(
+          find.byKey(const ValueKey<String>('gpa_sim_sheet_score')),
+          '90',
         );
         await tester.enterText(
           find.byKey(const ValueKey<String>('gpa_sim_sheet_credit')),

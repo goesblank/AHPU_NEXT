@@ -354,9 +354,9 @@ class NativeBridge {
     }
   }
 
-  /// 发送 30 秒真机实况通知预览（支持模拟 5 态或 `useRealSchedule: true` 使用本人真实下节课）。
+  /// 发送 30 秒真机实况通知预览（支持模拟 3 态：课前 / 考前 / 低电费，或 `useRealSchedule: true` 使用本人真实下节课）。
   Future<bool> previewLiveUpdate({
-    String scenario = 'class_ongoing',
+    String scenario = 'class_upcoming',
     bool useRealSchedule = false,
   }) async {
     try {
