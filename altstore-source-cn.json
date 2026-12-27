@@ -1,0 +1,34 @@
+{
+  "name": "AHPU Next（国内加速源）",
+  "identifier": "com.goesblank.ahpu-next.source.cn",
+  "subtitle": "安徽工程大学第三方开源原生校园客户端",
+  "description": "AHPU Next 官方 SideStore / AltStore 国内加速订阅源（适配 WireGuard Loopback 下免代理直拉）。",
+  "iconURL": "https://fastly.jsdelivr.net/gh/goesblank/AHPU_NEXT@main/assets/icons/app_icon.png",
+  "website": "https://github.com/goesblank/AHPU_NEXT",
+  "tintColor": "#0082EF",
+  "apps": [
+    {
+      "name": "AHPU Next",
+      "bundleIdentifier": "com.goesblank.ahpu-next",
+      "developerName": "GoesBlank",
+      "subtitle": "课表 · 成绩 · 二课 · 电费 · 全站皮肤",
+      "localizedDescription": "安徽工程大学第三方开源校园客户端（GNU GPL v3.0），零中转服务器、凭据仅存本机 iOS 钥匙串，支持校内外 WebVPN 自动切换、课前/考前/次日系统通知提醒与 .ahputheme 全站皮肤引擎。",
+      "iconURL": "https://fastly.jsdelivr.net/gh/goesblank/AHPU_NEXT@main/assets/icons/app_icon.png",
+      "tintColor": "#0082EF",
+      "category": "education",
+      "versions": [
+        {
+          "version": "0.3.0",
+          "buildVersion": "10300",
+          "date": "2026-12-27T09:29:22Z",
+          "downloadURL": "https://gh-proxy.com/https://github.com/goesblank/AHPU_NEXT/releases/download/v0.3.0/ahpu-next-ios-unsigned.ipa",
+          "size": 17309435,
+          "sha256": "062f1922a621c27117093e38b10e9afd656fcae535e1a3de06fcf003b06375a1",
+          "minOSVersion": "15.0",
+          "localizedDescription": "**正式支持 iOS 端（双版本 IPA + WidgetKit 双桌面小组件 1:1 复刻 + ActivityKit 灵动岛）与全平台统一认证加固大版本**：正式推出基于 Flutter 3.47.4 + Swift 原生桥接的 iOS 正式版（支持 iOS 15.0+），同步产出完整版与 LiveContainer 精简版双 IPA 及国内/直连双 AltStore 订阅源；1:1 复刻 Android 端全部桌面小组件布局与皮肤壁纸联动，并一次性强化金智统一认证三路径（原生图形验证码弹窗 + iOS 双向 Cookie 桥接 + `ahpukey2:` 免风控跨端迁号）。\n\n### 重要新增（iOS 正式版）\n- **iOS 主 App 全原生适配（iOS 15.0+）**：\n  - 全功能覆盖课表、成绩、考试、安工程 4.0 绩点沙盘、第二课堂、宿舍电费、学期报告、NMC 融合天气、手绘地图、在线皮肤广场、DIY 皮肤工坊与 8 款应用图标原地切换；\n  - 统一身份认证凭据仅存于 iOS 钥匙串（Keychain，`first_unlock`，零 `keychain-access-groups` 彻底规避免费侧载 `-34018`），自动支持 SideStore / SideInstaller / Sideloadly / TrollStore 独立侧载与 LiveContainer；\n  - 应用内更新弹窗支持 **「通过 SideInstaller 一键安装」**（官方 `sideinstaller.net` 中转）、**一键复制 SideStore 国内加速源** 与 **下载 IPA**，并附带 `altstore-source-cn.json` / `altstore-source.json` 双订阅源自动维护。\n- **iOS WidgetKit 双桌面小组件 1:1 复刻（单扩展零额外 App ID）**：\n  - **「AHPU Next 课表」**（2×2 / 4×2 / 4×4）：完整复刻 2×2 双风格（大号时间焦点 / 双课紧凑堆叠）、4×2 & 4×4 三布局（焦点时间轴 / 今明双栏并排 / 极简清单），支持降雨降温横幅、未来考试倒计时条、明日早八标、周末无课顺延、教师/节次/剩余节数/课表配色/结课徽章、皮肤壁纸与贴纸同步，以及下课按分钟自动翻页与 7 天离线跨天状态机；\n  - **「AHPU Next 本周总览」**（iPhone 4×4 / iPad 8×4）：对标 Android 4×6，复刻 **Bento 日程条** 与 **彩色周网格** 双风格，与主小组件共用同一个 `AhpuWidgetExtension.appex` 不额外消耗 App ID；\n  - CI 引入真实 `swiftc` 跨语言 JSON 契约校验，确保 Dart 同步载荷与 Swift 解析字段 100% 对齐。\n- **iOS 16.2+ ActivityKit 灵动岛与锁屏实时活动**：\n  - 延续极简无进度条三态（课前提醒 / 考前提醒 / 宿舍低电费），借助 SwiftUI 原生 `.timer` 实现零后台服务器实时走秒倒计时；\n  - 完整联动小组件工坊「智能 / 倒计时 / 教室时间」三种紧凑短文案模式，支持应用内 30 秒真实下节课/三态预览与点击直达对应功能页。\n\n### 统一身份认证加固与全平台修复\n- **统一身份认证三路径全面强化（Android + iOS 通用）**：\n  - **原生图形验证码弹窗直连**：账密直连触发普通图形验证码时自动拉取 `/authserver/getCaptcha.htl` 弹出原生验证码窗口（支持轻点刷新），免跳桌面网页；滑块/短信验证自动平滑切至网页认证；\n  - **iOS `WKWebView` 双向原生 Cookie 桥接与退避轮询**：新增原生 `setWebViewCookies`（完整写入 `Secure` / `Domain` / `Path` / `Expires`）与 `clearWebViewCookies`，并在网页认证与电费授权页加入 iOS 跨进程 Cookie 退避轮询，根治偶发读空与二次弹登录；网页认证页在 iOS 默认移动端 Safari UA 并提供顶栏「桌面版 / 移动版」一键切换（方便官方扫码登录）；\n  - **跨设备通行密钥 v2（`ahpukey2:`）**：导出通行密钥时可勾选「附带当前登录会话票根（免风控）」，实现 Android → iPhone 一键迁移免重过 CAS 验证码（100% 向下兼容 `ahpukey1:`）。\n- **iOS / iPad 体验与稳定性修复**：\n  - 修复 iOS 小组件/灵动岛/通知点击路由名与白名单对齐（`/apps/timetable`、`/apps/exams`、`/apps/electricity`）及冷启动通知代理绑定时机；\n  - 统一全部 7 处 `SharePlus` 导出分享的 `sharePositionOrigin` 锚点，根治 iPad 导出皮肤/海报/日历/PDF 崩溃；\n  - 修复现代 iPhone 因系统常驻 `utun` 网卡导致的 VPN 永久误报、开启 `NSAllowsArbitraryLoadsInWebContent` 放行网页子资源、适配暗黑模式启动屏与体测页 iOS UA；\n  - 清理 0 引用的冗余相机/扫码/传感器依赖，进一步瘦身安装包并坚持零相机/零定位权限。"
+        }
+      ]
+    }
+  ],
+  "news": []
+}
