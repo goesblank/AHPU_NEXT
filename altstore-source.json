@@ -2,7 +2,7 @@
   "name": "AHPU Next",
   "identifier": "com.goesblank.ahpu-next.source",
   "subtitle": "安徽工程大学第三方开源原生校园客户端",
-  "description": "AHPU Next 官方 SideStore / AltStore 订阅源（GitHub Releases 直连）。",
+  "description": "AHPU Next SideStore / AltStore 订阅源（GitHub Releases 直连）。",
   "iconURL": "https://cdn.jsdelivr.net/gh/goesblank/AHPU_NEXT@main/assets/icons/app_icon.png",
   "website": "https://github.com/goesblank/AHPU_NEXT",
   "tintColor": "#0082EF",
@@ -18,14 +18,14 @@
       "category": "education",
       "versions": [
         {
-          "version": "0.3.0",
-          "buildVersion": "10300",
-          "date": "2026-12-27T09:29:22Z",
-          "downloadURL": "https://github.com/goesblank/AHPU_NEXT/releases/download/v0.3.0/ahpu-next-ios-unsigned.ipa",
-          "size": 17309435,
-          "sha256": "062f1922a621c27117093e38b10e9afd656fcae535e1a3de06fcf003b06375a1",
+          "version": "0.3.1",
+          "buildVersion": "10301",
+          "date": "2026-12-29T07:48:52Z",
+          "downloadURL": "https://github.com/goesblank/AHPU_NEXT/releases/download/v0.3.1/ahpu-next-ios-unsigned.ipa",
+          "size": 17365307,
+          "sha256": "67f0ba4210dda559bb3270e5c2d4e9f0271a005e94f50a9601e5c96725b6ce44",
           "minOSVersion": "15.0",
-          "localizedDescription": "**正式支持 iOS 端（双版本 IPA + WidgetKit 双桌面小组件 1:1 复刻 + ActivityKit 灵动岛）与全平台统一认证加固大版本**：正式推出基于 Flutter 3.47.4 + Swift 原生桥接的 iOS 正式版（支持 iOS 15.0+），同步产出完整版与 LiveContainer 精简版双 IPA 及国内/直连双 AltStore 订阅源；1:1 复刻 Android 端全部桌面小组件布局与皮肤壁纸联动，并一次性强化金智统一认证三路径（原生图形验证码弹窗 + iOS 双向 Cookie 桥接 + `ahpukey2:` 免风控跨端迁号）。\n\n### 重要新增（iOS 正式版）\n- **iOS 主 App 全原生适配（iOS 15.0+）**：\n  - 全功能覆盖课表、成绩、考试、安工程 4.0 绩点沙盘、第二课堂、宿舍电费、学期报告、NMC 融合天气、手绘地图、在线皮肤广场、DIY 皮肤工坊与 8 款应用图标原地切换；\n  - 统一身份认证凭据仅存于 iOS 钥匙串（Keychain，`first_unlock`，零 `keychain-access-groups` 彻底规避免费侧载 `-34018`），自动支持 SideStore / SideInstaller / Sideloadly / TrollStore 独立侧载与 LiveContainer；\n  - 应用内更新弹窗支持 **「通过 SideInstaller 一键安装」**（官方 `sideinstaller.net` 中转）、**一键复制 SideStore 国内加速源** 与 **下载 IPA**，并附带 `altstore-source-cn.json` / `altstore-source.json` 双订阅源自动维护。\n- **iOS WidgetKit 双桌面小组件 1:1 复刻（单扩展零额外 App ID）**：\n  - **「AHPU Next 课表」**（2×2 / 4×2 / 4×4）：完整复刻 2×2 双风格（大号时间焦点 / 双课紧凑堆叠）、4×2 & 4×4 三布局（焦点时间轴 / 今明双栏并排 / 极简清单），支持降雨降温横幅、未来考试倒计时条、明日早八标、周末无课顺延、教师/节次/剩余节数/课表配色/结课徽章、皮肤壁纸与贴纸同步，以及下课按分钟自动翻页与 7 天离线跨天状态机；\n  - **「AHPU Next 本周总览」**（iPhone 4×4 / iPad 8×4）：对标 Android 4×6，复刻 **Bento 日程条** 与 **彩色周网格** 双风格，与主小组件共用同一个 `AhpuWidgetExtension.appex` 不额外消耗 App ID；\n  - CI 引入真实 `swiftc` 跨语言 JSON 契约校验，确保 Dart 同步载荷与 Swift 解析字段 100% 对齐。\n- **iOS 16.2+ ActivityKit 灵动岛与锁屏实时活动**：\n  - 延续极简无进度条三态（课前提醒 / 考前提醒 / 宿舍低电费），借助 SwiftUI 原生 `.timer` 实现零后台服务器实时走秒倒计时；\n  - 完整联动小组件工坊「智能 / 倒计时 / 教室时间」三种紧凑短文案模式，支持应用内 30 秒真实下节课/三态预览与点击直达对应功能页。\n\n### 统一身份认证加固与全平台修复\n- **统一身份认证三路径全面强化（Android + iOS 通用）**：\n  - **原生图形验证码弹窗直连**：账密直连触发普通图形验证码时自动拉取 `/authserver/getCaptcha.htl` 弹出原生验证码窗口（支持轻点刷新），免跳桌面网页；滑块/短信验证自动平滑切至网页认证；\n  - **iOS `WKWebView` 双向原生 Cookie 桥接与退避轮询**：新增原生 `setWebViewCookies`（完整写入 `Secure` / `Domain` / `Path` / `Expires`）与 `clearWebViewCookies`，并在网页认证与电费授权页加入 iOS 跨进程 Cookie 退避轮询，根治偶发读空与二次弹登录；网页认证页在 iOS 默认移动端 Safari UA 并提供顶栏「桌面版 / 移动版」一键切换（方便官方扫码登录）；\n  - **跨设备通行密钥 v2（`ahpukey2:`）**：导出通行密钥时可勾选「附带当前登录会话票根（免风控）」，实现 Android → iPhone 一键迁移免重过 CAS 验证码（100% 向下兼容 `ahpukey1:`）。\n- **iOS / iPad 体验与稳定性修复**：\n  - 修复 iOS 小组件/灵动岛/通知点击路由名与白名单对齐（`/apps/timetable`、`/apps/exams`、`/apps/electricity`）及冷启动通知代理绑定时机；\n  - 统一全部 7 处 `SharePlus` 导出分享的 `sharePositionOrigin` 锚点，根治 iPad 导出皮肤/海报/日历/PDF 崩溃；\n  - 修复现代 iPhone 因系统常驻 `utun` 网卡导致的 VPN 永久误报、开启 `NSAllowsArbitraryLoadsInWebContent` 放行网页子资源、适配暗黑模式启动屏与体测页 iOS UA；\n  - 清理 0 引用的冗余相机/扫码/传感器依赖，进一步瘦身安装包并坚持零相机/零定位权限。"
+          "localizedDescription": "**全栈稳定性、双端原生深度加固与性能体验综合升级版**：围绕日常高频场景完成 5 个波次的全仓系统性排查与修复，重点攻克认证风控误锁、切号数据残留、2026–2027 春季校历衔接、Android/iOS 桌面小组件离线可靠性与内存/Binder 安全、灵动岛倒计时精度、安工程 4.0 绩点五级制与重修去重、脱敏日志加固以及双轨（官方原版 / 社区版）发布流水线一致性。\n\n### 核心修复与可靠性加固\n- **认证、会话与多账号数据隔离**：\n  - 修复 CAS 登录返回 HTTP 401 且正文要求验证码/滑块时被误判为「密码错误」锁死账号的问题；完善认证/WebVPN/教务单飞并发锁、验证码请求前清理失效票根、`importPasskey` 事务回滚与重登清理策略；\n  - 全面落地课表、学业、第二课堂、电费四大控制器 `clearUserData()`，解绑或切换账号时彻底清空用户缓存、桌面小组件载荷与活跃实况通知，并拦截教务限流空响应防止误清空本地课表。\n- **校历与学业 4.0 绩点计算纠偏**：\n  - 内置 **2026–2027 学年第二学期（春季）** 校历（`2027-02-22` 开学）并修复假期标签展示，新增面向未来学期的动态学期推算兜底；\n  - 对齐安工程 4.0 五级制成绩映射（`优 95 / 良 79 / 中 70 / 及格 61`），补齐考试性质识别与重修/补考按最高有效成绩去重统计，为学业、公告、电费、考试等 5 个二级页顶栏刷新按钮接入实时加载状态反馈。\n- **更新通道与安全脱敏**：\n  - 修复应用内更新在插件回退时默认版本号错误、双 IPA 资产排序优选完整版以及镜像地址回退逻辑；升级 VPN 环境 CDN 兜底与弹窗返回权限自动复检；\n  - 扩展本地诊断日志 `DiagnosticRedactor` 脱敏规则（覆盖 18 位身份证号、邮箱、数字学号 JSON 与 `MOD_AUTH_CAS`/`SESSION`）并引入双文件日志轮转。\n\n### Android & iOS 双端原生体验优化\n- **Android 端**：\n  - 桌面小组件壁纸改为 `RGB_565` 限幅解码（严格控制 Binder 载荷远低于 1 MB 上限），支持 7 天离线跨天日程无缝推进，并以同步版本号驱动即时刷新；\n  - 修复后台更新下载前台服务重复拉起与结束残留通知、`LiveActivityController` 与 `ReminderReceiver` 后台广播超时风险、皮肤直达导入路径安全校验、`android:allowBackup=\"false\"` 与按发行版动态生成桌面小组件标签。\n- **iOS 端**：\n  - 修复灵动岛与锁屏实时活动倒计时到点后反向正计问题（改用系统 `timerInterval` 倒计时并在过期态平滑展示「已开课 / 已开考」），统一智能胶囊 10 分钟切换阈值；\n  - 修复社区版/官方版 App Group 隔离、壁纸 `ImageIO` 降采样缩略图缓存、原生 HTTP 重定向与体积限额校验、RFC 6265 Cookie 路径排序及 iPad 备用图标元数据；结构化加固 Xcode 工程注册脚本。\n\n### 性能、交互与社区工程化打磨\n- **流畅度与瘦身**：消除外观设置滑动调节透明度/遮罩时的整树重建卡顿，皮肤导入切换至独立 `Isolate` 后台解压并支持 `.bak` 原子回滚，好友课表 GZip 解压增加体积上限防炸弹，移除 `cupertino_icons`、`dio_cookie_manager` 等冗余依赖；\n- **功能细节与双轨规范**：优化公告并发拉取与日期边界解析、图书馆分页去重、电费单位兼容正则、天气空态重试、深色模式通行密钥二维码高对比度、校园网 3xx 劫持检测、`.ics` 日历调休导出以及全站皮肤 Token 补齐；同步强化 CI 主题守卫、Changelog 自测、双轨发版产物定位与文档规范。"
         }
       ]
     }
